@@ -82,3 +82,5 @@ databaseChangeLog:
             onDelete: CASCADE
   - include:
       file: db/changelog/db.changelog-003-add-last-active-at.yaml
+  - include:
+      file: db/changelog/db.changelog-004-refresh-token-reuse.yaml

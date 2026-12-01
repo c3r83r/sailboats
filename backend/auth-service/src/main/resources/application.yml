@@ -1,5 +1,9 @@
 server:
   port: 8084
+  # Trust X-Forwarded-* from the Caddy edge (private network): the rate limiter
+  # then sees the real client IP instead of the proxy's.
+  forward-headers-strategy: native
+  shutdown: graceful
 
 spring:
   application:
@@ -8,18 +12,14 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/sailboats_auth}
     username: ${SPRING_DATASOURCE_USERNAME:sailboats}
     password: ${SPRING_DATASOURCE_PASSWORD:sailboats}
+    hikari:
+      maximum-pool-size: 5
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.yaml
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
 
 app:
   cors:
@@ -30,6 +30,18 @@ app:
     access-token-ttl-seconds: ${APP_JWT_ACCESS_TTL:900}
   refresh:
     ttl-days: ${APP_REFRESH_TTL_DAYS:30}
+    # A revoked token presented again later than this is treated as stolen and
+    # every session of that user is revoked. Shorter reuse is a benign race
+    # (two tabs refreshing at once).
+    reuse-grace-seconds: 60
   cookie:
     secure: ${APP_COOKIE_SECURE:false}
     same-site: ${APP_COOKIE_SAMESITE:Lax}
+  rate-limit:
+    # Per client IP: burst size and sustained requests per minute.
+    login-burst: 10
+    login-per-minute: 10
+    register-burst: 5
+    register-per-minute: 3
+    refresh-burst: 30
+    refresh-per-minute: 30
