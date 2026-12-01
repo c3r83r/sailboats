@@ -1,5 +1,6 @@
 // Presentation helpers for weather: labels, icons, units. No Angular, no three.js.
 import { WeatherPace, WeatherRegime, WeatherSettings } from '../../../store/simulation/simulation.models';
+import { daysToFullMoon, moonPhaseLabel } from '../render/moon';
 
 /**
  * The physics runs on "game knots" (a fair breeze is ~6, a gale ~13). The HUD
@@ -19,7 +20,7 @@ export function beaufort(knots: number): number {
 }
 
 export const REGIME_LABELS: Record<WeatherRegime, string> = {
-  calm: 'Bezwietrznie',
+  calm: 'Słaby wiatr',
   fair: 'Słonecznie',
   breezy: 'Wietrznie',
   overcast: 'Pochmurno',
@@ -50,6 +51,44 @@ export const WARNING_LABELS: Record<string, string> = {
   thunderstorm: 'Ostrzeżenie: burza z wyładowaniami',
   gale: 'Ostrzeżenie: sztorm — zrefuj żagle',
   fog: 'Mgła — ograniczona widoczność',
+};
+
+/**
+ * Barometer tendency thresholds in hPa per game hour. The model's fronts sweep
+ * 10-30 hPa within minutes of game time (a game hour lasts ten real minutes),
+ * so real-world thresholds (~2 hPa/h is a fast fall) would fire on every change
+ * of weather. On the game scale a fast fall comes before showers, a storm or a
+ * gale (podręcznik s. 143: a fast fall announces a gale). Kept in sync with
+ * WeatherModelTest.
+ */
+export const PRESSURE_CHANGE = 5;
+export const PRESSURE_FAST_CHANGE = 12;
+
+export type PressureTendency = 'fast_fall' | 'fall' | 'steady' | 'rise' | 'fast_rise';
+
+export function pressureTendency(trend: number): PressureTendency {
+  if (!Number.isFinite(trend)) return 'steady';
+  if (trend <= -PRESSURE_FAST_CHANGE) return 'fast_fall';
+  if (trend <= -PRESSURE_CHANGE) return 'fall';
+  if (trend >= PRESSURE_FAST_CHANGE) return 'fast_rise';
+  if (trend >= PRESSURE_CHANGE) return 'rise';
+  return 'steady';
+}
+
+export const TENDENCY_LABELS: Record<PressureTendency, string> = {
+  fast_fall: 'spada szybko',
+  fall: 'spada',
+  steady: 'stałe',
+  rise: 'rośnie',
+  fast_rise: 'rośnie szybko',
+};
+
+export const TENDENCY_ARROWS: Record<PressureTendency, string> = {
+  fast_fall: '⇊',
+  fall: '↘',
+  steady: '→',
+  rise: '↗',
+  fast_rise: '⇈',
 };
 
 /** Order used in the "fixed weather" picker. */
@@ -93,4 +132,25 @@ export function windFromName(windDirection: number): string {
   const bearing = (from + 90) % 360;
   const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   return names[Math.round(bearing / 22.5) % 16];
+}
+
+/**
+ * Moon line for the HUD, e.g. "🌔 przybywający garb · pełnia za 1,5 dnia"
+ * (half-day steps; just the name while the moon is full).
+ */
+export function moonPhaseText(phase: number): string {
+  const { name, icon } = moonPhaseLabel(phase);
+  if (name === 'pełnia') {
+    return `${icon} ${name}`;
+  }
+  return `${icon} ${name} · pełnia za ${daysText(daysToFullMoon(phase))}`;
+}
+
+/** "1 dzień", "3 dni", "1,5 dnia" (Polish, rounded to half a day). */
+export function daysText(days: number): string {
+  const d = Math.round(Math.max(0, days) * 2) / 2;
+  if (d % 1 !== 0) {
+    return `${String(d).replace('.', ',')} dnia`;
+  }
+  return d === 1 ? '1 dzień' : `${d} dni`;
 }

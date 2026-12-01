@@ -1,10 +1,13 @@
-// Top-down 2D drawing of the lake's man-made features: waterways, IALA lateral
-// marks, towns with piers, lighthouses with rotating beams and port names. Pure
-// canvas helpers (no Angular, no three.js); the water canvas calls them every
-// frame and they cull everything off-screen themselves.
+// Top-down 2D drawing of the lake's man-made features: waterways, lateral
+// marks (Polish inland system), towns with piers, lighthouses with rotating
+// beams and port names. Pure canvas helpers (no Angular, no three.js); the
+// water canvas calls them every frame and they cull everything off-screen
+// themselves.
 
-import { Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
+import { Lagoon, Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
+import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
+import { isRedCan } from '../sim-render-utils';
 import { TownHouse, TownLayout } from '../town-layout';
 
 /** World → screen mapping for one frame (CSS pixels). */
@@ -32,6 +35,10 @@ const RED_MARK = '#d63a2f';
 const RED_MARK_EDGE = '#5a1410';
 const GREEN_MARK = '#2ea052';
 const GREEN_MARK_EDGE = '#0f3d20';
+/** Lateral mark lamps at night: glow radius (share of the mark's radius) and colours (r, g, b). */
+const MARK_GLOW = 2.4;
+const MARK_LIGHT_RED = '255, 72, 52';
+const MARK_LIGHT_GREEN = '72, 255, 132';
 const PIER_WOOD = '#8a6a44';
 const PIER_EDGE = '#4e3a22';
 const ROOF_OVERHANG = 0.04;
@@ -40,7 +47,13 @@ const BEAM_LENGTH = 6; // world units
 const BEAM_MAX_PX = 360;
 const BEAM_HALF_ANGLE = 0.085; // rad
 const BEAM_PERIOD = 6; // seconds per revolution
+/** Below this `night` (lamps on 0..1) the lighthouses are dark: no beams, no glow. */
+const LIGHTS_ON = 0.03;
+/** The light character label shows next to a tower drawn at least this big (px radius). */
+const CHARACTER_LABEL_MIN_PX = 6;
 const PORT_LABEL_MAX_ZOOM = 3;
+/** Lagoon rims are skipped below this screen radius (px). */
+const LAGOON_RIM_MIN_PX = 14;
 
 function sx(v: WorldView2D, x: number): number {
   return v.ox + x * v.ppu;
@@ -87,7 +100,7 @@ export function drawWaterways(ctx: CanvasRenderingContext2D, waterways: readonly
   ctx.restore();
 }
 
-/** IALA region A lateral marks: red can (port), green cone (starboard). */
+/** Lateral marks along the waterways: red cans and green cones (see {@link isRedCan}). */
 export function drawChannelMarks(ctx: CanvasRenderingContext2D, waterways: readonly Waterway[], v: WorldView2D): void {
   const r = Math.max(MARK_MIN_PX, MARK_RADIUS * v.ppu);
   ctx.save();
@@ -119,7 +132,7 @@ function drawMark(ctx: CanvasRenderingContext2D, m: WaterwayMark, x: number, y: 
   ctx.fillStyle = 'rgba(3, 14, 24, 0.28)';
   ctx.fill();
   ctx.beginPath();
-  if (m.side === 'port') {
+  if (isRedCan(m)) {
     // Can: a flat-topped cylinder seen from above — a rounded square.
     const half = s * 0.85;
     const rr = half * 0.35;
@@ -142,6 +155,58 @@ function drawMark(ctx: CanvasRenderingContext2D, m: WaterwayMark, x: number, y: 
   }
   ctx.fill();
   ctx.stroke();
+}
+
+/**
+ * Lateral mark lights at night (handbook p. 65): a small red glow on each red
+ * can and a green one on each green cone, flashing their character (Fl R 4s /
+ * Fl G 4s, see `light-character.ts`, the same as in 3D) each with its own
+ * phase. `night` (0..1) is the environment's `lampsOn`; by day nothing is
+ * drawn. Draw after {@link drawChannelMarks}: the lamp sits on top of the mark.
+ */
+export function drawChannelMarkLights(
+  ctx: CanvasRenderingContext2D,
+  waterways: readonly Waterway[],
+  v: WorldView2D,
+  night: number,
+  mapSeed = 0,
+): void {
+  const n = Math.max(0, Math.min(1, Number.isFinite(night) ? night : 0));
+  if (n <= LIGHTS_ON || !waterways.length) {
+    return;
+  }
+  const r = Math.max(MARK_MIN_PX, MARK_RADIUS * v.ppu);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const w of waterways) {
+    const marks = w.marks ?? [];
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      if (!onScreen(v, m.x, m.y, MARK_RADIUS, r * MARK_GLOW * 2)) {
+        continue;
+      }
+      const red = isRedCan(m);
+      const character = lateralMarkCharacter(red);
+      const on = lightIntensity(character, v.time, lateralMarkPhase(mapSeed, w.id, i, character));
+      if (on <= 0.02) {
+        continue; // dark between the flashes
+      }
+      const k = n * on;
+      const rgb = red ? MARK_LIGHT_RED : MARK_LIGHT_GREEN;
+      const x = sx(v, m.x);
+      const y = sy(v, m.y);
+      const glowR = r * MARK_GLOW * (0.7 + 0.3 * n);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+      glow.addColorStop(0, `rgba(255, 255, 255, ${0.9 * k})`);
+      glow.addColorStop(0.22, `rgba(${rgb}, ${0.85 * k})`);
+      glow.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 const shadeCache = new Map<string, { light: string; dark: string; ridge: string }>();
@@ -289,24 +354,40 @@ export function drawLighthouses(ctx: CanvasRenderingContext2D, landmarks: readon
 
 /**
  * Lighthouse lights: the lamp glow and two opposite beams sweeping round,
- * additive. `night` (0..1) makes them brighter and the beams longer after dusk.
+ * additive, each lighthouse flashing its own character (see
+ * `light-character.ts`, the same as in 3D). Lit only while the lamps are on:
+ * `night` (0..1) is the environment's `lampsOn`; by day nothing is drawn.
  */
-export function drawLighthouseLights(ctx: CanvasRenderingContext2D, landmarks: readonly Landmark[], v: WorldView2D, night: number): void {
-  const beamLen = Math.min(BEAM_MAX_PX * (1 + 0.5 * night), BEAM_LENGTH * (1 + 0.5 * night) * v.ppu);
-  // Faint by day (a real beam is barely visible in sunlight), strong at night.
-  const beamAlpha = 0.1 + 0.55 * Math.max(0, Math.min(1, night));
+export function drawLighthouseLights(
+  ctx: CanvasRenderingContext2D,
+  landmarks: readonly Landmark[],
+  v: WorldView2D,
+  night: number,
+  mapSeed = 0,
+): void {
+  const n = Math.max(0, Math.min(1, Number.isFinite(night) ? night : 0));
+  if (n <= LIGHTS_ON) {
+    return;
+  }
+  const beamLen = Math.min(BEAM_MAX_PX * (1 + 0.5 * n), BEAM_LENGTH * (1 + 0.5 * n) * v.ppu);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const lm of landmarks) {
     if (lm.kind !== 'lighthouse' || !onScreen(v, lm.x, lm.y, 0, beamLen)) {
       continue;
     }
+    const character = lighthouseCharacter(mapSeed, lm.id);
+    const on = lightIntensity(character, v.time, lightPhase(mapSeed, lm.id, character));
+    if (on <= 0.02) {
+      continue; // eclipse
+    }
+    const k = n * on;
     const x = sx(v, lm.x);
     const y = sy(v, lm.y);
     const r = Math.max(3.5, LIGHTHOUSE_RADIUS * v.ppu);
     const angle = (v.time / BEAM_PERIOD) * Math.PI * 2 + (hashId(lm.id) % 628) / 100;
     const grad = ctx.createRadialGradient(x, y, r, x, y, beamLen);
-    grad.addColorStop(0, `rgba(255, 238, 170, ${beamAlpha})`);
+    grad.addColorStop(0, `rgba(255, 238, 170, ${0.55 * k})`);
     grad.addColorStop(1, 'rgba(255, 238, 170, 0)');
     ctx.fillStyle = grad;
     for (const a of [angle, angle + Math.PI]) {
@@ -316,15 +397,45 @@ export function drawLighthouseLights(ctx: CanvasRenderingContext2D, landmarks: r
       ctx.closePath();
       ctx.fill();
     }
-    const glowR = r * (2.2 + 1.8 * night);
+    const glowR = r * (2.2 + 1.8 * n) * (0.6 + 0.4 * on);
     const lamp = ctx.createRadialGradient(x, y, 0, x, y, glowR);
-    lamp.addColorStop(0, 'rgba(255, 244, 190, 0.95)');
-    lamp.addColorStop(0.35, `rgba(255, 226, 140, ${0.55 + 0.3 * night})`);
+    lamp.addColorStop(0, `rgba(255, 244, 190, ${0.95 * k})`);
+    lamp.addColorStop(0.35, `rgba(255, 226, 140, ${0.85 * k})`);
     lamp.addColorStop(1, 'rgba(255, 226, 140, 0)');
     ctx.beginPath();
     ctx.arc(x, y, glowR, 0, Math.PI * 2);
     ctx.fillStyle = lamp;
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Chart-style light character ("Fl(3) W 10s") beside each lighthouse once it
+ * is drawn big enough to have room for it (zoomed in).
+ */
+export function drawLighthouseCharacters(
+  ctx: CanvasRenderingContext2D,
+  landmarks: readonly Landmark[],
+  v: WorldView2D,
+  mapSeed = 0,
+): void {
+  const r = LIGHTHOUSE_RADIUS * v.ppu;
+  if (!(r >= CHARACTER_LABEL_MIN_PX) || !landmarks.length) {
+    return;
+  }
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'italic 600 10px "Segoe UI", system-ui, sans-serif';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+  ctx.shadowBlur = 3;
+  ctx.fillStyle = 'rgba(255, 238, 196, 0.85)';
+  for (const lm of landmarks) {
+    if (lm.kind !== 'lighthouse' || !onScreen(v, lm.x, lm.y, LIGHTHOUSE_RADIUS, 80)) {
+      continue;
+    }
+    ctx.fillText(lighthouseCharacter(mapSeed, lm.id).label, sx(v, lm.x) + r * 1.9, sy(v, lm.y));
   }
   ctx.restore();
 }
@@ -349,6 +460,67 @@ export function drawPortNames(ctx: CanvasRenderingContext2D, towns: readonly Tow
     ctx.font = `${town.kind === 'town' ? '700' : '600'} ${town.kind === 'town' ? 13 : 12}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillStyle = `rgba(255, 246, 220, ${alpha})`;
     ctx.fillText(town.name, x, y);
+  }
+  ctx.restore();
+}
+
+/**
+ * Faint dashed rim along each lagoon's radius: a hint that the water inside is
+ * a shallow, boards-only spot.
+ */
+export function drawLagoonRims(ctx: CanvasRenderingContext2D, lagoons: readonly Lagoon[], v: WorldView2D): void {
+  if (!lagoons.length) {
+    return;
+  }
+  ctx.save();
+  ctx.setLineDash([6, 7]);
+  for (const l of lagoons) {
+    const r = l.radius * v.ppu;
+    if (!(r >= LAGOON_RIM_MIN_PX) || !onScreen(v, l.x, l.y, l.radius, 4)) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(sx(v, l.x), sy(v, l.y), r, 0, Math.PI * 2);
+    // Faint dark underlay so the dashes read over the sand spit as well as the water.
+    ctx.strokeStyle = 'rgba(18, 64, 74, 0.22)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(236, 252, 246, 0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Lagoon names: light italic labels near the centre, like the port names but
+ * quieter, with a small "shallows, boards only" note under them once the
+ * lagoon is big enough on screen. Same zoom fade as the port names.
+ */
+export function drawLagoonNames(ctx: CanvasRenderingContext2D, lagoons: readonly Lagoon[], v: WorldView2D): void {
+  const alpha = Math.max(0, Math.min(0.75, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.75));
+  if (alpha <= 0.02 || !lagoons.length) {
+    return;
+  }
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 30, 40, 0.6)';
+  ctx.shadowBlur = 3;
+  for (const l of lagoons) {
+    if (!l.name || !onScreen(v, l.x, l.y, l.radius, 80)) {
+      continue;
+    }
+    const x = sx(v, l.x);
+    const y = sy(v, l.y);
+    ctx.font = 'italic 500 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = `rgba(226, 250, 246, ${alpha})`;
+    ctx.fillText(l.name, x, y);
+    if (l.radius * v.ppu >= 60) {
+      ctx.font = 'italic 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = `rgba(226, 250, 246, ${alpha * 0.7})`;
+      ctx.fillText('płycizna — tylko deski', x, y + 14);
+    }
   }
   ctx.restore();
 }

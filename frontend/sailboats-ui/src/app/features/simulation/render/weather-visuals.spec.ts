@@ -46,7 +46,8 @@ describe('weather visuals', () => {
       expect(rise.elevation).toBeCloseTo(0, 6);
       expect(rise.azimuth).toBeCloseTo(0, 6); // +x = east
       const noon = sunPosition(13);
-      expect(noon.elevation).toBeGreaterThan(1); // ~62 deg
+      expect(noon.elevation).toBeGreaterThan(0.9); // ~55 deg
+      expect(noon.elevation).toBeLessThan(1.05);
       expect(noon.azimuth).toBeCloseTo(Math.PI / 2, 6); // +y = south
       const set = sunPosition(20.5);
       expect(set.elevation).toBeCloseTo(0, 6);

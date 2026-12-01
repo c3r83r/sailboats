@@ -2,11 +2,28 @@
 // Nothing in here may import three.js: the 2D view uses it too and the 3D view
 // is lazy-loaded.
 
-import { SailControl } from '../../../store/simulation/simulation.models';
+import { SailControl, WaterwayMark } from '../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../helm/helm-model';
-import { clamp, pointOfSailBeta } from '../shared/sim-math';
+import { clamp, deg2rad, pointOfSailBeta } from '../shared/sim-math';
 
 export type { SailVisualState };
+
+/**
+ * Health buoys (pickups) in 2D, 3D and on the compass strip: orange with a
+ * white cross. Never green, which would read as a lateral mark (handbook p. 65).
+ */
+export const HEALTH_BUOY_ORANGE = '#f07316';
+export const HEALTH_BUOY_LIGHT = '#ffb36b';
+
+/**
+ * Lateral marks follow the Polish inland system (the lakes are inland
+ * waters, handbook pp. 53, 65): seen in the waterway's buoyage direction
+ * (south to north, or east to west), the right-hand boundary — `side`
+ * 'starboard' — carries red cans, the left-hand one ('port') green cones.
+ */
+export function isRedCan(mark: WaterwayMark): boolean {
+  return mark.side === 'starboard';
+}
 
 /** Nominal (un-gusted) wind strength sent by the server. */
 export const NOMINAL_WIND_STRENGTH = 5;
@@ -59,6 +76,79 @@ export function deriveRemoteSail(sailTrim: number, headingDeg: number, windDirec
     },
     state: drawing ? 'trim' : 'luff',
   };
+}
+
+/** Horizontal distance (world units) from a kiteboarder to the kite on full lines. */
+export const KITE_LINE_LENGTH = 7;
+/** How far (deg) a flying kite sits off dead downwind, toward the rider's course. */
+export const KITE_LEAD_DEG = 40;
+/** Half-amplitude (deg) of a powered kite's side-to-side sweep. */
+export const KITE_SWEEP_DEG = 12;
+/** Edge of the wind window (deg off dead downwind) for the server's `kiteAngle`. */
+export const KITE_WINDOW_EDGE_DEG = 80;
+/**
+ * Fallback kite elevations (deg above the water) when the server sends only
+ * `kiteAngle`: power-zone centre, window edge, parked at the zenith.
+ */
+export const KITE_ELEV_CENTER_DEG = 35;
+export const KITE_ELEV_EDGE_DEG = 15;
+export const KITE_ELEV_ZENITH_DEG = 85;
+
+/**
+ * Horizontal offset from a kiteboarder to the kite, in the units of `distance`.
+ * The wind window is a quarter sphere downwind of the rider, radius = lines;
+ * the kite moves on its surface and this returns its top-down projection.
+ *
+ * - With `kiteAngleDeg` (server azimuth: deg off dead downwind, -90..90, + =
+ *   clockwise on screen) the kite sits at that azimuth and the course is
+ *   ignored; without it (older servers) it is swung toward the side the board
+ *   is heading, as the kite pulls it along.
+ * - With `elevationDeg` (0 = on the horizon, 90 = zenith) `distance` is the
+ *   line length and the kite lands at distance * cos(elevation): the higher
+ *   it flies the closer it is to the rider seen from above. Without it
+ *   `distance` is already the projected length.
+ * - `sweep` (-1..1) adds a gentle side-to-side movement of KITE_SWEEP_DEG.
+ *
+ * `windDirDeg` is where the wind blows TOWARD. Pass headingDeg = 0 and a wind
+ * angle relative to the bow to get the offset in the boat's own frame. Writes
+ * into and returns `out`.
+ */
+export function kiteOffset(
+  windDirDeg: number,
+  headingDeg: number,
+  distance: number,
+  sweep: number,
+  out: { x: number; y: number },
+  kiteAngleDeg?: number,
+  elevationDeg?: number,
+): { x: number; y: number } {
+  let base: number;
+  if (kiteAngleDeg !== undefined && Number.isFinite(kiteAngleDeg)) {
+    base = clamp(kiteAngleDeg, -90, 90);
+  } else {
+    const cross = Math.sin(deg2rad(headingDeg - windDirDeg)); // > 0: course clockwise of downwind
+    base = clamp(cross * 1.6, -1, 1) * KITE_LEAD_DEG;
+  }
+  const reach =
+    elevationDeg !== undefined && Number.isFinite(elevationDeg)
+      ? distance * Math.cos(deg2rad(clamp(elevationDeg, 0, 90)))
+      : distance;
+  const a = deg2rad(windDirDeg + base + clamp(sweep, -1, 1) * KITE_SWEEP_DEG);
+  out.x = Math.cos(a) * reach;
+  out.y = Math.sin(a) * reach;
+  return out;
+}
+
+/**
+ * Best guess of the kite's elevation (deg) when the server sends `kiteAngle`
+ * but no `kiteElevation`: up in the middle of the power zone, down near the
+ * horizon at the window edge. `zenith` (0..1, so it can be blended) lifts it
+ * toward the parked position overhead.
+ */
+export function estimateKiteElevationDeg(kiteAngleDeg: number, zenith = 0): number {
+  const t = clamp(Math.abs(Number.isFinite(kiteAngleDeg) ? kiteAngleDeg : 0) / KITE_WINDOW_EDGE_DEG, 0, 1);
+  const flying = KITE_ELEV_CENTER_DEG + (KITE_ELEV_EDGE_DEG - KITE_ELEV_CENTER_DEG) * t * t;
+  return flying + (KITE_ELEV_ZENITH_DEG - flying) * clamp(zenith, 0, 1);
 }
 
 /** Health-bar colour shared by the 2D bar and the 3D label bar. */

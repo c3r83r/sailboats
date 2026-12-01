@@ -1,6 +1,7 @@
 import type { PerspectiveCamera } from 'three';
 import { GraphicsQuality, LightningStrike, WeatherState } from '../../../../store/simulation/simulation.models';
 import { Environment } from '../weather-visuals';
+import type { QualityProfile } from './quality';
 import { WaveField } from './wave-field';
 
 // Shared contract and constants for the 3D scene modules. World (x, y) maps to
@@ -62,6 +63,11 @@ export interface FrameContext {
  */
 export interface SceneModule {
   update(frame: FrameContext): void;
+  /**
+   * Switches the module's materials / detail to a graphics quality level
+   * (called once on start and whenever the player changes the setting).
+   */
+  setQuality?(profile: QualityProfile): void;
   /** Removes the module's objects from the scene and frees its GPU resources. */
   dispose(): void;
 }

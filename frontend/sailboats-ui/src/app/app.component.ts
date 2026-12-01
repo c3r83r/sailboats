@@ -11,6 +11,7 @@ import { WaterCanvasComponent } from './features/simulation/components/water-can
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
 import { LoginComponent } from './features/auth/login.component';
+import { VESSELS, VESSEL_ORDER, VesselSpec, vesselOf } from './features/simulation/vessels/vessel-catalog';
 import {
   PACE_LABELS,
   PACE_ORDER,
@@ -25,12 +26,25 @@ import {
   MAX_RUDDER_DEG,
   PointOfSail,
   SailVisualState,
+  betaOf,
+  classifyPointOfSail,
   computeDrive,
   freshControls,
   stepHelm,
   toggleJibWing,
   visualHeel,
 } from './features/simulation/helm/helm-model';
+import {
+  BoardDeckInfo,
+  BoardKind,
+  DEFAULT_BAR,
+  EMPTY_BOARD_INFO,
+  boardDrive,
+  kiteSideMatch,
+  kiteWindowPower,
+  relToDownwind,
+  stepBoard,
+} from './features/simulation/helm/board-helm';
 import { clamp, deg2rad } from './features/simulation/shared/sim-math';
 import { AuthService } from './core/services/auth.service';
 import { PublicStatsService } from './core/services/public-stats.service';
@@ -62,6 +76,7 @@ import {
   HelmControlState,
   LakeSize,
   LakeSummary,
+  VesselClass,
   WeatherPace,
   WeatherRegime,
   WeatherSettings,
@@ -109,11 +124,35 @@ export class AppComponent implements OnInit, OnDestroy {
   viewNotice = '';
   // Renderer detail level, remembered per browser.
   graphicsQuality: GraphicsQuality = loadQuality();
-  readonly qualityOptions: { value: GraphicsQuality; label: string }[] = [
-    { value: 'low', label: 'Grafika: niska' },
-    { value: 'medium', label: 'Grafika: średnia' },
-    { value: 'high', label: 'Grafika: wysoka' },
+  readonly qualityOptions: { value: GraphicsQuality; label: string; hint: string }[] = [
+    { value: 'low', label: 'Niska', hint: 'Prosta grafika, najwyższa płynność — słabsze laptopy i telefony.' },
+    {
+      value: 'medium',
+      label: 'Średnia',
+      hint: 'Cienie, realistyczna woda z odbiciami nieba, atmosferyczne niebo i materiały PBR.',
+    },
+    {
+      value: 'high',
+      label: 'Wysoka',
+      hint: 'Do tego ostrzejsze cienie, poświata (bloom) i wygładzanie krawędzi — dla mocnych kart graficznych.',
+    },
   ];
+  showSettings = false;
+
+  // Vessel: what the player sails now, what they asked for, and the picker.
+  readonly vesselOptions: VesselSpec[] = VESSEL_ORDER.map((id) => VESSELS[id]);
+  playerVessel: VesselClass = 'sloop';
+  preferredVessel: VesselClass = loadVessel();
+  showVesselPicker = false;
+  vesselLockMs = 0;
+  private playerKiteUp = true;
+  private playerCapsized = false;
+  private playerPlaning = false;
+  // Board (windsurf / kite) readouts from the latest snapshot, for the deck.
+  boardInfo: BoardDeckInfo = { ...EMPTY_BOARD_INFO };
+  // A quick Space tap is held this long, so it reaches the server's tick.
+  private jumpUntil = 0;
+  private readonly JUMP_TAP_MS = 220;
   publicStats$ = this.publicStats.stats$;
   // Shown on the login card (e.g. after the session expired while reconnecting).
   authNotice = '';
@@ -206,7 +245,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private readonly pressed = new Set<string>();
   private loopHandle: ReturnType<typeof setInterval> | null = null;
-  private lastSent = { rudder: 0, sailTrim: 0, heelLoad: 0, anchored: true, at: 0 };
+  private lastSent = { rudder: 0, sailTrim: 0, heelLoad: 0, anchored: true, board: '', at: 0 };
   // The server keeps no memory of "what the client meant": re-send the helm at
   // least this often so a lost/overridden value (respawn, capsize) self-heals.
   private readonly CONTROLS_HEARTBEAT_MS = 1000;
@@ -235,6 +274,22 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   /** Wind the helm works with: the local wind at our boat, else the lake wind. */
+  /**
+   * Direction the apparent wind blows toward: the true wind minus the boat's own
+   * motion (same 0.4 speed scaling as the server's heel model).
+   */
+  get apparentWindDir(): number {
+    const trueDir = this.helmWindDir;
+    const w = (this.playerWindKnots ?? this.windStrength) / KNOTS_PER_UNIT;
+    const v = 0.4 * this.playerSpeed;
+    const ax = w * Math.cos(deg2rad(trueDir)) - v * Math.cos(deg2rad(this.playerHeading));
+    const ay = w * Math.sin(deg2rad(trueDir)) - v * Math.sin(deg2rad(this.playerHeading));
+    if (Math.hypot(ax, ay) < 1e-3) {
+      return trueDir;
+    }
+    return (Math.atan2(ay, ax) * 180) / Math.PI;
+  }
+
   get helmWindDir(): number {
     return this.playerWindDir ?? this.windDirection;
   }
@@ -248,8 +303,111 @@ export class AppComponent implements OnInit, OnDestroy {
     return settingsLabel(lake.weather);
   }
 
+  get vessel(): VesselSpec {
+    return vesselOf(this.playerVessel);
+  }
+
+  /** Context hint on the control deck (kite wind window, kite crash...). */
+  get vesselHint(): string {
+    const v = this.vessel;
+    const kind = this.boardKind;
+    const b = this.boardInfo;
+    if (kind && b.airborne) {
+      return kind === 'kite'
+        ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy (Q/E wybiera stronę) i miękko wylądujesz.'
+        : 'W powietrzu! Q = maszt do przodu (opuszcza dziób), E = do tyłu (podnosi). Ląduj lekko na rufę, nie na dziób.';
+    }
+    if (kind === 'kite' && b.landing === 'crash') {
+      return 'Przed lądowaniem przekieruj latawiec w stronę jazdy — puść Spację nisko, nie na szczycie skoku.';
+    }
+    if (kind === 'windsurf' && b.landing === 'catapult') {
+      return 'Maszt za długo z przodu — dziób wbił się w wodę. W locie wystarczy krótkie Q.';
+    }
+    if (kind === 'windsurf' && b.landing === 'crash') {
+      return 'Za stromo na rufę — w locie trzymaj deskę bardziej płasko (krótkie Q).';
+    }
+    if (kind === 'kite' && this.playerCapsized) {
+      return 'Latawcem rzuciło — w szkwale odpuść bar (S) albo trzymaj latawiec bliżej krawędzi okna.';
+    }
+    if (kind && b.swimming) {
+      const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
+      const light = v.minWindKnots > 0 && this.deckWindKnots < v.minWindKnots;
+      return light
+        ? `Głęboka woda i za słaby wiatr na latawiec: płyń z deską (W/S, A/D obrót) na płyciznę albo w miejsce z lepszym wiatrem.`
+        : `Głęboka woda: płyń z deską (W/S, A/D obrót) albo postaw ${rig} klawiszem G.`;
+    }
+    if (v.minWindKnots > 0 && !this.playerKiteUp) {
+      const now = Math.floor(this.deckWindKnots);
+      if (this.deckWindKnots < v.minWindKnots) {
+        return b.walking
+          ? `Za słaby wiatr na latawiec (${now} z min. ${v.minWindKnots} kn) — przejdź płycizną albo plażą w bardziej otwarte miejsce (W/S idź, A/D obrót).`
+          : `Za słaby wiatr na latawiec: potrzeba min. ${v.minWindKnots} kn, teraz ${now} kn.`;
+      }
+    }
+    if (kind === 'kite' && b.walking && b.ashore && b.kiteUp) {
+      return 'Na plaży z latawcem w górze: trzymaj go w zenicie (Z albo T), W/S idź, A/D obrót — wejdź do wody i ruszaj.';
+    }
+    if (kind && b.walking) {
+      const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
+      return b.ashore
+        ? `Na plaży: W/S idź, A/D obrót. Wejdź do wody i postaw ${rig} klawiszem G.`
+        : `Stoisz w płytkiej wodzie: W/S brodzisz, A/D obrót, G stawia ${rig}.`;
+    }
+    if (v.minWindKnots > 0 && !this.playerKiteUp) {
+      return this.controls.rigDown ? 'Latawiec leży na wodzie — postaw go klawiszem G.' : 'Latawiec startuje z wody…';
+    }
+    if (kind === 'windsurf' && this.playerCapsized) {
+      return 'Katapulta! Żagiel za mocno dociągnięty na ten wiatr — luzuj szot (S).';
+    }
+    if (kind === 'windsurf' && b.rigDown) {
+      return this.controls.rigDown
+        ? 'Pędnik leży w wodzie — wyciągnij go klawiszem G. Bez kotwicy: na płyciźnie stoisz, na głębokiej wodzie dryfujesz.'
+        : 'Wyciągasz pędnik z wody…';
+    }
+    if (kind === 'kite' && b.kiteUp && b.kiteElevation >= 80 && this.controls.zenith) {
+      return 'Latawiec w zenicie — stoisz (na głębokiej wodzie dryfujesz). Z = sprowadź go niżej.';
+    }
+    if (kind === 'kite' && b.kiteUp && b.sideMatch < 0.3) {
+      return 'Latawiec po złej stronie okna — skręć nim barem (Q/E) na stronę, w którą płyniesz (T = autopilot).';
+    }
+    if (kind === 'kite' && b.kiteUp && !this.autoTrim && b.kitePower < 0.35 && b.kiteElevation < 80) {
+      return 'Latawiec na krawędzi okna — nie ciągnie. Skręć nim barem (Q/E) w strefę mocy, nisko na środek okna.';
+    }
+    if (kind === 'kite' && b.edge > 0.45) {
+      return 'Krawędź obciążona — Spacja: poślij latawiec w zenit i wyskocz!';
+    }
+    if (kind === 'windsurf' && b.ramp > 0.55 && this.playerPlaning) {
+      return 'Fala przed dziobem — Spacja: wybicie!';
+    }
+    if (!kind && this.playerCapsized) {
+      return 'Wywrotka! Szoty poluzowane — po postawieniu łodzi wybieraj je stopniowo, a w szkwale zrefuj grota (Shift+G).';
+    }
+    if (v.engine && !this.controls.engineOn && this.deckWindKnots < 5 && !this.controls.anchored) {
+      return this.controls.engineDown
+        ? 'Flauta — uruchom silnik (P) i dodaj gazu (R).'
+        : 'Flauta — opuść silnik (O), uruchom go (P) i dodaj gazu (R).';
+    }
+    if (v.engine && this.controls.engineOn && (this.controls.throttle ?? 0) === 0) {
+      return 'Silnik pracuje na luzie — R dodaje gazu.';
+    }
+    return '';
+  }
+
+  /** Windsurf / kite: board controls instead of rudder, jib and anchor. */
+  get boardKind(): BoardKind | null {
+    return this.playerVessel === 'kite' || this.playerVessel === 'windsurf' ? this.playerVessel : null;
+  }
+
+  get mainSailLabel(): string {
+    return this.playerVessel === 'kite' ? 'Latawiec' : this.playerVessel === 'windsurf' ? 'Żagiel' : 'Grot';
+  }
+
+  get mainSheetLabel(): string {
+    return this.playerVessel === 'kite' ? 'Moc' : this.playerVessel === 'windsurf' ? 'Szot' : 'Talia';
+  }
+
   get keyboardEnabled(): boolean {
-    return this.started && !this.showLakeBrowser;
+    return this.started && !this.showLakeBrowser && !this.showVesselPicker;
   }
 
   ngOnInit(): void {
@@ -326,6 +484,28 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerSpeed = player.speed;
     this.playerHealth = player.health ?? 100;
     this.playerRepairing = player.repairing ?? false;
+    this.playerKiteUp = player.kiteUp ?? true;
+    const capsized = player.capsized ?? false;
+    if (capsized && !this.playerCapsized && !this.boardKind) {
+      // Knocked down: let both sheets fly so the boat does not go straight back
+      // over once it is righted (the server keeps no memory of the old trim).
+      this.controls = {
+        ...this.controls,
+        main: { ...this.controls.main, sheet: 0 },
+        jib: { ...this.controls.jib, sheet: 0 },
+      };
+      this.recomputeAndDispatch();
+    }
+    this.playerCapsized = capsized;
+    this.playerPlaning = player.planing ?? false;
+    this.boardInfo = this.boardInfoOf(player);
+    this.vesselLockMs = player.vesselLockMs ?? 0;
+    const vessel = (player.vessel ?? 'sloop') as VesselClass;
+    if (vessel !== this.playerVessel) {
+      this.playerVessel = vessel;
+      // New craft launched from a harbour: start from a clean helm.
+      this.resetControls();
+    }
     this.playerHeelDeg = player.heel ?? 0;
     this.playerWindDir = player.windDir ?? null;
     this.playerWindKnots = player.windKnots ?? null;
@@ -335,6 +515,36 @@ export class AppComponent implements OnInit, OnDestroy {
       this.resetControls();
     }
     this.playerWasSunk = sunk;
+  }
+
+  private boardInfoOf(p: BoatState): BoardDeckInfo {
+    const windDir = p.windDir ?? this.windDirection;
+    const kiteAngle = p.kiteAngle ?? 0;
+    const kiteElevation = p.kiteElevation ?? 0;
+    return {
+      kiteAngle,
+      kiteElevation,
+      kiteUp: p.kiteUp ?? false,
+      rigDown: p.rigDown ?? false,
+      rake: p.rake ?? 0,
+      airborne: p.airborne ?? false,
+      jumpHeight: p.jumpHeight ?? 0,
+      ramp: p.ramp ?? 0,
+      edge: p.edge ?? 0,
+      landing: p.landing ?? null,
+      lastJumpHeight: p.lastJumpHeight ?? 0,
+      lastJumpAir: p.lastJumpAir ?? 0,
+      bestJump: p.bestJump ?? 0,
+      kitePower: kiteWindowPower(kiteAngle - (p.kiteWindowShift ?? 0), kiteElevation),
+      sideMatch: kiteSideMatch(kiteAngle, p.heading, windDir),
+      travelSide: relToDownwind(p.heading, windDir) >= 0 ? 1 : -1,
+      walking: p.walking ?? false,
+      ashore: p.ashore ?? false,
+      swimming: p.swimming ?? false,
+      kiteHeading: p.kiteHeading ?? 0,
+      kiteSteer: p.kiteSteer ?? 0,
+      windowShift: p.kiteWindowShift ?? 0,
+    };
   }
 
   // ---- Keyboard ---------------------------------------------------------------
@@ -357,12 +567,75 @@ export class AppComponent implements OnInit, OnDestroy {
     // Guns: 1 = port broadside, 2 = starboard. Charge while held, fire on release.
     const side = this.fireKeyToSide(key);
     if (side) {
+      if (!this.vessel.gunsPerSide) {
+        return; // boards carry no guns
+      }
       if (this.chargingSide === null && performance.now() >= this.fireReadyAt) {
         this.chargingSide = side;
         this.chargeStart = performance.now();
         this.chargeLevel = 0;
       }
       return;
+    }
+
+    const board = this.boardKind;
+    if (board) {
+      switch (key) {
+        case 'g': // raise / drop the rig, relaunch / drop the kite
+          if (!event.repeat) {
+            this.controls = { ...this.controls, rigDown: !this.controls.rigDown };
+            this.recomputeAndDispatch();
+          }
+          return;
+        case 'z': // kite: park it in the zenith
+          if (board === 'kite' && !event.repeat) {
+            this.controls = { ...this.controls, zenith: !this.controls.zenith };
+            this.recomputeAndDispatch();
+          }
+          return;
+        case ' ': // jump (kite: hold = kite at 12)
+          if (!event.repeat) {
+            this.jumpUntil = performance.now() + this.JUMP_TAP_MS;
+          }
+          this.pressed.add(key);
+          return;
+        case 'x': // let the sail go / push the bar all the way out
+          this.controls =
+            board === 'kite'
+              ? { ...this.controls, bar: 0 }
+              : { ...this.controls, main: { ...this.controls.main, sheet: 0 } };
+          this.recomputeAndDispatch();
+          return;
+        case 'k': // no anchor on a board
+        case 'm': // no jib
+          return;
+      }
+    }
+
+    if (this.vessel.engine) {
+      switch (key) {
+        case 'o': // lower / raise the outboard (raising it stops it)
+          if (!event.repeat) {
+            const down = !this.controls.engineDown;
+            this.controls = { ...this.controls, engineDown: down, engineOn: down && !!this.controls.engineOn };
+            this.recomputeAndDispatch();
+          }
+          return;
+        case 'p': // start / stop (only when lowered into the water)
+          if (!event.repeat && this.controls.engineDown) {
+            this.controls = { ...this.controls, engineOn: !this.controls.engineOn };
+            this.recomputeAndDispatch();
+          }
+          return;
+        case 'r': // throttle up: neutral -> half -> full
+        case 'v': // throttle down
+          if (!event.repeat) {
+            const step = key === 'r' ? 0.5 : -0.5;
+            this.controls = { ...this.controls, throttle: clamp((this.controls.throttle ?? 0) + step, 0, 1) };
+            this.recomputeAndDispatch();
+          }
+          return;
+      }
     }
 
     switch (key) {
@@ -557,6 +830,34 @@ export class AppComponent implements OnInit, OnDestroy {
     (document.activeElement as HTMLElement | null)?.blur();
   }
 
+  toggleSettings(): void {
+    this.showSettings = !this.showSettings;
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  openVesselPicker(): void {
+    this.showVesselPicker = true;
+    this.pressed.clear();
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  closeVesselPicker(): void {
+    this.showVesselPicker = false;
+  }
+
+  chooseVessel(vessel: VesselClass): void {
+    this.preferredVessel = vessel;
+    saveVessel(vessel);
+    if (vessel !== this.playerVessel) {
+      this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
+    }
+    this.showVesselPicker = false;
+  }
+
+  statDots(value: number): number[] {
+    return [1, 2, 3, 4, 5].map((i) => (i <= value ? 1 : 0));
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     try {
@@ -565,6 +866,12 @@ export class AppComponent implements OnInit, OnDestroy {
       /* storage unavailable (private mode): keep it for this session only */
     }
     (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  /** The 3D view could not run the chosen quality (shader/WebGL2 failure). */
+  onQualityFallback(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.viewNotice = 'Twoja karta graficzna nie obsłużyła wyższej jakości grafiki — przełączyliśmy na niską.';
   }
 
   onWebglUnavailable(): void {
@@ -622,6 +929,9 @@ export class AppComponent implements OnInit, OnDestroy {
       this.clearReconnectTimer();
       // Make sure the server has our current helm right away.
       this.lastSent.at = 0;
+      if (this.preferredVessel !== this.playerVessel) {
+        this.store.dispatch(SimulationActions.chooseVessel({ vessel: this.preferredVessel }));
+      }
       return;
     }
     this.connectionState = 'offline';
@@ -698,23 +1008,52 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!this.keyboardEnabled && this.pressed.size > 0) {
       this.pressed.clear();
     }
+    const board = this.boardKind;
+    if (board) {
+      this.controls = stepBoard(
+        this.controls,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          powerUp: this.pressed.has('w'),
+          powerDown: this.pressed.has('s'),
+          q: this.pressed.has('q'),
+          e: this.pressed.has('e'),
+        },
+        {
+          dt,
+          headingDeg: this.playerHeading,
+          windDirectionDeg: this.helmWindDir,
+          autoTrim: this.autoTrim,
+          kind: board,
+          walking: this.boardInfo.walking || this.boardInfo.swimming,
+          airborne: this.boardInfo.airborne,
+        },
+      );
+      const jump = this.pressed.has(' ') || performance.now() < this.jumpUntil;
+      if (jump !== !!this.controls.jump) {
+        this.controls = { ...this.controls, jump };
+      }
+      this.recomputeAndDispatch();
+      return;
+    }
     const step = stepHelm(
       this.controls,
       {
         left: this.pressed.has('a'),
         right: this.pressed.has('d'),
         deployMain: this.pressed.has('g'),
-        deployJib: this.pressed.has('f'),
+        deployJib: this.vessel.hasJib && this.pressed.has('f'),
         reef: this.pressed.has('shift'),
         mainIn: this.pressed.has('w'),
         mainOut: this.pressed.has('s'),
-        jibIn: this.pressed.has('e'),
-        jibOut: this.pressed.has('q'),
+        jibIn: this.vessel.hasJib && this.pressed.has('e'),
+        jibOut: this.vessel.hasJib && this.pressed.has('q'),
       },
       {
         dt,
         headingDeg: this.playerHeading,
-        windDirectionDeg: this.helmWindDir,
+        windDirectionDeg: this.apparentWindDir,
         autoTrim: this.autoTrim,
         jibWing: this.jibWing,
       },
@@ -725,20 +1064,45 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private recomputeAndDispatch(): void {
-    const drive = computeDrive(this.controls, this.playerHeading, this.helmWindDir);
-    this.mainThrust = drive.mainThrust;
-    this.jibThrust = drive.jibThrust;
-    this.mainState = drive.mainState;
-    this.jibState = drive.jibState;
-    this.pointOfSail = drive.pointOfSail;
+    let sailTrim: number;
+    let heelLoad: number;
+    const board = this.boardKind;
+    if (board) {
+      const rigUp = !this.controls.rigDown && !this.boardInfo.rigDown;
+      const d = boardDrive(this.controls, board, this.playerHeading, this.helmWindDir, rigUp);
+      this.mainThrust = d.thrust;
+      this.jibThrust = 0;
+      this.mainState = d.state;
+      this.jibState = 'down';
+      this.pointOfSail = d.pointOfSail;
+      this.heel = clamp(this.playerHeelDeg / 55, -1, 1);
+      sailTrim = d.sailTrim;
+      heelLoad = d.heelLoad;
+    } else {
+      // Sails are trimmed to the wind they feel (apparent); the course name and
+      // the polar stay relative to the true wind (podręcznik s. 31).
+      const drive = computeDrive(this.controls, this.playerHeading, this.apparentWindDir, this.vessel.hasJib, this.vessel.noGoDeg);
+      this.mainThrust = drive.mainThrust;
+      this.jibThrust = drive.jibThrust;
+      this.mainState = drive.mainState;
+      this.jibState = drive.jibState;
+      this.pointOfSail = classifyPointOfSail(betaOf(this.playerHeading, this.helmWindDir), this.vessel.noGoDeg);
+      this.heel = visualHeel(drive, this.playerHeading, this.helmWindDir);
+      sailTrim = drive.sailTrim;
+      heelLoad = drive.heelLoad;
+      // Sail balance for the server: main drive minus jib drive (sent as rake).
+      const balance = this.vessel.hasJib ? clamp(drive.mainThrust - drive.jibThrust, -1, 1) : 0;
+      if (Math.abs((this.controls.rake ?? 0) - balance) > 0.01) {
+        this.controls = { ...this.controls, rake: balance };
+      }
+    }
 
     const rudderRad = deg2rad(this.controls.rudder * MAX_RUDDER_DEG);
     const flow = Math.min(1, this.playerSpeed / 0.8);
     this.rudderWork = Math.abs(Math.sin(2 * rudderRad)) * flow;
-    this.rudderBraking = Math.abs(this.controls.rudder) > 0.78;
-    this.heel = visualHeel(drive, this.playerHeading, this.helmWindDir);
+    this.rudderBraking = !board && Math.abs(this.controls.rudder) > 0.78;
 
-    const controls: HelmControlState = { ...this.controls, sailTrim: drive.sailTrim, heelLoad: drive.heelLoad };
+    const controls: HelmControlState = { ...this.controls, sailTrim, heelLoad };
     this.controls = controls;
 
     // Push to the store/WS when something meaningfully changed, and as a
@@ -748,13 +1112,15 @@ export class AppComponent implements OnInit, OnDestroy {
       Math.abs(controls.rudder - this.lastSent.rudder) > 0.004 ||
       Math.abs(controls.sailTrim - this.lastSent.sailTrim) > 0.004 ||
       Math.abs((controls.heelLoad ?? 0) - this.lastSent.heelLoad) > 0.004 ||
-      controls.anchored !== this.lastSent.anchored;
+      controls.anchored !== this.lastSent.anchored ||
+      boardKey(controls) !== this.lastSent.board;
     if (changed || now - this.lastSent.at >= this.CONTROLS_HEARTBEAT_MS) {
       this.lastSent = {
         rudder: controls.rudder,
         sailTrim: controls.sailTrim,
         heelLoad: controls.heelLoad ?? 0,
         anchored: controls.anchored,
+        board: boardKey(controls),
         at: now,
       };
       this.store.dispatch(SimulationActions.controlsChanged({ controls }));
@@ -764,13 +1130,40 @@ export class AppComponent implements OnInit, OnDestroy {
   // Reset the helm to the start-of-game state (sails down, anchored). Called on
   // login, on every lake change and after a respawn so client and server agree.
   private resetControls(): void {
-    const fresh = freshControls();
+    // Boards start with the rig / kite in the water and have no anchor.
+    const fresh: HelmControlState = this.boardKind
+      ? { ...freshControls(), anchored: false, rigDown: true, bar: DEFAULT_BAR, rake: 0, zenith: false, jump: false }
+      : freshControls();
     this.controls = fresh;
     this.autoTrim = false;
     this.jibWing = 0;
-    this.lastSent = { rudder: 0, sailTrim: 0, heelLoad: 0, anchored: true, at: performance.now() };
+    this.lastSent = {
+      rudder: 0,
+      sailTrim: 0,
+      heelLoad: 0,
+      anchored: fresh.anchored,
+      board: boardKey(fresh),
+      at: performance.now(),
+    };
     this.store.dispatch(SimulationActions.controlsChanged({ controls: fresh }));
   }
+}
+
+/** Board fields that must reach the server when they change. */
+function boardKey(c: HelmControlState): string {
+  return [
+    (c.rake ?? 0).toFixed(2),
+    (c.kitePos ?? 0).toFixed(2),
+    (c.kiteSteer ?? 0).toFixed(2),
+    c.kiteAuto ? 1 : 0,
+    c.rigDown ? 1 : 0,
+    c.zenith ? 1 : 0,
+    c.jump ? 1 : 0,
+    c.walk ?? 0,
+    c.engineDown ? 1 : 0,
+    c.engineOn ? 1 : 0,
+    c.throttle ?? 0,
+  ].join('|');
 }
 
 const QUALITY_KEY = 'sailboats.graphicsQuality';
@@ -786,4 +1179,26 @@ function loadQuality(): GraphicsQuality {
   }
   // Phones and small screens start on medium detail.
   return window.matchMedia?.('(max-width: 900px)').matches ? 'medium' : 'high';
+}
+
+const VESSEL_KEY = 'sailboats.vessel';
+
+function loadVessel(): VesselClass {
+  try {
+    const saved = localStorage.getItem(VESSEL_KEY);
+    if (saved && saved in VESSELS) {
+      return saved as VesselClass;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'sloop';
+}
+
+function saveVessel(vessel: VesselClass): void {
+  try {
+    localStorage.setItem(VESSEL_KEY, vessel);
+  } catch {
+    /* storage unavailable: keep for this session only */
+  }
 }

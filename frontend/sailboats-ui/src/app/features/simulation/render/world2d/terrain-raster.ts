@@ -1,5 +1,6 @@
+import { Lagoon } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
-import { BEACH_TOP, ROCK_RGB, TerrainPalette } from '../terrain-palette';
+import { BEACH_TOP, ROCK_RGB, Rgb, TerrainPalette, hexRgb } from '../terrain-palette';
 
 /** Upper bound on raster pixels per layer (memory + one-off render time). */
 const MAX_PIXELS = 2_500_000;
@@ -15,6 +16,47 @@ const NOISE_CELL = 0.35;
 const SHADOW_MAX_DEPTH = 0.3;
 const SHADOW_NEAR = 0.3;
 const SHADOW_FAR = 0.65;
+/**
+ * Lagoons: water shallower than this (height units) inside a lagoon's circle is
+ * drawn as knee-deep turquoise over sand; the tint fades out between
+ * LAGOON_FADE_DEPTH and LAGOON_MAX_DEPTH and over the last LAGOON_EDGE of the radius.
+ */
+export const LAGOON_MAX_DEPTH = 0.07;
+const LAGOON_FADE_DEPTH = 0.05;
+/** Depth (height units) where the lagoon colour reaches its deepest turquoise. */
+const LAGOON_FULL_DEPTH = 0.045;
+const LAGOON_EDGE = 0.2;
+const LAGOON_SHALLOW: Rgb = hexRgb('#a8e6d2'); // sand seen through a hand's depth of water
+const LAGOON_DEEP: Rgb = hexRgb('#3cbcc4'); // knee- to waist-deep turquoise
+
+/**
+ * How strongly a water point at `dist` from a lagoon's centre (radius
+ * `radius`) and `depth` below sea level takes the lagoon look: 1 inside the
+ * shallow basin, fading at the rim and toward deeper water, 0 elsewhere
+ * (open water is never touched).
+ */
+export function lagoonWeight(dist: number, radius: number, depth: number): number {
+  if (!(radius > 0) || !(depth > 0) || depth >= LAGOON_MAX_DEPTH || !(dist < radius)) {
+    return 0;
+  }
+  const edge = Math.min(1, (radius - dist) / (radius * LAGOON_EDGE));
+  const shallow = 1 - smoothstep(LAGOON_FADE_DEPTH, LAGOON_MAX_DEPTH, depth);
+  return edge * shallow;
+}
+
+/**
+ * Lagoon water colour (sRGB 0..255) for a depth: pale sand-turquoise at the
+ * edges, clear turquoise in the middle, with `ripple` (0..1 noise) for sand
+ * ripples showing through. Writes into and returns `out`.
+ */
+export function lagoonWaterRgb(depth: number, ripple: number, out: Rgb): Rgb {
+  const t = Math.max(0, Math.min(1, depth / LAGOON_FULL_DEPTH));
+  const k = 1 + 0.08 * (ripple - 0.5) * (1 - 0.5 * t);
+  out[0] = (LAGOON_SHALLOW[0] + (LAGOON_DEEP[0] - LAGOON_SHALLOW[0]) * t) * k;
+  out[1] = (LAGOON_SHALLOW[1] + (LAGOON_DEEP[1] - LAGOON_SHALLOW[1]) * t) * k;
+  out[2] = (LAGOON_SHALLOW[2] + (LAGOON_DEEP[2] - LAGOON_SHALLOW[2]) * t) * k;
+  return out;
+}
 
 /**
  * Pre-rendered top-down terrain for the 2D view, built once per map from the
@@ -44,13 +86,29 @@ export class TerrainRaster {
   private readonly noise: Float32Array;
   private readonly palette: TerrainPalette;
   private readonly light: [number, number, number];
+  /** Lagoon circles (x, y, radius) in world units, and the ones crossing the current row. */
+  private readonly lagoons: Float32Array;
+  private readonly rowLagoons: Int32Array;
+  private readonly lagoonRgb: Rgb = [0, 0, 0];
 
-  /** `lightX/Y`: screen direction shadows fall toward (the sun is opposite). */
+  /**
+   * `lightX/Y`: screen direction shadows fall toward (the sun is opposite).
+   * `lagoons`: shallow basins drawn as turquoise over sand.
+   */
   constructor(
     private readonly field: TerrainField,
     lightX: number,
     lightY: number,
+    lagoons: readonly Lagoon[] = [],
   ) {
+    const valid = lagoons.filter((l) => Number.isFinite(l.x) && Number.isFinite(l.y) && l.radius > 0);
+    this.lagoons = new Float32Array(valid.length * 3);
+    valid.forEach((l, n) => {
+      this.lagoons[n * 3] = l.x;
+      this.lagoons[n * 3 + 1] = l.y;
+      this.lagoons[n * 3 + 2] = l.radius;
+    });
+    this.rowLagoons = new Int32Array(valid.length);
     this.palette = TerrainPalette.of(field);
     const area = Math.max(1, field.width * field.height);
     this.pxPerUnit = Math.max(MIN_PX_PER_UNIT, Math.min(MAX_PX_PER_UNIT, Math.sqrt(MAX_PIXELS / area)));
@@ -175,6 +233,14 @@ export class TerrainRaster {
     const nty = ny0 - nj;
     const nRow0 = (((nj % NOISE_SIZE) + NOISE_SIZE) % NOISE_SIZE) * NOISE_SIZE;
     const nRow1 = ((((nj + 1) % NOISE_SIZE) + NOISE_SIZE) % NOISE_SIZE) * NOISE_SIZE;
+    // Lagoons this row passes through (usually none).
+    const lag = this.lagoons;
+    let lagCount = 0;
+    for (let n = 0; n < lag.length; n += 3) {
+      if (Math.abs(wy - lag[n + 1]) < lag[n + 2]) {
+        this.rowLagoons[lagCount++] = n;
+      }
+    }
     let o = py * this.pixelWidth * 4;
 
     for (let px = 0; px < this.pixelWidth; px++, o += 4) {
@@ -244,9 +310,30 @@ export class TerrainRaster {
           ws *= 0.9;
         }
       }
-      water[o] = waterLut[wi] * ws;
-      water[o + 1] = waterLut[wi + 1] * ws;
-      water[o + 2] = waterLut[wi + 2] * ws;
+      let wr = waterLut[wi];
+      let wg = waterLut[wi + 1];
+      let wb = waterLut[wi + 2];
+      if (lagCount > 0 && depth > 0 && depth < LAGOON_MAX_DEPTH) {
+        // Knee-deep lagoon: turquoise over sand with ripples, blended in by
+        // the strongest lagoon covering this point.
+        const wx = (px + 0.5) / ppu;
+        let wgt = 0;
+        for (let m = 0; m < lagCount; m++) {
+          const n = this.rowLagoons[m];
+          wgt = Math.max(wgt, lagoonWeight(Math.hypot(wx - lag[n], wy - lag[n + 1]), lag[n + 2], depth));
+        }
+        if (wgt > 0) {
+          // Sand ripples: the canopy noise at twice the frequency across the row.
+          const ripple = noise[nRow0 + (((wx / NOISE_CELL) * 2) | 0) % NOISE_SIZE];
+          const c = lagoonWaterRgb(depth, ripple, this.lagoonRgb);
+          wr += (c[0] - wr) * wgt;
+          wg += (c[1] - wg) * wgt;
+          wb += (c[2] - wb) * wgt;
+        }
+      }
+      water[o] = wr * ws;
+      water[o + 1] = wg * ws;
+      water[o + 2] = wb * ws;
       water[o + 3] = 255;
     }
   }

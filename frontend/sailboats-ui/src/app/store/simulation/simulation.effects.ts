@@ -28,7 +28,7 @@ export class SimulationEffects {
     () =>
       this.actions$.pipe(
         ofType(SimulationActions.controlsChanged),
-        tap(({ controls }) => this.simulationWsService.sendControls(controls.rudder, controls.sailTrim, controls.anchored, controls.heelLoad ?? 0))
+        tap(({ controls }) => this.simulationWsService.sendControls(controls))
       ),
     { dispatch: false }
   );
@@ -60,6 +60,15 @@ export class SimulationEffects {
         )
       ),
     { dispatch: false }
+  );
+
+  chooseVessel$ = createEffect(
+    () =>
+      this.actions$.pipe(
+        ofType(SimulationActions.chooseVessel),
+        tap(({ vessel }) => this.simulationWsService.sendChooseVessel(vessel)),
+      ),
+    { dispatch: false },
   );
 
   constructor(private actions$: Actions, private simulationWsService: SimulationWsService) {}

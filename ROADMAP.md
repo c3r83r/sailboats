@@ -78,3 +78,8 @@ Najrozsądniej zacząć od dwóch rzeczy równolegle:
 - wystawić backendowy endpoint ze statystyką użytkowników
 
 To daje szybki efekt widoczny dla odwiedzających i przygotowuje grunt pod dalszą rozbudowę.
+
+## Plany szczegółowe
+
+- Świat i pogoda (w realizacji): [docs/PLAN-WORLD-WEATHER.md](docs/PLAN-WORLD-WEATHER.md)
+- Tawerna w porcie (pomysł odłożony): [docs/PLAN-TAVERN.md](docs/PLAN-TAVERN.md)

@@ -1,7 +1,11 @@
 import * as THREE from 'three';
+import { Lagoon } from '../../../../store/simulation/simulation.models';
+import { LAGOON_MAX_DEPTH, lagoonFactor } from './lagoon-zones';
 import { Island } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
 import { BEACH_TOP, ROCK_RGB, TerrainPalette } from '../terrain-palette';
+import { enhanceAlbedo } from './pbr-albedo';
+import { QUALITY_PROFILES, QualityProfile } from './quality';
 
 /**
  * Vertical shape of the terrain in 3D, built once per map: land heights 0..1
@@ -49,9 +53,17 @@ export class TerrainRelief {
     this.ys = ys;
   }
 
-  /** Scene Y of a normalised terrain height (before smoothing). */
+  /**
+   * Scene Y of a normalised terrain height (before smoothing). Land gets a low
+   * beach berm right at the shore (so sand spits and flat beaches stand just
+   * clear of the water instead of being awash), then rises on a gentle curve.
+   */
   y(h: number): number {
-    return h > 0 ? this.peak * Math.pow(h, LAND_CURVE) : -this.depth * Math.pow(-h, 0.7);
+    if (h > 0) {
+      const t = Math.min(1, h / BERM_SPAN);
+      return BERM_Y * t * t * (3 - 2 * t) + this.peak * Math.pow(h, LAND_CURVE);
+    }
+    return -this.depth * Math.pow(-h, 0.7);
   }
 
   /** Smoothed scene Y of grid node (i, j). */
@@ -80,15 +92,25 @@ export class TerrainRelief {
 }
 
 /** Peak height (scene units) on a MEDIUM lake; scales with √cell (bigger islands). */
-const PEAK_AT_MEDIUM = 2.2;
+const PEAK_AT_MEDIUM = 2.6;
 const MEDIUM_CELL = 0.42;
 const MIN_PEAK = 1.2;
-const MAX_PEAK = 4.2;
-/** > 1 keeps the lowlands flat and the hills rounded. */
-const LAND_CURVE = 1.5;
+const MAX_PEAK = 4.6;
+/**
+ * > 1 keeps the lowlands flat and the hills rounded. The map generator
+ * already flattens its land (heights^1.7 x 0.72), so a milder curve here and
+ * a slightly higher peak keep the hills from turning into a pancake.
+ */
+const LAND_CURVE = 1.25;
+/** Beach berm: land rises this much (scene units) over the first BERM_SPAN of height. */
+const BERM_Y = 0.035;
+const BERM_SPAN = 0.025;
 const SMOOTH_PASSES = 2;
 /** Smoothing never lowers land below this (just above the water). */
 const BEACH_Y = 0.03;
+/** Lagoon floors: clean sand (sRGB), and how far toward the shallow end of the seabed scale they are pulled. */
+const LAGOON_SAND = new THREE.Color('#dccb94');
+const LAGOON_SANDY = 0.8;
 
 // Seabed tints by depth (sRGB, converted to linear). Land colours come from
 // the per-map TerrainPalette shared with the 2D view.
@@ -149,7 +171,10 @@ function linearLand(palette: TerrainPalette): Float32Array {
  */
 export class TerrainMesh {
   private mesh: THREE.Mesh | null = null;
-  private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  private readonly material = enhanceAlbedo(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), 'terrain');
+  /** Medium / high: the same colours plus per-pixel detail (see makeDetailMaterial). */
+  private detailMaterial: THREE.MeshStandardMaterial | null = null;
+  private profile: QualityProfile = QUALITY_PROFILES.low;
   private readonly fallbackMaterial = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#8fa766'),
     roughness: 1,
@@ -158,7 +183,22 @@ export class TerrainMesh {
 
   constructor(private readonly scene: THREE.Scene) {}
 
-  build(field: TerrainField, relief: TerrainRelief): void {
+  setQuality(profile: QualityProfile): void {
+    this.profile = profile;
+    if (!profile.pbr && this.detailMaterial) {
+      this.detailMaterial.dispose();
+      this.detailMaterial = null;
+    }
+    if (this.mesh && this.mesh.material !== this.fallbackMaterial) {
+      this.mesh.material = this.landMaterial();
+    }
+    if (this.mesh) {
+      this.mesh.receiveShadow = profile.shadows;
+      this.mesh.castShadow = profile.shadows;
+    }
+  }
+
+  build(field: TerrainField, relief: TerrainRelief, lagoons: readonly Lagoon[] = []): void {
     this.clear();
     const landLut = linearLand(TerrainPalette.of(field));
     const seabed = (seabedLut ??= lut(SEABED_STOPS));
@@ -197,10 +237,18 @@ export class TerrainMesh {
           g += (ROCK.g - g) * rock;
           b += (ROCK.b - b) * rock;
         } else {
-          const si = Math.min(255, (-h * 255) | 0) * 3;
+          // Lagoon basins keep a clean sandy floor under their knee-deep water.
+          const lag = lagoons.length && -h < LAGOON_MAX_DEPTH ? lagoonFactor(lagoons, i * cell, j * cell) : 0;
+          const si = Math.min(255, (-h * (1 - LAGOON_SANDY * lag) * 255) | 0) * 3;
           r = seabed[si];
           g = seabed[si + 1];
           b = seabed[si + 2];
+          if (lag > 0) {
+            const s = 0.55 * lag;
+            r += (LAGOON_SAND.r - r) * s;
+            g += (LAGOON_SAND.g - g) * s;
+            b += (LAGOON_SAND.b - b) * s;
+          }
         }
         col[k * 3] = r;
         col[k * 3 + 1] = g;
@@ -232,7 +280,9 @@ export class TerrainMesh {
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
-    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh = new THREE.Mesh(geo, this.landMaterial());
+    this.mesh.receiveShadow = this.profile.shadows;
+    this.mesh.castShadow = this.profile.shadows;
     this.scene.add(this.mesh);
   }
 
@@ -265,9 +315,69 @@ export class TerrainMesh {
     }
   }
 
+  private landMaterial(): THREE.MeshStandardMaterial {
+    if (!this.profile.pbr) {
+      return this.material;
+    }
+    return this.detailMaterial ?? (this.detailMaterial = enhanceAlbedo(makeDetailMaterial(), 'terrain-detail'));
+  }
+
   dispose(): void {
     this.clear();
     this.material.dispose();
+    this.detailMaterial?.dispose();
     this.fallbackMaterial.dispose();
   }
+}
+
+/**
+ * Terrain material of the PBR levels: the per-vertex palette colours, plus
+ * per-pixel detail — two octaves of value noise breaking up the colour, bare
+ * rock on steep slopes, darker wet sand at the waterline (glossier too) — all
+ * procedural, no texture files.
+ */
+function makeDetailMaterial(): THREE.MeshStandardMaterial {
+  // The sun should dominate on a clear day: less sky reflection on matte ground.
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, envMapIntensity: 0.55 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vTerrainPos;
+varying vec3 vTerrainNormal;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerrainPos;
+varying vec3 vTerrainNormal;
+float stHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float stNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 w = f * f * (3.0 - 2.0 * f);
+  return mix(mix(stHash(i), stHash(i + vec2(1.0, 0.0)), w.x), mix(stHash(i + vec2(0.0, 1.0)), stHash(i + vec2(1.0, 1.0)), w.x), w.y);
+}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+float stN = 0.55 * stNoise(vTerrainPos.xz * 2.7) + 0.45 * stNoise(vTerrainPos.xz * 9.0);
+diffuseColor.rgb *= 0.86 + 0.28 * stN;
+float stSlope = 1.0 - clamp(vTerrainNormal.y, 0.0, 1.0);
+float stRock = smoothstep(0.32, 0.6, stSlope) * smoothstep(0.05, 0.25, vTerrainPos.y);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.25, 0.235, 0.215) * (0.8 + 0.4 * stN), stRock * 0.7);
+float stWet = (1.0 - smoothstep(0.0, 0.08, vTerrainPos.y)) * step(-0.25, vTerrainPos.y);
+diffuseColor.rgb *= 1.0 - 0.3 * stWet;`,
+      )
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.4, stWet);`);
+  };
+  mat.customProgramCacheKey = () => 'sailboats-terrain-detail';
+  return mat;
 }

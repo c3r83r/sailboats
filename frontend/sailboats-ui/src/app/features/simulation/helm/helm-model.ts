@@ -15,6 +15,9 @@ export const KNOTS_PER_UNIT = 4;
 /** Below this deploy fraction a sail counts as furled. */
 const SAIL_UP = 0.05;
 
+/** Drive of a stalled (over-sheeted) sail, as a fraction of its area. */
+const STALL_THRUST = 0.2;
+
 // Control rates (per second).
 const RUDDER_RATE = 2.2;
 const RUDDER_RETURN = 3.2;
@@ -47,8 +50,11 @@ export function optimalSheet(beta: number): number {
   return clamp(1 - (beta - 30) / 130, 0, 1);
 }
 
-export function classifyPointOfSail(beta: number): PointOfSail {
-  if (beta < 30) return 'irons'; // W LINII WIATRU
+/** Default no-go edge when the vessel is unknown (deg off the wind). */
+export const DEFAULT_NO_GO_DEG = 30;
+
+export function classifyPointOfSail(beta: number, noGoDeg = DEFAULT_NO_GO_DEG): PointOfSail {
+  if (beta < noGoDeg) return 'irons'; // W LINII WIATRU
   if (beta < 50) return 'closehaul'; // OSTRY BAJDEWIND
   if (beta < 75) return 'close'; // BAJDEWIND
   if (beta < 105) return 'beam'; // POLWIATR
@@ -64,11 +70,11 @@ export interface SailResult {
 }
 
 /** Per-sail trim model: visual state, forward drive (thrust) and lateral power (heel). */
-export function evaluateSail(deploy: number, sheet: number, beta: number): SailResult {
+export function evaluateSail(deploy: number, sheet: number, beta: number, noGoDeg = DEFAULT_NO_GO_DEG): SailResult {
   if (deploy < SAIL_UP) {
     return { power: 0, thrust: 0, state: 'down' };
   }
-  if (beta < 32) {
+  if (beta < noGoDeg) {
     // In irons: the sail can only flog.
     return { power: 0, thrust: 0, state: 'luff' };
   }
@@ -82,12 +88,14 @@ export function evaluateSail(deploy: number, sheet: number, beta: number): SailR
   if (diff > 0.28) {
     // Hauled past the optimum: stalls, big drag, little thrust.
     const stallArea = deploy * 0.4;
-    return { power: stallArea * projection, thrust: stallArea * 0.5, state: 'stall' };
+    return { power: stallArea * projection, thrust: deploy * STALL_THRUST, state: 'stall' };
   }
   // Sweet spot: working area = deploy (reef) x how close the sheet is to the
   // optimum. Angle independent on purpose; the server polar shapes the speed.
+  // Over-sheeted it never drops below the stalled sail's drive, so the curve
+  // falls monotonically into the stall instead of dipping to zero first.
   const quality = 1 - Math.abs(diff) / 0.25;
-  const area = deploy * clamp(quality, 0, 1);
+  const area = diff > 0 ? Math.max(deploy * clamp(quality, 0, 1), deploy * STALL_THRUST) : deploy * clamp(quality, 0, 1);
   return { power: area * (0.5 + 0.5 * projection), thrust: area, state: 'trim' };
 }
 
@@ -103,42 +111,55 @@ export interface DriveResult {
   pointOfSail: PointOfSail;
 }
 
-export function computeDrive(controls: HelmControlState, headingDeg: number, windDirectionDeg: number): DriveResult {
+/**
+ * @param hasJib false for single-sail rigs (windsurf rig, kite): the one sail
+ *               then provides all the drive and all the heeling load.
+ */
+export function computeDrive(
+  controls: HelmControlState,
+  headingDeg: number,
+  windDirectionDeg: number,
+  hasJib = true,
+  noGoDeg = DEFAULT_NO_GO_DEG,
+): DriveResult {
   const beta = betaOf(headingDeg, windDirectionDeg);
-  const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta);
+  const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta, noGoDeg);
 
   // Jib: self-tacking on most points of sail. Dead downwind it is blanketed by
   // the main and luffs unless winged out to windward ("na motyla").
   let jib: SailResult;
-  if (controls.jib.deploy < SAIL_UP) {
+  if (!hasJib || controls.jib.deploy < SAIL_UP) {
     jib = { power: 0, thrust: 0, state: 'down' };
   } else if (beta >= BUTTERFLY_BETA) {
     const winged = controls.jib.side !== 0 && controls.jib.side === -leewardSide(headingDeg, windDirectionDeg);
     const area = controls.jib.deploy;
     jib = winged ? { power: area * 0.5, thrust: area * 0.9, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
   } else {
-    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta);
+    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
   }
 
   return {
     // How much sail is actually drawing (area x trim quality); the server
     // applies the point-of-sail polar, so this stays angle-free.
-    sailTrim: clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1),
+    sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1) : clamp(main.thrust, 0, 1),
     // How hard the sails are loaded (area x sheet): keeps rising past the
-    // drive optimum, because an over-sheeted sail still heels the boat.
-    heelLoad: clamp(
-      controls.main.deploy * controls.main.sheet * 0.62 + controls.jib.deploy * controls.jib.sheet * 0.38,
-      0,
-      1,
-    ),
+    // drive optimum, because an over-sheeted sail still heels the boat. A
+    // flogging (luffing) or furled sail carries no load (podręcznik s. 34).
+    heelLoad: hasJib
+      ? clamp(sailLoad(controls.main, main.state) * 0.62 + sailLoad(controls.jib, jib.state) * 0.38, 0, 1)
+      : clamp(sailLoad(controls.main, main.state), 0, 1),
     mainThrust: main.thrust,
     jibThrust: jib.thrust,
     mainPower: main.power,
     jibPower: jib.power,
     mainState: main.state,
     jibState: jib.state,
-    pointOfSail: classifyPointOfSail(beta),
+    pointOfSail: classifyPointOfSail(beta, noGoDeg),
   };
+}
+
+function sailLoad(sail: SailControl, state: SailVisualState): number {
+  return state === 'luff' || state === 'down' ? 0 : sail.deploy * sail.sheet;
 }
 
 /** Visual heel -1..+1 (positive = to starboard) from the rig force. */

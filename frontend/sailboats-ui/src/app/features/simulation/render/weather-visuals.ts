@@ -10,7 +10,8 @@ export type Rgb = [number, number, number];
 /** Game hours of sunrise / sunset (the sun is up for 15 h). */
 export const SUNRISE_HOUR = 5.5;
 export const SUNSET_HOUR = 20.5;
-const MAX_SUN_ELEVATION = (62 * Math.PI) / 180;
+/** Midday sun at ~55° (a Masurian summer noon), lower in the morning and evening. */
+const MAX_SUN_ELEVATION = (55 * Math.PI) / 180;
 const MAX_SUN_DEPRESSION = (35 * Math.PI) / 180;
 /** Visibility (world units) of perfectly clear air — the server's maximum. */
 export const CLEAR_VISIBILITY = 40;
@@ -108,6 +109,16 @@ export interface Environment {
   tint2D: Rgb;
   /** 2D: strength of the fog veil 0..1 around the clear circle. */
   fogVeil: number;
+
+  // Night sky, filled by `applyNightSky` (night-sky.ts) after computeEnvironment.
+  /** Moon position (same convention as `sun`). */
+  moon: SunPosition;
+  /** Moon phase 0..1 (0 = new, 0.5 = full). */
+  moonPhase: number;
+  /** Moonlight strength 0..1: zero by day, at new moon, below the horizon; less under cloud. */
+  moonlight: number;
+  /** Star field visibility 0..1 (night, clear sky, dimmer under a bright moon). */
+  stars: number;
 }
 
 export function createEnvironment(): Environment {
@@ -138,6 +149,10 @@ export function createEnvironment(): Environment {
     waterTint: [1, 1, 1],
     tint2D: [1, 1, 1],
     fogVeil: 0,
+    moon: { elevation: -1, azimuth: 0 },
+    moonPhase: 0,
+    moonlight: 0,
+    stars: 0,
   };
 }
 

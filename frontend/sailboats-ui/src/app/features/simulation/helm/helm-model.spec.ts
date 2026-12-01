@@ -82,4 +82,31 @@ describe('helm model', () => {
     expect(wing === 1 || wing === -1).toBe(true);
     expect(toggleJibWing(controls, runHeading, WIND, wing!)).toBe(-wing!);
   });
+
+  it('gives a single-sail rig the full drive', () => {
+    const beta = 90;
+    const controls = { ...freshControls(), main: { deploy: 1, sheet: optimalSheet(beta), side: 0 } };
+    expect(computeDrive(controls, 0, WIND, true).sailTrim).toBeCloseTo(0.6);
+    expect(computeDrive(controls, 0, WIND, false).sailTrim).toBeCloseTo(1);
+    expect(computeDrive(controls, 0, WIND, false).jibState).toBe('down');
+  });
+
+  it('loads (heels) the boat only with sails that draw, not with flogging ones', () => {
+    const c = { ...freshControls(), anchored: false };
+    const sheeted = { ...c, main: { deploy: 1, sheet: 0.9, side: 0 }, jib: { deploy: 1, sheet: 0.9, side: 0 } };
+    expect(computeDrive(sheeted, 0, 90).heelLoad).toBeGreaterThan(0.5); // beam reach, over-sheeted: heels
+    expect(computeDrive(sheeted, 90, 270).heelLoad).toBe(0); // head to wind: both sails flog
+  });
+
+  it('loses drive monotonically as a sail is sheeted past its optimum', () => {
+    const beta = 90;
+    const best = optimalSheet(beta);
+    let last = Infinity;
+    for (let sheet = best; sheet <= 1.0001; sheet += 0.01) {
+      const t = evaluateSail(1, Math.min(1, sheet), beta).thrust;
+      expect(t).toBeLessThanOrEqual(last + 1e-9);
+      last = t;
+    }
+    expect(last).toBeGreaterThan(0); // a stalled sail still pulls a little
+  });
 });

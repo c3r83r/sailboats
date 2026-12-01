@@ -1,6 +1,7 @@
 package com.sailboats.weather.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.data.Offset.offset;
 
 import com.sailboats.common.dto.ForecastDto;
 import com.sailboats.common.dto.ForecastEntryDto;
@@ -24,6 +25,19 @@ class WeatherModelTest {
     /** Real millis at which the game clock shows {@code minutes}. */
     private static long at(double minutes) {
         return T0 + (long) (minutes * 60 / WeatherModel.TIME_SCALE * 1000);
+    }
+
+    @Test
+    void aModelRebuiltMidLifeStartsWithASettledBarometer() {
+        // weather-service restarted: the lake was created hours ago (real time).
+        for (long seed = 1; seed <= 8; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed));
+            for (int s = 0; s < 120; s++) {
+                model.update(at(600) + s * 1000L); // two real minutes after the restart
+                assertThat(Math.abs(model.latest().state().pressureTrend()))
+                    .as("seed %d after %d s", seed, s).isLessThan(150.0); // the restart sweep was ~450
+            }
+        }
     }
 
     @Test
@@ -102,9 +116,14 @@ class WeatherModelTest {
         throw new AssertionError("no thunderstorm found in 400 seeds");
     }
 
+    /** HUD tendency thresholds in game hPa/h, mirrored from {@code weather-format.ts}. */
+    private static final double HUD_FALL = -5;
+    private static final double HUD_FAST_FALL = -12;
+
     @Test
     void barometerFallsBeforeAGale() {
         int falling = 0;
+        int fastFalling = 0;
         int cases = 0;
         for (long seed = 1; seed < 300 && cases < 20; seed++) {
             WeatherModel model = new WeatherModel(lake(seed));
@@ -126,9 +145,99 @@ class WeatherModelTest {
             if (model.latest().state().pressureTrend() < 0) {
                 falling++;
             }
+            if (model.latest().state().pressureTrend() <= HUD_FAST_FALL) {
+                fastFalling++;
+            }
         }
         assertThat(cases).isGreaterThan(5);
         assertThat(falling / (double) cases).as("pressure falling ahead of a gale").isGreaterThan(0.7);
+        assertThat(fastFalling / (double) cases).as("HUD shows a fast fall ahead of a gale").isGreaterThan(0.7);
+    }
+
+    @Test
+    void aFastFallingBarometerIsRareAndHeraldsRoughWeather() {
+        // The model's fronts sweep 10-30 hPa within minutes of game time, so the
+        // HUD categories are game-scaled; a "fast fall" must still mean trouble.
+        int samples = 0;
+        int falls = 0;
+        int fastFalls = 0;
+        int rough = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed));
+            for (double gm = 0; gm < 12 * 60; gm += 1) {
+                model.update(at(gm));
+                if (gm < 60) {
+                    continue;
+                }
+                double trend = model.latest().state().pressureTrend();
+                samples++;
+                falls += trend <= HUD_FALL ? 1 : 0;
+                if (trend <= HUD_FAST_FALL) {
+                    fastFalls++;
+                    boolean trouble = false;
+                    for (double ahead = 0; ahead <= 60; ahead += 5) {
+                        Regime r = model.timeline().at(gm + ahead).regime();
+                        trouble |= r == Regime.SHOWERS || r == Regime.THUNDERSTORM || r == Regime.GALE;
+                    }
+                    rough += trouble ? 1 : 0;
+                }
+            }
+        }
+        assertThat(fastFalls / (double) samples).as("share of time with a fast fall").isBetween(0.01, 0.12);
+        assertThat(falls / (double) samples).as("share of time with any fall").isLessThan(0.4);
+        assertThat(rough / (double) fastFalls).as("fast falls followed by showers, storm or gale").isGreaterThan(0.8);
+    }
+
+    @Test
+    void warmFrontRainsSteadilyWhileShowersComeFromCells() {
+        WeatherModel overcast = new WeatherModel(lake(4, new WeatherSettingsDto("fixed", "overcast", null)));
+        WeatherModel showers = new WeatherModel(lake(4, new WeatherSettingsDto("fixed", "showers", null)));
+        for (double gm = 0; gm <= 30; gm += 1) {
+            overcast.update(at(gm));
+            showers.update(at(gm));
+        }
+        // Nimbostratus: lake-wide rain, no convective towers.
+        assertThat(overcast.latest().state().rain()).isGreaterThanOrEqualTo(0.3);
+        assertThat(overcast.cellCount(WeatherModel.CellType.CONGESTUS)).isZero();
+        assertThat(overcast.cellCount(WeatherModel.CellType.CUMULONIMBUS)).isZero();
+        assertThat(overcast.latest().forecast().entries())
+            .allSatisfy(e -> assertThat(e.precipProbability()).isGreaterThanOrEqualTo(0.9));
+        // Showers fall from congestus and cumulonimbus.
+        assertThat(showers.cellCount(WeatherModel.CellType.CONGESTUS)
+            + showers.cellCount(WeatherModel.CellType.CUMULONIMBUS)).isPositive();
+    }
+
+    @Test
+    void stateAndForecastFollowTheThermalCycle() {
+        int checked = 0;
+        for (long seed = 1; seed <= 200 && checked < 5; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed));
+            WeatherTimeline t = model.timeline();
+            t.extendTo(30 * 60);
+            // A calm or fair night, well inside its segment.
+            WeatherTimeline.Segment night = t.segments().stream()
+                .filter(seg -> seg.regime() == Regime.CALM || seg.regime() == Regime.FAIR)
+                .filter(seg -> seg.start() >= 60 && seg.end() - seg.start() >= 60)
+                .filter(seg -> {
+                    double hour = t.hourAt((seg.start() + seg.end()) / 2);
+                    return hour >= 21 || hour < 6;
+                })
+                .findFirst().orElse(null);
+            if (night == null) {
+                continue;
+            }
+            double mid = (night.start() + night.end()) / 2;
+            double nominal = night.regime().windKnots * night.strength();
+            double planned = t.at(mid).windKnots();
+            model.update(at(mid));
+            assertThat(model.latest().state().windKnots()).as("seed %d %s", seed, night.regime())
+                .isCloseTo(planned, offset(0.02))
+                .isLessThan(nominal * 0.8); // night floor 75% of the regime wind
+            ForecastEntryDto block = model.latest().forecast().entries().get(0);
+            assertThat(block.windKnots()).as("forecast, seed %d", seed).isLessThan(nominal * 0.8);
+            checked++;
+        }
+        assertThat(checked).isGreaterThanOrEqualTo(3);
     }
 
     private static LakeWeatherRequest lake(long seed, WeatherSettingsDto settings) {

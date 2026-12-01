@@ -120,6 +120,9 @@ public final class WeatherModel {
         this.lastUpdateMs = lake.createdAtMs();
     }
 
+    /** Game minutes of barometer history needed before a trend is reported. */
+    private static final double TREND_MIN_SPAN = 10;
+
     public LakeWeatherRequest lake() {
         return lake;
     }
@@ -145,6 +148,12 @@ public final class WeatherModel {
 
         // Barometer leads the weather: it already feels the front that is coming.
         double target = timeline.at(gm + PRESSURE_LEAD_MINUTES).pressure();
+        if (firstUpdate) {
+            // A model (re)built mid-life (e.g. after a weather-service restart)
+            // starts settled instead of sweeping from a stale value.
+            pressure = target;
+            waveHeight = equilibriumWave(c);
+        }
         pressure += (target - pressure) * (1 - Math.exp(-dt / 25.0));
         pressureHistory.addLast(new double[] {gm, pressure});
         while (pressureHistory.size() > 2 && pressureHistory.peekFirst()[0] < gm - 60) {
@@ -169,8 +178,12 @@ public final class WeatherModel {
 
     private Map<CellType, Integer> targets(WeatherTimeline.Conditions c) {
         double area = Math.min(6, Math.pow(s, 0.8));
-        double cumulus = (c.cloudCover() <= 0.7 ? c.cloudCover() * 14 : 2) * (1 - c.stratus());
-        double congestus = c.rain() * 6 * (1 - c.stratus() * 0.5);
+        // Layered cloud (stratus below, an altostratus sheet above) shades the
+        // ground and damps convection; showers come from convective cells only,
+        // steady warm-front rain falls from the nimbostratus deck.
+        double cumulus = (c.cloudCover() <= 0.7 ? c.cloudCover() * 14 : 2) * (1 - c.stratus())
+            * (1 - 0.4 * c.altostratus());
+        double congestus = c.convectiveRain() * 6 * (1 - c.stratus() * 0.5);
         double cb = c.storm() * 1.6;
         Map<CellType, Integer> t = new EnumMap<>(CellType.class);
         t.put(CellType.CUMULUS, (int) Math.round(cumulus * area));
@@ -244,7 +257,7 @@ public final class WeatherModel {
                 cell.base = 8 * rs;
                 cell.top = (16 + rng.nextDouble() * 4) * rs;
                 cell.duration = 240 + rng.nextDouble() * 240;
-                cell.rainMax = c.rain() > 0.2 ? 0.35 : 0;
+                cell.rainMax = c.convectiveRain() > 0.2 ? 0.35 : 0;
             }
             case CUMULONIMBUS -> {
                 cell.r = (4.5 + rng.nextDouble() * 2.5) * rs;
@@ -361,7 +374,7 @@ public final class WeatherModel {
         if (pressureHistory.size() >= 2) {
             double[] first = pressureHistory.peekFirst();
             double span = gm - first[0];
-            if (span > 1) {
+            if (span >= TREND_MIN_SPAN) {
                 trend = (pressure - first[1]) / span * 60;
             }
         }

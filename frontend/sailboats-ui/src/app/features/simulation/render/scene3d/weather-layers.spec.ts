@@ -8,6 +8,29 @@ import { FrameContext } from './scene-types';
 import { SkyDome } from './sky-dome';
 import { WaveField } from './wave-field';
 
+// Jest can't load three's ES-module examples; a stand-in with the same uniforms.
+jest.mock('three/examples/jsm/objects/Sky.js', () => {
+  const T = jest.requireActual('three');
+  class Sky extends T.Mesh {
+    constructor() {
+      super(
+        new T.BoxGeometry(1, 1, 1),
+        new T.ShaderMaterial({
+          uniforms: {
+            turbidity: { value: 2 },
+            rayleigh: { value: 1 },
+            mieCoefficient: { value: 0.005 },
+            mieDirectionalG: { value: 0.8 },
+            sunPosition: { value: new T.Vector3() },
+            up: { value: new T.Vector3(0, 1, 0) },
+          },
+        }),
+      );
+    }
+  }
+  return { Sky };
+});
+
 // Smoke test of the 3D weather modules without a GPU: a thunderstorm right
 // over the player, a few frames, a lightning strike, then dispose.
 describe('3D weather modules', () => {

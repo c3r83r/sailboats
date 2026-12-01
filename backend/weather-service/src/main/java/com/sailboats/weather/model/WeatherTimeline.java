@@ -14,6 +14,11 @@ import java.util.Random;
  * <p>A lake created with fixed weather has a single, endless segment. Dynamic
  * weather has a pace: slow (long, settled regimes), dynamic, or very dynamic
  * (short regimes, more squalls and storms).
+ *
+ * <p>On top of the regimes: a warm front announces itself with thickening
+ * cirrus and then altostratus well before the rain, and in fair weather the
+ * thermal part of the wind follows the sun (dynamic weather only; a fixed
+ * lake keeps a steady wind).
  */
 final class WeatherTimeline {
 
@@ -22,13 +27,26 @@ final class WeatherTimeline {
     static final double COLD_FRONT_MINUTES = 3;
     private static final double MAX_WIND_OFFSET = 75;
 
+    /**
+     * Warm-front precursors (podręcznik s. 134-136): cirrus thickens into
+     * cirrostratus from this many game minutes before the front, ...
+     */
+    static final double HERALD_CIRRUS_MINUTES = 90;
+    /** ... and a grey altostratus sheet spreads during the last 45 minutes. */
+    static final double HERALD_ALTOSTRATUS_MINUTES = 45;
+    private static final double HERALD_CIRRUS = 0.8;
+    private static final double HERALD_ALTOSTRATUS = 0.6;
+
+    /** Diurnal thermal cycle (s. 130): wind relative to the regime's nominal value at the 13-14 h peak. */
+    static final double THERMAL_PEAK = 1.15;
+
     record Segment(double start, double end, Regime regime, double windOffset, double strength) {
     }
 
     /** Blended conditions at one moment of the plan. */
     record Conditions(Regime regime, double windOffset, double windKnots, double gustiness, double cloudCover,
                       double rain, double storm, double fog, double pressure, double stratus, double altostratus,
-                      double cirrus) {
+                      double cirrus, double convectiveRain) {
     }
 
     private final Random rng;
@@ -65,6 +83,8 @@ final class WeatherTimeline {
                 offset += 30 + rng.nextDouble() * 30;     // veer
             } else if (next.warmFront()) {
                 offset -= 15 + rng.nextDouble() * 15;     // back
+            } else if (next.showery()) {
+                offset += 10 + rng.nextDouble() * 10;     // cold, unstable air: veer a little
             } else {
                 offset *= 0.4 + rng.nextDouble() * 0.3;   // settle toward the prevailing wind
                 offset += (rng.nextDouble() - 0.5) * 20;
@@ -83,29 +103,78 @@ final class WeatherTimeline {
     }
 
     Segment segmentAt(double minutes) {
-        for (Segment s : segments) {
-            if (minutes < s.end()) {
-                return s;
+        return segments.get(indexAt(minutes));
+    }
+
+    private int indexAt(double minutes) {
+        for (int i = 0; i < segments.size(); i++) {
+            if (minutes < segments.get(i).end()) {
+                return i;
             }
         }
-        return last();
+        return segments.size() - 1;
     }
 
     /** Conditions at {@code minutes}, blended across the change of regime. */
     Conditions at(double minutes) {
-        Segment cur = segmentAt(minutes);
-        Segment prev = null;
-        int idx = segments.indexOf(cur);
-        if (idx > 0) {
-            prev = segments.get(idx - 1);
+        int idx = indexAt(minutes);
+        Segment cur = segments.get(idx);
+        Conditions now = local(cur, idx, minutes);
+        if (idx == 0) {
+            return now;
         }
-        double blend = 1;
-        if (prev != null) {
-            double len = cur.regime().coldFront() ? COLD_FRONT_MINUTES : TRANSITION_MINUTES;
-            blend = smooth((minutes - cur.start()) / len);
+        double len = cur.regime().coldFront() ? COLD_FRONT_MINUTES : TRANSITION_MINUTES;
+        double blend = smooth((minutes - cur.start()) / len);
+        return blend >= 1 ? now : lerp(local(segments.get(idx - 1), idx - 1, minutes), now, blend);
+    }
+
+    /** A segment's own conditions at {@code minutes}: precursors of the next front and the time of day. */
+    private Conditions local(Segment s, int idx, double minutes) {
+        Conditions c = of(s);
+        if (idx + 1 < segments.size()) {
+            c = heralded(c, segments.get(idx + 1), minutes);
         }
-        Conditions now = of(cur);
-        return prev == null || blend >= 1 ? now : lerp(of(prev), now, blend);
+        if ("fixed".equals(pace)) {
+            return c;
+        }
+        double cloud = Math.max(c.cloudCover(), c.altostratus());
+        return withWind(c, c.windKnots() * diurnal(c.regime(), hourAt(minutes), cloud));
+    }
+
+    /**
+     * Ahead of a warm front the sky thickens long before the rain: cirrus into
+     * cirrostratus from {@link #HERALD_CIRRUS_MINUTES}, then altostratus from
+     * {@link #HERALD_ALTOSTRATUS_MINUTES}. A sailor who reads the sky sees it coming.
+     */
+    private static Conditions heralded(Conditions c, Segment next, double minutes) {
+        if (!next.regime().warmFront() || c.regime().warmFront()) {
+            return c;
+        }
+        double lead = next.start() - minutes; // goes negative while the front blends in
+        if (lead >= HERALD_CIRRUS_MINUTES) {
+            return c;
+        }
+        double ci = smooth((HERALD_CIRRUS_MINUTES - lead) / (HERALD_CIRRUS_MINUTES - HERALD_ALTOSTRATUS_MINUTES));
+        double as = smooth((HERALD_ALTOSTRATUS_MINUTES - lead) / HERALD_ALTOSTRATUS_MINUTES);
+        double cirrus = Math.max(c.cirrus(), mix(c.cirrus(), HERALD_CIRRUS, ci));
+        double altostratus = Math.max(c.altostratus(), mix(c.altostratus(), HERALD_ALTOSTRATUS, as));
+        return new Conditions(c.regime(), c.windOffset(), c.windKnots(), c.gustiness(), c.cloudCover(), c.rain(),
+            c.storm(), c.fog(), c.pressure(), c.stratus(), altostratus, cirrus, c.convectiveRain());
+    }
+
+    /**
+     * Share of the nominal wind blowing at {@code hour} (podręcznik s. 130): the
+     * thermal wind builds from a calm morning to a peak at 13-14 h and dies
+     * away toward a calm evening. Clouds cut the heating. Regimes driven by
+     * fronts ({@code thermalFloor = 1}) keep their wind.
+     */
+    static double diurnal(Regime r, double hour, double cloud) {
+        if (r.thermalFloor >= 1) {
+            return 1;
+        }
+        double sun = Math.max(0, Math.sin(Math.PI * (hour - 8) / 11));
+        double heating = sun * (1 - 0.6 * Math.max(0, Math.min(1, cloud)));
+        return r.thermalFloor + (THERMAL_PEAK - r.thermalFloor) * heating;
     }
 
     double hourAt(double minutes) {
@@ -167,7 +236,12 @@ final class WeatherTimeline {
     private static Conditions of(Segment s) {
         Regime r = s.regime();
         return new Conditions(r, s.windOffset(), r.windKnots * s.strength(), r.gustiness, r.cloudCover, r.rain,
-            r.storm, r.fog, r.pressure, r.stratus, r.altostratus, r.cirrus);
+            r.storm, r.fog, r.pressure, r.stratus, r.altostratus, r.cirrus, r.rain * r.convective);
+    }
+
+    private static Conditions withWind(Conditions c, double knots) {
+        return new Conditions(c.regime(), c.windOffset(), knots, c.gustiness(), c.cloudCover(), c.rain(), c.storm(),
+            c.fog(), c.pressure(), c.stratus(), c.altostratus(), c.cirrus(), c.convectiveRain());
     }
 
     private static Conditions lerp(Conditions a, Conditions b, double t) {
@@ -176,7 +250,8 @@ final class WeatherTimeline {
             mix(a.windKnots(), b.windKnots(), t), mix(a.gustiness(), b.gustiness(), t),
             mix(a.cloudCover(), b.cloudCover(), t), mix(a.rain(), b.rain(), t), mix(a.storm(), b.storm(), t),
             mix(a.fog(), b.fog(), t), mix(a.pressure(), b.pressure(), t), mix(a.stratus(), b.stratus(), t),
-            mix(a.altostratus(), b.altostratus(), t), mix(a.cirrus(), b.cirrus(), t));
+            mix(a.altostratus(), b.altostratus(), t), mix(a.cirrus(), b.cirrus(), t),
+            mix(a.convectiveRain(), b.convectiveRain(), t));
     }
 
     private static double mix(double a, double b, double t) {

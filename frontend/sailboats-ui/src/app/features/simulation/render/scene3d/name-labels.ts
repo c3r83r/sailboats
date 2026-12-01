@@ -50,7 +50,28 @@ interface LabelEntry {
   baseH: number;
   /** Visible per the boat sync (fog / range), before the camera check. */
   wanted: boolean;
+  /** On-screen height clamp of the text row (CSS px) and the distance beyond which it hides. */
+  minPx: number;
+  maxPx: number;
+  maxDistance: number;
 }
+
+/** A named place on the map (lagoon): a quieter, static label. */
+export interface PlaceLabel {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+const PLACE_PREFIX = 'place:';
+const PLACE_FONT_PX = 30;
+const PLACE_FONT = `italic 500 ${PLACE_FONT_PX}px "Segoe UI", system-ui, sans-serif`;
+const PLACE_ROW_H = PLACE_FONT_PX + 18;
+const PLACE_MIN_PX = 11;
+const PLACE_MAX_PX = 19;
+const PLACE_MAX_DISTANCE = 48;
 
 export class NameLabels {
   private readonly entries = new Map<string, LabelEntry>();
@@ -92,7 +113,20 @@ export class NameLabels {
         sprite.renderOrder = 6;
         sprite.center.set(0.5, 0); // anchor at the bottom edge
         this.scene.add(sprite);
-        entry = { sprite, text, anchored: info.anchored, health, sunk: info.sunk, capsized: info.capsized, baseW: 1, baseH: 1, wanted: true };
+        entry = {
+          sprite,
+          text,
+          anchored: info.anchored,
+          health,
+          sunk: info.sunk,
+          capsized: info.capsized,
+          baseW: 1,
+          baseH: 1,
+          wanted: true,
+          minPx: MIN_NAME_PX,
+          maxPx: MAX_NAME_PX,
+          maxDistance: Infinity,
+        };
         this.entries.set(boatId, entry);
       }
       const material = entry.sprite.material;
@@ -131,7 +165,7 @@ export class NameLabels {
         continue;
       }
       const d = entry.sprite.position.distanceTo(camera.position);
-      if (d < MIN_CAMERA_DISTANCE) {
+      if (d < MIN_CAMERA_DISTANCE || d > entry.maxDistance) {
         entry.sprite.visible = false;
         continue;
       }
@@ -139,8 +173,52 @@ export class NameLabels {
       // Pixels per world unit at this distance, and the name row's natural size.
       const pxPerUnit = viewportHeight / (2 * d * tanHalf);
       const namePx = NAME_ROW_H * WORLD_PER_PX * pxPerUnit;
-      const k = Math.max(MIN_NAME_PX, Math.min(MAX_NAME_PX, namePx)) / namePx;
+      const k = Math.max(entry.minPx, Math.min(entry.maxPx, namePx)) / namePx;
       entry.sprite.scale.set(entry.baseW * k, entry.baseH * k, 1);
+    }
+  }
+
+  /**
+   * Replaces the place labels (lagoon names): quieter than the boat labels —
+   * italic, no frame, smaller on screen and hidden beyond ~48 units. `y` is
+   * the label's bottom edge.
+   */
+  setPlaces(places: readonly PlaceLabel[]): void {
+    for (const key of Array.from(this.entries.keys())) {
+      if (key.startsWith(PLACE_PREFIX)) {
+        this.remove(key);
+      }
+    }
+    for (const place of places) {
+      const text = (place.name ?? '').trim();
+      const drawn = text ? this.drawPlace(text) : null;
+      if (!drawn) {
+        continue;
+      }
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(drawn.canvas), transparent: true, depthTest: false, depthWrite: false, opacity: 0.78 }),
+      );
+      sprite.renderOrder = 5;
+      sprite.center.set(0.5, 0);
+      sprite.position.set(place.x, place.y, place.z);
+      const baseW = drawn.cssW * WORLD_PER_PX;
+      const baseH = drawn.cssH * WORLD_PER_PX;
+      sprite.scale.set(baseW, baseH, 1);
+      this.scene.add(sprite);
+      this.entries.set(PLACE_PREFIX + place.id, {
+        sprite,
+        text,
+        anchored: false,
+        health: 100,
+        sunk: false,
+        capsized: false,
+        baseW,
+        baseH,
+        wanted: true,
+        minPx: PLACE_MIN_PX,
+        maxPx: PLACE_MAX_PX,
+        maxDistance: PLACE_MAX_DISTANCE,
+      });
     }
   }
 
@@ -171,6 +249,30 @@ export class NameLabels {
     }
     ctx.font = font;
     return Math.ceil(ctx.measureText(text).width);
+  }
+
+  // Place name: light italic text with a soft dark halo, no pill.
+  private drawPlace(text: string): { canvas: HTMLCanvasElement; cssW: number; cssH: number } | null {
+    const dpr = Math.min(devicePixelRatio(), 2);
+    const cw = this.measure(PLACE_FONT, text) + PAD_X;
+    const ch = PLACE_ROW_H;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return null;
+    }
+    ctx.scale(dpr, dpr);
+    ctx.font = PLACE_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 20, 30, 0.75)';
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = 'rgba(214, 248, 240, 0.95)';
+    ctx.fillText(text, cw / 2, ch / 2 + 1);
+    // Scale so the text row matches a boat label's name row before clamping.
+    return { canvas, cssW: (cw * NAME_ROW_H) / PLACE_ROW_H, cssH: NAME_ROW_H };
   }
 
   // A soft translucent pill: [anchor] name, then (when damaged) a health bar,

@@ -25,7 +25,9 @@ import {
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
 import { BoatInterpolator } from '../../render/boat-interpolator';
-import { BoatModelFactory, BoatVisual, RigParams } from '../../render/scene3d/boat-model-factory';
+import { BoatModelFactory, BoatVisual, RigParams, createRigParams } from '../../render/scene3d/boat-model-factory';
+import { VESSEL_FRAMING, vesselWorldLength } from '../../render/scene3d/boat-visual';
+import { vesselOf } from '../../vessels/vessel-catalog';
 import { BuoyLayer } from '../../render/scene3d/buoy-layer';
 import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
 import { CompassOverlay } from '../../render/scene3d/compass-overlay';
@@ -40,6 +42,9 @@ import { WaterSurface } from '../../render/scene3d/water-surface';
 import { WaveField } from '../../render/scene3d/wave-field';
 import { WindStreaks } from '../../render/scene3d/wind-streaks';
 import { WorldLayer } from '../../render/scene3d/world-layer';
+import { QualityProfile, qualityProfile } from '../../render/scene3d/quality';
+import { RenderPipeline } from '../../render/scene3d/render-pipeline';
+import { setAlbedoCorrection } from '../../render/scene3d/pbr-albedo';
 import { CloudLayer } from '../../render/scene3d/cloud-layer';
 import { LightningLayer } from '../../render/scene3d/lightning-layer';
 import { RainLayer } from '../../render/scene3d/rain-layer';
@@ -53,12 +58,12 @@ import {
 } from '../../render/sim-render-utils';
 import { RAD2DEG, clamp01, deg2rad, pointOfSailBeta, smoothingFactor } from '../../shared/sim-math';
 import { LightningTracker, computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
+import { applyNightSky } from '../../render/night-sky';
 
 const MAX_FRAME_DT = 0.05; // s — clamp after a hidden tab / long frame
-/** Pixel-ratio cap per graphics quality. */
-const MAX_PIXEL_RATIO: Readonly<Record<GraphicsQuality, number>> = { low: 1, medium: 1.5, high: 2 };
+
 /** Upper bound on drawing-buffer pixels on hi-DPI screens (never below 1x). */
-const MAX_RENDER_PIXELS: Readonly<Record<GraphicsQuality, number>> = { low: 1_200_000, medium: 2_000_000, high: 2_500_000 };
+
 const FLASH_DECAY = 0.12; // s — lightning flash fade
 
 const HEEL_EASE_RATE = 9.75; // 1/s — the old 0.15-per-frame easing at 60 fps
@@ -67,10 +72,14 @@ const SINK_RATE = 0.9; // 1/s — how fast a sunk boat settles
 const SINK_DEPTH = 1.1; // world units the hull settles below the surface
 const SINK_PITCH = 0.35; // rad, bow-up as the stern goes first
 const SINK_ROLL = 0.45; // rad of extra list while sinking
+const METRES_PER_UNIT = 5; // server jump heights are in metres; 1 world unit ~ 5 m
+const PLACE_LABEL_Y = 0.55; // lagoon name above the water
+const JUMP_EASE_RATE = 12; // 1/s — smooths the jump height / pitch between snapshots
 const CANNON_RELOAD_S = 2.0; // matches server FIRE_COOLDOWN_MS
 const CANNON_MAX_ELEV = 0.22; // rad the muzzles lift mid-reload
 const CANNON_EASE_RATE = 10; // 1/s
-const LABEL_BASE_Y = 2.03; // label bottom edge above the waterline
+/** The yacht's hull length in world units: the wake is sized relative to it. */
+const SLOOP_WORLD_LENGTH = vesselWorldLength('sloop');
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -171,6 +180,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() quality: GraphicsQuality = 'high';
   /** Emitted (asynchronously) when a WebGL context can't be created. */
   @Output() readonly webglUnavailable = new EventEmitter<void>();
+  /** Emitted (with 'low') when the chosen quality can't run here (no WebGL2, shader error). */
+  @Output() readonly qualityFallback = new EventEmitter<GraphicsQuality>();
 
   @ViewChild('host') hostRef?: ElementRef<HTMLDivElement>;
   @ViewChild('fallback') fallbackRef?: ElementRef<HTMLDivElement>;
@@ -202,6 +213,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private buoyLayer?: BuoyLayer;
   private projectileLayer?: ProjectileLayer;
   private compass?: CompassOverlay;
+  private sky?: SkyDome;
+  private pipeline?: RenderPipeline;
+  /** Quality actually in use (may be lower than requested after a fallback). */
+  private profile: QualityProfile = qualityProfile('low');
+  private shaderFailed = false;
 
   private readonly frame: FrameContext = {
     t: 0,
@@ -224,25 +240,18 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private readonly interp = new BoatInterpolator();
   private readonly boatVisuals = new Map<string, BoatVisual>();
   private readonly seenBoats = new Set<string>();
+  /** The player's hull length relative to the yacht, and planing (sizes the wake). */
+  private playerSize = 1;
+  private playerPlaning = false;
+  private playerAirborne = false;
+  /** The player's smoothed jump height (world units): the camera rises part of the way. */
+  private playerLift = 0;
   private readonly qYaw = new THREE.Quaternion();
   private readonly qPitch = new THREE.Quaternion();
   private readonly qRoll = new THREE.Quaternion();
+  private readonly vFocus = new THREE.Vector3();
   private readonly labelInfo: LabelInfo = { anchored: false, health: 100, sunk: false, capsized: false };
-  private readonly rigParams: RigParams = {
-    mainDeploy: 0,
-    mainSheet: 0,
-    jibDeploy: 0,
-    jibSheet: 0,
-    mainLuff: false,
-    jibLuff: false,
-    jibSide: 1,
-    lee: 1,
-    gust: 1,
-    camberScale: 1,
-    sailsHidden: false,
-    sparsHidden: false,
-    t: 0,
-  };
+  private readonly rigParams: RigParams = createRigParams();
 
   // Camera keys: 9 / 0 or left/right orbit, up/down tilt, C back to the default view.
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -306,7 +315,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['quality'] && !changes['quality'].firstChange) {
-      this.resize(); // pixel-ratio cap depends on the quality
+      this.applyQuality(this.quality);
     }
     if (changes['keyboardEnabled'] && !this.keyboardEnabled) {
       this.chase?.stopInput();
@@ -330,6 +339,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       return;
     }
     renderer.shadowMap.enabled = false;
+    // A shader that fails to compile (old GPU / driver) drops the view to low.
+    renderer.debug.onShaderError = (gl, program, vs, fs) => {
+      console.error('[scene-3d] shader compile error', gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs));
+      this.shaderFailed = true;
+    };
     renderer.domElement.style.display = 'block';
     host.appendChild(renderer.domElement);
     this.renderer = renderer;
@@ -343,8 +357,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.world = new WorldLayer(scene);
     // Every per-frame scene module; future weather (clouds, rain, lightning)
     // and towns-at-night plug in here.
+    this.sky = new SkyDome(scene);
+    this.sky.setRenderer(renderer);
     this.ambient = [
-      new SkyDome(scene),
+      this.sky,
       this.water,
       new WindStreaks(scene),
       this.world,
@@ -358,6 +374,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.shore = new LakeShore(scene);
     this.buoyLayer = new BuoyLayer(scene);
     this.projectileLayer = new ProjectileLayer(scene);
+    this.pipeline = new RenderPipeline(renderer, scene, this.chase.camera);
+    this.applyQuality(this.quality);
 
     this.zone.runOutsideAngular(() => {
       this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -398,6 +416,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.ambient.forEach((m) => m.dispose());
     this.ambient = [];
     this.compass?.dispose();
+    this.pipeline?.dispose();
     if (this.scene) {
       disposeObjectTree(this.scene); // final sweep for anything left behind
     }
@@ -416,6 +435,49 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     }
     this.renderer = undefined;
     this.scene = undefined;
+  }
+
+  /**
+   * Switches every part of the scene to a quality level, live: renderer tone
+   * mapping and shadows, post-processing, sky, water and terrain materials.
+   * Medium/high need WebGL2; without it the view stays on low.
+   */
+  private applyQuality(requested: GraphicsQuality): void {
+    const renderer = this.renderer;
+    const scene = this.scene;
+    if (!renderer || !scene) {
+      return;
+    }
+    let profile = qualityProfile(requested);
+    if (profile.pbr && !renderer.capabilities.isWebGL2) {
+      console.warn('[scene-3d] WebGL2 unavailable: graphics quality falls back to low');
+      profile = qualityProfile('low');
+      this.zone.run(() => setTimeout(() => this.qualityFallback.emit('low'), 0));
+    }
+    this.profile = profile;
+    this.pipeline?.apply(profile);
+    setAlbedoCorrection(profile.pbr);
+    for (const module of this.ambient) {
+      module.setQuality?.(profile);
+    }
+    this.wake?.setQuality(profile);
+    this.boatFactory?.setQuality(profile);
+    // Tone mapping, shadows and the environment map are baked into programs.
+    scene.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => (m.needsUpdate = true));
+      } else if (mat) {
+        mat.needsUpdate = true;
+      }
+    });
+    this.resize();
+  }
+
+  private fallBackToLow(reason: string): void {
+    console.warn(`[scene-3d] ${reason}: graphics quality falls back to low`);
+    this.applyQuality('low');
+    this.zone.run(() => setTimeout(() => this.qualityFallback.emit('low'), 0));
   }
 
   private showFallback(): void {
@@ -440,10 +502,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.lastDpr = dpr;
     // Hi-DPI cap: keep the drawing buffer under MAX_RENDER_PIXELS, but never
     // drop below one buffer pixel per CSS pixel.
-    const quality = this.quality in MAX_PIXEL_RATIO ? this.quality : 'high';
-    const pixelCap = Math.max(1, Math.sqrt(MAX_RENDER_PIXELS[quality] / (w * h)));
-    renderer.setPixelRatio(Math.min(dpr, MAX_PIXEL_RATIO[quality], pixelCap));
+    const profile = this.profile;
+    const pixelCap = Math.max(1, Math.sqrt(profile.maxRenderPixels / (w * h)));
+    const pixelRatio = Math.min(dpr, profile.maxPixelRatio, pixelCap);
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h); // updateStyle=true keeps the canvas CSS size in sync with the host
+    this.pipeline?.setSize(w, h, pixelRatio);
     this.chase.setAspect(w / h);
     this.compass?.resize(w, dpr);
     this.viewHeight = h;
@@ -487,6 +551,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
 
     if (this.world?.sync(this.map, this.islands)) {
       this.water?.setTerrain(this.world.terrain);
+      this.water?.setLagoons(this.map?.lagoons);
+      this.syncPlaceLabels();
     }
     this.shore?.sync(this.worldWidth, this.worldHeight);
     this.syncBoats(frame);
@@ -499,7 +565,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const headRad = playerPose ? playerPose.headingRad : deg2rad(90);
     const bx = frame.focusX;
     const bz = frame.focusY;
-    const by = this.waves.height(bx, bz, t);
+    // In a jump the camera rises part of the way with the rider.
+    const by = this.waves.height(bx, bz, t) + this.playerLift * 0.6;
+    this.wake.setVessel(this.playerSize, this.playerPlaning, this.playerAirborne);
     this.wake.update(frame, bx, bz, headRad);
     chase.update(dt, bx, by, bz, headRad, this.groundAt);
 
@@ -508,7 +576,19 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     }
 
     this.labels?.fitToCamera(chase.camera, this.viewHeight);
-    renderer.render(scene, chase.camera);
+    if (this.shaderFailed) {
+      this.shaderFailed = false;
+      if (this.profile.quality !== 'low') {
+        this.fallBackToLow('a shader failed to compile');
+        return;
+      }
+    }
+    this.pipeline?.setNight(frame.env.lampsOn);
+    if (this.pipeline) {
+      this.pipeline.render(dt);
+    } else {
+      renderer.render(scene, chase.camera);
+    }
     this.compass.draw(
       playerPose ? { x: playerPose.x, y: playerPose.y, headingDeg: playerPose.headingRad * RAD2DEG } : undefined,
       this.boats,
@@ -517,12 +597,20 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     );
   }
 
+  // Lagoon names (subtle place labels) just above the water at each lagoon.
+  private syncPlaceLabels(): void {
+    const lagoons = this.map?.lagoons ?? [];
+    this.labels?.setPlaces(
+      lagoons.map((l) => ({ id: l.id, name: l.name, x: l.x, y: Math.max(0, this.world?.groundY(l.x, l.y) ?? 0) + PLACE_LABEL_Y, z: l.y })),
+    );
+  }
+
   // Time of day, weather and lightning for this frame (shared by every module).
   private updateWeather(frame: FrameContext, dt: number): void {
     const nowMs = Date.now();
     frame.weather = this.weather;
     frame.cloudAge = weatherAge(this.weatherReceivedAt, nowMs);
-    frame.quality = this.quality;
+    frame.quality = this.profile.quality;
     frame.worldWidth = this.worldWidth;
     const env = frame.env;
     env.flash *= Math.exp(-dt / FLASH_DECAY);
@@ -537,6 +625,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       }
     }
     computeEnvironment(this.weather, env, VIEW_RADIUS);
+    applyNightSky(env, this.weather, this.map?.seed ?? 0);
   }
 
   private syncBoats(frame: FrameContext): void {
@@ -549,9 +638,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const { t, dt, waves } = frame;
     const heelK = smoothingFactor(HEEL_EASE_RATE, dt);
     const sinkK = smoothingFactor(SINK_RATE, dt);
+    const jumpK = smoothingFactor(JUMP_EASE_RATE, dt);
     const cannonK = smoothingFactor(CANNON_EASE_RATE, dt);
     const gust = windGust(this.windStrength);
     this.seenBoats.clear();
+    let subjectSet = false;
 
     for (const boat of this.boats) {
       const pose = this.interp.get(boat.boatId);
@@ -560,9 +651,27 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       }
       this.seenBoats.add(boat.boatId);
       const isPlayer = boat.boatId === this.playerBoatId;
+      const vessel = vesselOf(boat.vessel).id;
+      if (isPlayer) {
+        const framing = VESSEL_FRAMING[vessel];
+        this.chase?.setFraming(framing.radius, framing.look);
+        this.playerSize = vesselWorldLength(vessel) / SLOOP_WORLD_LENGTH;
+        this.playerPlaning = !!boat.planing && !boat.sunk && !boat.capsized;
+        this.playerAirborne = !!boat.airborne;
+      }
       let visual = this.boatVisuals.get(boat.boatId);
-      if (!visual) {
-        visual = factory.createBoat(boat.boatId, isPlayer);
+      if (visual && visual.vessel !== vessel) {
+        // Switched vessel class: rebuild the model (keeping the attitude).
+        const old = visual;
+        visual = factory.createBoat(boat.boatId, isPlayer, vessel);
+        visual.heelRad = old.heelRad;
+        visual.sink = old.sink;
+        scene.remove(old.group);
+        old.dispose();
+        this.boatVisuals.set(boat.boatId, visual);
+        scene.add(visual.group);
+      } else if (!visual) {
+        visual = factory.createBoat(boat.boatId, isPlayer, vessel);
         this.boatVisuals.set(boat.boatId, visual);
         scene.add(visual.group);
       } else if (visual.highlighted !== isPlayer) {
@@ -573,24 +682,42 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       const capsized = !!boat.capsized;
       const heelDeg = capsized ? CAPSIZE_HEEL_DEG * Math.sign(boat.heel || 1) : boat.heel ?? 0;
       visual.heelRad += (deg2rad(heelDeg) - visual.heelRad) * heelK;
+      // Jumps: height (metres -> world units) and nose-up pitch, eased between snapshots.
+      const airborne = !!boat.airborne && !sunk;
+      const liftTarget = airborne ? Math.max(0, finiteOr(boat.jumpHeight, 0)) / METRES_PER_UNIT : 0;
+      const pitchTarget = airborne ? deg2rad(finiteOr(boat.jumpPitch, 0)) : 0;
       if (pose.snapped) {
         // First sighting or respawn elsewhere: start in the final state instead
         // of animating a sink (or a rise out of the water at the new spot).
         visual.sink = sunk ? 1 : 0;
+        visual.lift = liftTarget;
+        visual.jumpPitch = pitchTarget;
       } else {
         visual.sink += ((sunk ? 1 : 0) - visual.sink) * sinkK;
+        visual.lift += (liftTarget - visual.lift) * jumpK;
+        visual.jumpPitch += (pitchTarget - visual.jumpPitch) * jumpK;
+      }
+      if (isPlayer) {
+        this.playerLift = visual.lift;
       }
 
       // Float on the wave surface at the smoothed position; yaw to the heading,
-      // pitch/list while sinking, then roll to the heel angle.
-      const wy = waves.height(pose.x, pose.y, t);
+      // pitch/list while sinking, then roll to the heel angle. A rider on the
+      // beach stands on the sand.
+      let wy = waves.height(pose.x, pose.y, t);
+      if (boat.ashore) {
+        wy = Math.max(wy, this.world?.groundY(pose.x, pose.y) ?? wy);
+      }
       const g = visual.group;
-      g.position.set(pose.x, wy - SINK_DEPTH * visual.sink, pose.y);
+      g.position.set(pose.x, wy + visual.lift - SINK_DEPTH * visual.sink, pose.y);
       const listSign = visual.heelRad >= 0 ? 1 : -1;
       this.qYaw.setFromAxisAngle(Y_AXIS, -pose.headingRad);
-      this.qPitch.setFromAxisAngle(Z_AXIS, SINK_PITCH * visual.sink);
-      this.qRoll.setFromAxisAngle(X_AXIS, visual.heelRad + SINK_ROLL * visual.sink * listSign);
-      g.quaternion.copy(this.qYaw).multiply(this.qPitch).multiply(this.qRoll);
+      this.qPitch.setFromAxisAngle(Z_AXIS, SINK_PITCH * visual.sink + visual.jumpPitch);
+      this.qRoll.setFromAxisAngle(X_AXIS, visual.hullRoll * visual.heelRad + SINK_ROLL * visual.sink * listSign);
+      // The group only turns with the heading (kites and spray stay level);
+      // the body pitches / heels inside it.
+      g.quaternion.copy(this.qYaw);
+      visual.body.quaternion.copy(this.qPitch).multiply(this.qRoll);
 
       // Beyond the fog nothing is visible: skip the rig work entirely.
       const visible = Math.hypot(pose.x - frame.focusX, pose.y - frame.focusY) <= CULL_DISTANCE;
@@ -601,18 +728,27 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       info.health = boat.health ?? 100;
       info.sunk = sunk;
       info.capsized = capsized;
-      labels.sync(boat.boatId, info, pose.x, wy + LABEL_BASE_Y, pose.y, visible);
+      labels.sync(boat.boatId, info, pose.x, wy + visual.lift + visual.labelY, pose.y, visible);
       if (!visible) {
         continue;
       }
 
       // Sails and burgee follow the true wind at the boat when the server sends it.
       const windDir = boat.windDir ?? this.windDirection;
-      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, windDir);
+      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, dt, windDir, pose.headingRad);
+      if (isPlayer && visual.focusActive) {
+        // Keep the player's kite in frame.
+        const f = this.vFocus.copy(visual.focus).applyQuaternion(g.quaternion).add(g.position);
+        this.chase?.setSubject(f.x, f.y, f.z, true);
+        subjectSet = true;
+      }
 
       // Masthead burgee streaming downwind (the fly models -x, so add PI).
-      visual.flag.rotation.y = Math.PI + pose.headingRad - deg2rad(windDir);
-      visual.flag.rotation.z = Math.sin(t * 6 + boat.x) * 0.07;
+      const flag = visual.flag;
+      if (flag) {
+        flag.rotation.y = Math.PI + pose.headingRad - deg2rad(windDir);
+        flag.rotation.z = Math.sin(t * 6 + boat.x) * 0.07;
+      }
 
       // Cannons sit level when ready and lift while reloading.
       const firedAt = this.projectileLayer?.firedAt(boat.boatId);
@@ -626,6 +762,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       for (const pv of visual.cannonPivots) {
         pv.rotation.z += (elev - pv.rotation.z) * cannonK;
       }
+    }
+
+    if (!subjectSet) {
+      this.chase?.setSubject(0, 0, 0, false);
     }
 
     // Remove boats that left, freeing what they own.
@@ -651,7 +791,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     capsized: boolean,
     gust: number,
     t: number,
+    dt: number,
     windDir: number,
+    headingRad: number,
   ): void {
     const c = isPlayer ? this.controls : null;
     // Other boats only report sailTrim (near zero while luffing), so a sailing
@@ -675,6 +817,44 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.sailsHidden = capsized || sunk;
     p.sparsHidden = capsized;
     p.t = t;
+    p.dt = dt;
+    p.heelRad = visual.heelRad;
+    p.windLocal = deg2rad(windDir) - headingRad;
+    p.mainDown = c ? c.main.deploy < 0.05 || (isPlayer && this.mainState === 'down') : !hoisted;
+    p.anchored = !!boat.anchored;
+    p.capsized = capsized;
+    p.sunk = sunk;
+    p.planing = !!boat.planing;
+    p.kiteUp = boat.kiteUp ?? true;
+    p.rigDown = boat.rigDown ?? null;
+    p.rake = finiteOr(boat.rake, 0);
+    p.kiteAngle = Number.isFinite(boat.kiteAngle) ? (boat.kiteAngle as number) : null;
+    p.kiteElevation = Number.isFinite(boat.kiteElevation) ? (boat.kiteElevation as number) : null;
+    p.kiteZenith = !!boat.kiteZenith;
+    p.airborne = !!boat.airborne && !sunk;
+    p.lift = visual.lift;
+    p.landing = boat.landing ?? null;
+    p.edge = clamp01(finiteOr(boat.edge, 0));
+    p.ramp = clamp01(finiteOr(boat.ramp, 0));
+    p.richFx = this.profile.pbr;
+    p.walking = !!boat.walking;
+    p.ashore = !!boat.ashore;
+    p.speed = finiteOr(boat.speed, 0);
+    p.kiteHeading = Number.isFinite(boat.kiteHeading) ? (boat.kiteHeading as number) : null;
+    p.kiteSteer = clamp01((finiteOr(boat.kiteSteer, 0) + 1) / 2) * 2 - 1;
+    p.engineDown = !!boat.engineDown;
+    p.engineOn = !!boat.engineOn;
+    p.throttle = clamp01(finiteOr(boat.throttle, 0));
+    p.lamps = this.frame.env.lampsOn;
+    // Light sectors: where the camera stands, as a bearing off this boat's bow
+    // (+ toward starboard; last frame's camera, a frame of lag is invisible).
+    const cam = this.chase?.camera.position;
+    const at = visual.group.position;
+    p.viewBearing = cam ? Math.atan2(cam.z - at.z, cam.x - at.x) - headingRad : 0;
     this.boatFactory?.updateRig(visual, p);
   }
+}
+
+function finiteOr(v: number | undefined, fallback: number): number {
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
 }

@@ -140,8 +140,17 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                         boatId, size, payload.bots(), payload.windDirection(), payload.name(), payload.weather());
                 }
             }
+            case "chooseVessel" -> {
+                if (connection.vesselOps.tryConsume()) {
+                    simulationEngine.chooseVessel(boatId,
+                        com.sailboats.simulation.model.VesselClass.fromId(payload.vessel(), null));
+                }
+            }
             case "controls" -> simulationEngine.updateControls(
-                new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored()));
+                new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
+                    payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
+                    payload.kiteSteer(), payload.kiteAuto(), payload.engineDown(), payload.engineOn(),
+                    payload.throttle()));
             default -> connection.recordDroppedMessage();
         }
     }
@@ -301,6 +310,8 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
 
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
-                          String name, WeatherSettingsDto weather) {
+                          String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
+                          boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
+                          boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
     }
 }

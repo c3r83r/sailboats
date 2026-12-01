@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { clamp01, smoothingFactor } from '../../shared/sim-math';
 import { TELEPORT_SNAP_DIST } from '../sim-render-utils';
+import { QualityProfile } from './quality';
 import { FrameContext } from './scene-types';
 
-const WAKE_MAX = 120; // max live crest points
+const WAKE_MAX = 180; // max live crest points
 const WAKE_SPACING = 0.16; // emit a new crest every this many units
 const WAKE_LIFE = 5.0; // seconds before a crest fully fades away
 const WAKE_SPREAD = 0.12; // how fast (units/sec) crests fan outward
@@ -17,6 +18,8 @@ const BOW_FORWARD = 0.45; // bow ahead of the hull centre
 const BOW_LIFT = 0.09;
 const BOW_MAX_OPACITY = 0.85;
 const BOW_FADE_RATE = 5; // 1/s
+const PLANING_LIFE = 1.6; // a planing hull's wake lasts this much longer (a long, thin streak)
+const PLANING_SPACING = 1.3;
 
 interface Crest {
   x: number;
@@ -24,6 +27,8 @@ interface Crest {
   px: number;
   pz: number;
   born: number;
+  /** Seconds this crest lives (longer behind a planing hull). */
+  life: number;
 }
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
@@ -54,6 +59,15 @@ export class WakeEffect {
   /** Smoothed hull speed (scene units/sec) driving the foam. */
   private speed = 0;
   private readonly heading = new THREE.Vector3();
+  /** Foam opacity multiplier: stronger over the bright, reflective PBR water. */
+  private readonly strength = { value: 1 };
+  /** 0 = the original crests (low), 1 = broken into foam patches (medium/high). */
+  private readonly foamy = { value: 0 };
+  private lift = FOAM_LIFT;
+  /** Hull size relative to the yacht (crest offsets / widths) and planing state. */
+  private size = 1;
+  private planing = false;
+  private airborne = false;
 
   constructor(private readonly scene: THREE.Scene) {
     // Two crest ribbons (left & right arm) share one geometry. Each of the
@@ -93,32 +107,53 @@ export class WakeEffect {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      uniforms: { map: { value: this.wakeTex } },
+      uniforms: { map: { value: this.wakeTex }, strength: this.strength, foamy: this.foamy },
       vertexShader: `
         attribute float aAlpha;
         varying float vAlpha;
         varying vec2 vUv;
+        varying vec2 vWorld;
         void main() {
           vAlpha = aAlpha;
           vUv = uv;
+          vWorld = position.xz; // the wake mesh sits at the origin: world coordinates
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: `
         uniform sampler2D map;
+        uniform float strength;
+        uniform float foamy;
         varying float vAlpha;
         varying vec2 vUv;
+        varying vec2 vWorld;
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
         void main() {
           vec4 tx = texture2D(map, vUv);
-          float a = tx.a * vAlpha;
+          // PBR levels: break the crests into world-anchored foam patches.
+          float n = 0.65 * vnoise(vWorld * 3.2) + 0.35 * vnoise(vWorld * 8.5);
+          float breakup = mix(1.0, smoothstep(0.28, 0.72, n) * 1.2, foamy);
+          float a = min(1.0, tx.a * vAlpha * strength * breakup);
           if (a < 0.01) discard;
-          gl_FragColor = vec4(tx.rgb, a);
+          gl_FragColor = vec4(mix(tx.rgb, tx.rgb * vec3(0.9, 0.95, 0.98), foamy), a);
         }
       `,
     });
     this.wake = new THREE.Mesh(this.wakeGeo, this.wakeMat);
     this.wake.frustumCulled = false;
     this.wake.renderOrder = 2; // draw over the (transparent) water
+    // Never lose the depth test against the glossy water of the PBR levels.
+    this.wakeMat.polygonOffset = true;
+    this.wakeMat.polygonOffsetFactor = -2;
+    this.wakeMat.polygonOffsetUnits = -4;
     scene.add(this.wake);
 
     // Bow wave quad on the water plane: local +Z is forward, X is lateral.
@@ -145,6 +180,23 @@ export class WakeEffect {
     scene.add(this.bowWave);
   }
 
+  /** PBR water: the trail sits a little higher (never lost in the glossy surface) and breaks into foam patches. */
+  setQuality(profile: QualityProfile): void {
+    this.strength.value = profile.pbr ? 0.9 : 1;
+    this.foamy.value = profile.pbr ? 1 : 0;
+    this.lift = profile.pbr ? FOAM_LIFT * 1.5 : FOAM_LIFT;
+  }
+
+  /**
+   * Sizes the wake to the player's vessel (`size` = hull length relative to
+   * the yacht) and stretches it into a long, thinner streak while planing.
+   */
+  setVessel(size: number, planing: boolean, airborne = false): void {
+    this.size = Math.min(1.5, Math.max(0.45, size));
+    this.planing = planing;
+    this.airborne = airborne;
+  }
+
   /** Wipes the trail (teleport / respawn / lake change) so no wave streaks across the map. */
   reset(): void {
     this.pts.length = 0;
@@ -158,8 +210,9 @@ export class WakeEffect {
     const { dt, t, waves } = frame;
     const fx = Math.cos(headRad);
     const fz = Math.sin(headRad);
-    const sternX = boatX - fx * STERN_OFFSET;
-    const sternZ = boatZ - fz * STERN_OFFSET;
+    const size = this.size;
+    const sternX = boatX - fx * STERN_OFFSET * size;
+    const sternZ = boatZ - fz * STERN_OFFSET * size;
     // Perpendicular to the heading (on the water plane) — the crests spread along it.
     const perpX = -fz;
     const perpZ = fx;
@@ -183,10 +236,11 @@ export class WakeEffect {
     // boat is actually making way (so a drifting/parked boat leaves no wake).
     const last = pts.length ? pts[pts.length - 1] : null;
     const movedFromLast = last ? Math.hypot(sternX - last.x, sternZ - last.z) : Infinity;
-    if (this.speed > WAKE_MIN_SPEED && movedFromLast >= WAKE_SPACING) {
-      pts.push({ x: sternX, z: sternZ, px: perpX, pz: perpZ, born: t });
+    const spacing = WAKE_SPACING * (this.planing ? PLANING_SPACING : 1);
+    if (this.speed > WAKE_MIN_SPEED && movedFromLast >= spacing && !this.airborne) {
+      pts.push({ x: sternX, z: sternZ, px: perpX, pz: perpZ, born: t, life: WAKE_LIFE * (this.planing ? PLANING_LIFE : 1) });
     }
-    while (pts.length && t - pts[0].born > WAKE_LIFE) {
+    while (pts.length && t - pts[0].born > pts[0].life) {
       pts.shift();
     }
     while (pts.length > WAKE_MAX) {
@@ -202,7 +256,7 @@ export class WakeEffect {
     // Unused rows collapse onto the newest point with zero alpha.
     const idleX = n ? pts[n - 1].x : sternX;
     const idleZ = n ? pts[n - 1].z : sternZ;
-    const idleY = waves.height(idleX, idleZ, t) + FOAM_LIFT;
+    const idleY = waves.height(idleX, idleZ, t) + this.lift;
     for (let i = 0; i < WAKE_MAX; i++) {
       const row = i * 4;
       if (i >= n) {
@@ -217,14 +271,16 @@ export class WakeEffect {
       }
       const p = pts[i];
       const age = t - p.born;
-      const lifeT = clamp01(age / WAKE_LIFE);
+      const lifeT = clamp01(age / p.life);
       // Fade in briefly at birth, then dissolve toward the end of life.
       const fade = Math.min(1, lifeT / 0.08) * (1 - lifeT) * (1 - lifeT);
       const a = fade * speedFade;
       // Crests fan outward as they age (the diverging Kelvin arms).
-      const spread = WAKE_BASE_HALF + age * WAKE_SPREAD;
-      const inner = spread - WAKE_THICK;
-      const outer = spread + WAKE_THICK;
+      // Planing: a narrower V that fans out more slowly (a long, thin streak).
+      const fan = p.life > WAKE_LIFE ? 0.6 : 1;
+      const spread = (WAKE_BASE_HALF + age * WAKE_SPREAD * fan) * size;
+      const inner = spread - WAKE_THICK * size;
+      const outer = spread + WAKE_THICK * size;
       this.setCrestVertex(pos, alpha, row + 0, p.x + p.px * inner, p.z + p.pz * inner, a, frame);
       this.setCrestVertex(pos, alpha, row + 1, p.x + p.px * outer, p.z + p.pz * outer, a, frame);
       this.setCrestVertex(pos, alpha, row + 2, p.x - p.px * inner, p.z - p.pz * inner, a, frame);
@@ -235,15 +291,16 @@ export class WakeEffect {
 
     // Bow wave: sit the moustache quad so its stem lands at the bow, aimed along
     // the heading, growing with speed and sweeping foam back along the hull.
-    const grow = Math.min(1.4, 0.5 + this.speed * 0.25);
+    // A planing hull rides over its bow wave: smaller moustache, spray instead.
+    const grow = Math.min(1.4, 0.5 + this.speed * 0.25) * size * (this.planing ? 0.6 : 1);
     const scaleZ = 1.1 * grow;
-    const centreFwd = BOW_FORWARD - scaleZ / 2;
+    const centreFwd = BOW_FORWARD * size - scaleZ / 2;
     const bx = boatX + fx * centreFwd;
     const bz = boatZ + fz * centreFwd;
     this.bowWave.position.set(bx, waves.height(bx, bz, t) + BOW_LIFT, bz);
     this.bowWave.quaternion.setFromUnitVectors(FORWARD, this.heading.set(fx, 0, fz));
     this.bowWave.scale.set(0.8 * grow, 1, scaleZ);
-    const bowTarget = Math.max(0, Math.min(BOW_MAX_OPACITY, (this.speed - 0.3) / 2.4));
+    const bowTarget = this.airborne ? 0 : Math.max(0, Math.min(BOW_MAX_OPACITY, (this.speed - 0.3) / 2.4));
     this.bowMat.opacity += (bowTarget - this.bowMat.opacity) * smoothingFactor(BOW_FADE_RATE, dt);
   }
 
@@ -260,7 +317,7 @@ export class WakeEffect {
   private setCrestVertex(pos: Float32Array, alpha: Float32Array, v: number, x: number, z: number, a: number, frame: FrameContext): void {
     const o = v * 3;
     pos[o] = x;
-    pos[o + 1] = frame.waves.height(x, z, frame.t) + FOAM_LIFT;
+    pos[o + 1] = frame.waves.height(x, z, frame.t) + this.lift;
     pos[o + 2] = z;
     alpha[v] = a;
   }

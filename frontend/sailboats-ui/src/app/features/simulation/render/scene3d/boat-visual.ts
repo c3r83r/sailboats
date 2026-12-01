@@ -1,0 +1,233 @@
+import * as THREE from 'three';
+import { LandingKind, VesselClass } from '../../../../store/simulation/simulation.models';
+import { VESSELS } from '../../vessels/vessel-catalog';
+import { BOAT_SCALE } from './scene-types';
+
+/** The yacht's hull length in model units (bow 1.42 .. stern -1.2). */
+export const SLOOP_MODEL_LENGTH = 2.62;
+
+/**
+ * Hull length of a vessel class in model units. The yacht keeps its model;
+ * every other class is sized relative to it by the catalogue lengths, so the
+ * 3D proportions between classes match the 2D view and the hit radii.
+ */
+export function vesselModelLength(vessel: VesselClass): number {
+  return (SLOOP_MODEL_LENGTH * VESSELS[vessel].length) / VESSELS.sloop.length;
+}
+
+/** Hull length of a vessel class in world units. */
+export function vesselWorldLength(vessel: VesselClass): number {
+  return vesselModelLength(vessel) * BOAT_SCALE;
+}
+
+/**
+ * Chase-camera framing per class: distance factor and look height (world
+ * units) — the yacht keeps the original view; small boards are framed closer
+ * and lower, the kite a little higher so its canopy stays in the picture.
+ */
+export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look: number }>> = {
+  sloop: { radius: 1, look: 1.45 },
+  schooner: { radius: 1.22, look: 1.75 },
+  omega: { radius: 0.86, look: 1.15 },
+  windsurf: { radius: 0.74, look: 0.95 },
+  kite: { radius: 1, look: 1.3 },
+};
+
+/** Sail / spar state for one frame, already resolved from helm or snapshot. */
+export interface RigParams {
+  mainDeploy: number;
+  mainSheet: number;
+  jibDeploy: number;
+  jibSheet: number;
+  mainLuff: boolean;
+  jibLuff: boolean;
+  /** Side the jib is sheeted to (+1 / -1). */
+  jibSide: number;
+  /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
+  lee: number;
+  gust: number;
+  /** 0.35 close-hauled .. 1.2 dead run: how full the sails are cut. */
+  camberScale: number;
+  /** Sails down (capsized or sunk). */
+  sailsHidden: boolean;
+  /** Boom and furler hidden (capsized: the rig lies in the water). */
+  sparsHidden: boolean;
+  t: number;
+  dt: number;
+  /** Smoothed heel (rad, + = toward starboard / +Z). */
+  heelRad: number;
+  /** Direction the wind blows TOWARD, relative to the bow (rad, + toward starboard / +Z). */
+  windLocal: number;
+  /** The main rig (board sail, kite) is dropped: deploy ~0 or the helm says down. */
+  mainDown: boolean;
+  anchored: boolean;
+  capsized: boolean;
+  sunk: boolean;
+  /** Server: planing (dinghy / boards) — spray and a longer wake. */
+  planing: boolean;
+  /** Server: the kite is in the air. */
+  kiteUp: boolean;
+  /** Server: the board's rig / kite lies in the water (null = not sent: older server). */
+  rigDown: boolean | null;
+  /** Server: windsurf rake -1..1 (+ = mast toward the tail). */
+  rake: number;
+  /** Server: kite azimuth off dead downwind (deg, + clockwise from above) and elevation (deg); null = not sent. */
+  kiteAngle: number | null;
+  kiteElevation: number | null;
+  /** Server: kite parked at the zenith. */
+  kiteZenith: boolean;
+  /** Jumps: in the air, smoothed height above the water (world units), landing verdict after touchdown. */
+  airborne: boolean;
+  lift: number;
+  landing: LandingKind | null;
+  /** Kite edge tension / windsurf wave face ahead, 0..1. */
+  edge: number;
+  ramp: number;
+  /** Medium/high: extra effects (landing splash); low keeps just the lift and the blob shadow. */
+  richFx: boolean;
+  /** Board rider on foot (wading in the shallows, or on the sand when `ashore`), and the speed (world units / s). */
+  walking: boolean;
+  ashore: boolean;
+  speed: number;
+  /** Kite: where the leading edge points on the window seen from behind the rider (deg: 0 up, +90 right, 180 down); null = not sent. */
+  kiteHeading: number | null;
+  /** Kite: bar tilt -1 (left end pulled) .. +1 (right end pulled). */
+  kiteSteer: number;
+  /** Keelboat outboard: lowered into the water, running, throttle 0..1. */
+  engineDown: boolean;
+  engineOn: boolean;
+  throttle: number;
+  /** Night: navigation lights on (0..1, from the environment). */
+  lamps: number;
+  /** Where the camera stands seen from the boat: bearing off the bow (rad, + toward starboard / +Z), for the light sectors. */
+  viewBearing: number;
+}
+
+export function createRigParams(): RigParams {
+  return {
+    mainDeploy: 0,
+    mainSheet: 0,
+    jibDeploy: 0,
+    jibSheet: 0,
+    mainLuff: true,
+    jibLuff: true,
+    jibSide: 1,
+    lee: 1,
+    gust: 0,
+    camberScale: 1,
+    sailsHidden: false,
+    sparsHidden: false,
+    t: 0,
+    dt: 1 / 60,
+    heelRad: 0,
+    windLocal: 0,
+    mainDown: true,
+    anchored: false,
+    capsized: false,
+    sunk: false,
+    planing: false,
+    kiteUp: true,
+    rigDown: null,
+    rake: 0,
+    kiteAngle: null,
+    kiteElevation: null,
+    kiteZenith: false,
+    airborne: false,
+    lift: 0,
+    landing: null,
+    edge: 0,
+    ramp: 0,
+    richFx: false,
+    walking: false,
+    ashore: false,
+    speed: 0,
+    kiteHeading: null,
+    kiteSteer: 0,
+    engineDown: false,
+    engineOn: false,
+    throttle: 0,
+    lamps: 0,
+    viewBearing: 0,
+  };
+}
+
+/** Per-boat moving parts of one vessel class: reshaped every frame, freed on removal. */
+export interface VesselDriver {
+  update(p: RigParams): void;
+  /** Frees only what this boat owns (shared class geometry stays). */
+  dispose(): void;
+}
+
+/**
+ * One boat in the scene. `group` carries the position on the water and the
+ * yaw (world units, never heeled: kites and spray live here); `body` carries
+ * the heel / sinking attitude and the model scale, and holds the hull and the
+ * rig. Everything static is shared with the other boats of the same class; a
+ * boat owns only its driver's sails, lines and identity-coloured materials.
+ */
+export class BoatVisual {
+  readonly group = new THREE.Group();
+  readonly body = new THREE.Group();
+  readonly rig = new THREE.Group();
+  hull: THREE.Group;
+  cannonPivots: THREE.Object3D[] = [];
+  highlighted: boolean;
+  /** Smoothed heel (radians) and sinking progress (0 afloat .. 1 sunk). */
+  heelRad = 0;
+  sink = 0;
+  /** Smoothed jump height above the water (world units) and board pitch in the air (rad, + = nose up). */
+  lift = 0;
+  jumpPitch = 0;
+  driver: VesselDriver | null = null;
+  /** Navigation lights and the anchor ball (boards have none). */
+  lights: VesselDriver | null = null;
+  /** Masthead burgee streaming downwind (boards have none). */
+  flag: THREE.Object3D | null = null;
+  /** A second point the chase camera keeps in frame (the kite), in the boat frame; active while it flies. */
+  readonly focus = new THREE.Vector3();
+  focusActive = false;
+
+  constructor(
+    readonly vessel: VesselClass,
+    hull: THREE.Group,
+    highlighted: boolean,
+    /** Name label height above the waterline (world units). */
+    readonly labelY: number,
+    /** Share of the heel the hull itself rolls by (boards stay flatter; the rider and rig lean instead). */
+    readonly hullRoll: number,
+  ) {
+    this.hull = hull;
+    this.highlighted = highlighted;
+    this.body.scale.setScalar(BOAT_SCALE);
+    this.body.add(hull, this.rig);
+    this.group.add(this.body);
+    this.cannonPivots = collectCannonPivots(hull);
+  }
+
+  /** Frees the resources this boat owns (shared hull/rig parts stay). */
+  dispose(): void {
+    this.driver?.dispose();
+    this.driver = null;
+    this.lights?.dispose();
+    this.lights = null;
+  }
+}
+
+export function collectCannonPivots(hull: THREE.Object3D): THREE.Object3D[] {
+  const pivots: THREE.Object3D[] = [];
+  hull.traverse((o) => {
+    if (o.name === 'cannonPivot') {
+      pivots.push(o);
+    }
+  });
+  return pivots;
+}
+
+/** Marks every mesh under `root` as a shadow caster (drawn into the map on medium/high only). */
+export function castShadows(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !o.userData['noShadow']) {
+      o.castShadow = true;
+    }
+  });
+}

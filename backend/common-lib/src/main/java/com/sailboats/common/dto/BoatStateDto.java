@@ -1,8 +1,15 @@
 package com.sailboats.common.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 
+/**
+ * One boat in a snapshot (20 Hz). Fields that only matter for some vessels
+ * (board, kite, windsurf, outboard) are null - and left out of the JSON - for
+ * the others, which keeps a keelboat at its old size.
+ */
 @Builder
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record BoatStateDto(
     String boatId,
     String name,
@@ -20,11 +27,49 @@ public record BoatStateDto(
     boolean bot,
     double heel,
     boolean capsized,
-    // True wind at the boat (direction it blows toward, knots), incl. gusts,
-    // storm outflow and terrain shelter.
     double windDir,
     double windKnots,
-    // Anchored at a harbour quay: the hull is being repaired.
-    boolean repairing
+    // True only while repairing at a quay (else omitted).
+    Boolean repairing,
+    String vessel,
+    // True only while planing (else omitted).
+    Boolean planing,
+    // Kite only: kite in the air.
+    Boolean kiteUp,
+    // Milliseconds until this boat may switch vessel (omitted when allowed).
+    Long vesselLockMs,
+    // Kite only: on its quarter-sphere wind window, azimuth vs. true downwind and elevation (deg).
+    Double kiteAngle,
+    Double kiteElevation,
+    Boolean kiteZenith,
+    // Boards: rig / kite in the water. Windsurf: rig rake (-1 bow .. +1 stern).
+    Boolean rigDown,
+    Double rake,
+    // Boards: in the air, height (m); windsurf board pitch (deg, + nose up) while airborne.
+    Boolean airborne,
+    Double jumpHeight,
+    Double jumpPitch,
+    // Timing aids: windsurf wave face ahead (0..1), kite edge tension (0..1).
+    Double ramp,
+    Double edge,
+    // Landing verdict for a few seconds after touchdown (clean, stall, flat, hard,
+    // crash, catapult); last jump height (m) and airtime (s); best landed jump (m).
+    String landing,
+    Double lastJumpHeight,
+    Double lastJumpAir,
+    Double bestJump,
+    // Boards on foot (shallows or beach); ashore = on the sand; swimming = in deep water, rig down.
+    Boolean walking,
+    Boolean ashore,
+    Boolean swimming,
+    // Kite only: heading on the window (deg, 0 = up, +90 = right as the rider sees it),
+    // bar tilt (-1 pull left .. +1 pull right), window turned by the apparent wind (deg).
+    Double kiteHeading,
+    Double kiteSteer,
+    Double kiteWindowShift,
+    // Keelboats with an outboard: lowered, running, throttle (0 neutral .. 1 full ahead).
+    Boolean engineDown,
+    Boolean engineOn,
+    Double throttle
 ) {
 }

@@ -5,13 +5,84 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 
 ## Zrzuty ekranu
 
-| Widok 2D: teren, miasteczka, szlaki z bojami IALA, latarnie, prognoza | Widok 3D |
+| Widok 2D: teren, miasteczka, oznakowane szlaki, latarnie, prognoza | Widok 3D |
 |---|---|
 | ![Widok 2D](docs/screenshots/game-2d.jpg) | ![Widok 3D](docs/screenshots/game-3d.jpg) |
 | **Nowy akwen: pogoda zmienna lub stała** | **Stała burza: ostrzeżenie, prognoza, refowanie** |
 | ![Tworzenie akwenu](docs/screenshots/create-lake-weather.jpg) | ![Burza 3D](docs/screenshots/storm-3d.jpg) |
 | **Mgła w 2D: czysta strefa wokół gracza** | **Mgła w 3D** |
 | ![Mgła 2D](docs/screenshots/fog-2d.jpg) | ![Mgła 3D](docs/screenshots/fog-3d.jpg) |
+
+## Jednostki
+
+Jednostkę można zmienić w każdej chwili przyciskiem ⛵ w nagłówku. Wyjątek: 10 s po otrzymaniu
+obrażeń zmiana jest zablokowana. Nowa jednostka startuje przy porcie z pełnym kadłubem.
+
+| Jednostka | Charakter | Uzbrojenie |
+|---|---|---|
+| **Jacht** (slup) | uniwersalny, grot + fok | 2 działa na burtę |
+| **Dwumasztowiec** (szkuner) | ciężki, wolno przyspiesza, najszybszy kadłub w mocnym wietrze, najwytrzymalszy | 3 działa na burtę |
+| **Omega** | lekka i bardzo zwrotna, ślizg od ~16 kn, łatwo się wywraca | 1 lekkie działo na burtę |
+| **Windsurfing** | ślizg od ~10 kn, bardzo szybki, kruchy | brak — boty nie zaczepiają |
+| **Kitesurfing** | pływa od ~15 kn, najszybszy, świetnie na wiatr; w szkwale trzeba odpuścić moc | brak |
+
+Parametry fizyki (polary, ślizg, okno wiatru latawca, wytrzymałość, działa) są w
+`backend/simulation-service/.../model/VesselClass.java`.
+
+**Silnik zaburtowy** (jacht, szkuner, omega) służy do wejścia do portu albo do płynięcia w flaucie:
+**O** opuszcza silnik do wody albo go podnosi (podniesienie go też gasi), **P** uruchamia albo gasi
+opuszczony silnik, **R/V** zmienia gaz: luz → pół → cała naprzód. Daje ok. 5 kn (szkuner ok. 4,8 kn,
+omega ok. 3,6 kn) i sumuje się z żaglami. Pod silnikiem łódź trzyma kurs nawet prosto pod wiatr.
+Opuszczony, ale wyłączony silnik lekko hamuje.
+
+### Deski: windsurfing i kitesurfing
+
+Deski nie mają steru, foka ani kotwicy. Zatrzymujesz się, kładąc pędnik albo latawiec na wodzie
+(**G**) lub, na kajcie, trzymając latawiec w zenicie (**Z**). Na głębokiej wodzie deska dryfuje z wiatrem;
+na płyciźnie stoisz na dnie i nic cię nie znosi. Z położonym pędnikiem lub latawcem możesz **chodzić**
+po płyciźnie i po plaży (**W/S** krok, **A/D** obrót), np. żeby przejść w miejsce z lepszym wiatrem.
+Wjazd na plażę kładzie pędnik na piasku. Na wzgórza za plażą wejść się nie da.
+
+| Klawisz | Windsurfing | Kitesurfing |
+|---|---|---|
+| **A/D** | pochylenie deski (skręt, w ślizgu dużo mocniejszy) | krawędź deski (skręt) |
+| **W/S** | szot: dociągnij / luzuj | bar: więcej / mniej mocy (latawca nie da się refować, tylko depowerować) |
+| **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec skręca w tę stronę |
+| **G** | wyciągnij / połóż pędnik | postaw / połóż latawiec |
+| **Z** | — | latawiec w zenit (postój) |
+| **Spacja** | wybicie z fali | trzymaj = posłanie latawca w zenit i skok, puść nisko = lądowanie |
+| **T** | auto-szot | autopilot: latawiec w strefie mocy po stronie jazdy |
+
+**Okno wiatrowe** latawca to ćwiartka kuli po zawietrznej zawodnika, o promieniu równym długości linek.
+Jego krawędź biegnie półokręgiem od 9:00 przez zenit (12:00) do 3:00. Najwięcej mocy jest nisko na
+środku okna; przy krawędzi i w zenicie latawiec prawie nie ciągnie, a wyżej wieje nieco mocniej.
+Latawiec leci tam, gdzie wskazuje jego krawędź natarcia: w strefie mocy szybko, przy krawędzi wolno.
+Pociągnięcie jednego końca baru skręca go w tę stronę, i to tym szybciej, im mocniej ciągniesz. Przy
+wyrównanym barze leci prosto do krawędzi okna i wspina się po niej do zenitu, gdzie się „parkuje”.
+Skierowany w dół wpada do wody. Start zawsze odbywa się z krawędzi okna. Przy prędkości wiatr pozorny
+obraca okno w stronę przeciwną do kierunku jazdy. Panel pokazuje okno widziane zza zawodnika: tarczę
+zegara, kurs latawca i wychylenie baru. Opis jest wzorowany na „ABC kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
+
+**Skoki** (`BoardJumps.java`), wzorowane na tym, jak się je robi naprawdę:
+
+- **Kajt:** rozpędź się w poprzek wiatru, aż wskaźnik „Krawędź” urośnie, i wciśnij Spację. Latawiec
+  szybko idzie na 12, a przy ~70° deska odbija się od wody. Trzymanie Spacji (latawiec w zenicie)
+  daje zawis i powolne opadanie. Puść Spację ok. 2 m nad wodą: latawiec skręci w stronę jazdy i
+  wylądujesz miękko, z prędkością. Gdy trzymasz do końca, wychodzi bezpieczne, ale wolne lądowanie
+  „helikopter”. Za wczesne przekierowanie albo latawiec po złej stronie kończą się wywrotką.
+- **Windsurfing:** w ślizgu wciśnij Spację, gdy wskaźnik „Fala” jest wysoko. Ściana fali działa jak
+  rampa: im szybciej i bardziej stromo, tym wyżej, a płynąc pod fale masz do tego jej prędkość.
+  Na płaskiej wodzie wychodzi tylko mały podskok. W locie Q pochyla maszt do przodu i opuszcza dziób,
+  E podnosi go. Ląduj lekko na rufę; płasko tracisz prędkość, na dziób kończysz katapultą.
+
+## Mapy i laguny
+
+Ląd jest niski i łagodny: plaże przy brzegu, zalesione pagórki w głębi wysp. Na każdym akwenie jest
+jedna duża **laguna**: płytka, płaska zatoka za piaszczystą mierzeją z szerokim przesmykiem (przy
+dużych lagunach z dwoma), z której zawsze da się wypłynąć. Woda sięga tam
+do kolan, więc deski startują w lagunie, a zawodnik zawsze może stanąć. Jachty, szkunery i omegi
+osiadają na mierzei; szlaki wodne i porty omijają laguny.
+Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 ## Stack
 

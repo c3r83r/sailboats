@@ -118,20 +118,40 @@ interface ForecastEntry { fromMinutes: number; toMinutes: number; regime: string
    - zachmurzenie;
    - szansę opadu i burzy;
    - ciśnienie docelowe.
-2. **Fronty.** Przejście do `overcast`/`showers` to front ciepły: wiatr skręca w lewo, ciśnienie
-   spada. Wejście w `thunderstorm`/`gale` to front chłodny: wiatr skręca w prawo, wzmaga się
-   gwałtownie, ciśnienie skacze. Wiatr wybrany przy tworzeniu akwenu zostaje wiatrem dominującym,
-   wokół którego wszystko się waha.
+2. **Fronty** (podręcznik s. 134–138).
+   - Przejście do `overcast` to front ciepły: Ci → Cs → As → Ns. Cirrusy gęstnieją od ok. 90 min gry
+     przed frontem, altostratus od ok. 45 min, potem nimbostratus z ciągłym opadem (cały akwen,
+     bez komórek konwekcyjnych) i równym, mało porywistym wiatrem. Wiatr skręca w lewo, ciśnienie
+     spada.
+   - `showers` to przelotne opady z congestusów i Cb w chłodnej, niestabilnej masie, a nie front
+     ciepły: wiatr skręca lekko w prawo (10–20°).
+   - Wejście w `thunderstorm`/`gale` to front chłodny: wiatr skręca w prawo, wzmaga się
+     gwałtownie, ciśnienie skacze. Niebo to Cb i szkwały, mało stratusa.
+   - Wiatr wybrany przy tworzeniu akwenu zostaje wiatrem dominującym, wokół którego wszystko się
+     waha.
+   - Barometr wyprzedza pogodę o ok. 30 min gry. Fronty przechodzą w minutach gry, więc HUD ocenia
+     tendencję w skali gry: „spada” od −5 hPa/h gry, „spada szybko” od −12 hPa/h gry (to jest
+     sygnał sztormu, s. 143; poprzedza zwykle przelotne opady, burzę albo sztorm). Wzrost
+     symetrycznie.
+   - **Dobowy cykl termiki** (s. 130): w `calm`/`fair`/`breezy` wiatr rośnie od porannej ciszy do
+     maksimum ok. 13–14, a wieczorem słabnie. W nocy i rano zostaje 75% wiatru reżimu, w szczycie do
+     ok. 115%. Chmury (zachmurzenie, altostratus) osłabiają grzanie. Cykl jest w osi czasu, więc stan
+     i prognoza go dzielą. Pogoda stała ma stały wiatr.
 3. **Pole wiatru `windAt(x, y, t)`.** Składowe:
    - wiatr bazowy z reżimu;
    - szkwały jako ruchome, ciemniejsze plamy na wodzie (szum przestrzenno-czasowy niesiony
      z wiatrem; żeglarz widzi je zanim dotrą);
-   - wypływ chłodnego powietrza spod cumulonimbusów (gust front);
+   - wypływ chłodnego powietrza spod cumulonimbusów (gust front, do 1,8 r, najsilniejszy przed
+     chmurą);
+   - napływ do Cb (s. 138; kite s. 39): przed nadchodzącą chmurą, między ok. 1,8 r a 4 r, wiatr
+     słabnie i skręca w jej stronę, potem uderza gust front. Rosnący Cb tylko zasysa, zanikający
+     tylko wypływa;
    - cień i dysza między wyspami (z terenu, nie z okręgów).
 4. **Chmury jako komórki z cyklem życia** (wzrost, dojrzałość, zanik), dryfujące z wiatrem na
    wysokości (skręconym o ~20° w prawo):
    - cumulus przy ładnej pogodzie;
-   - congestus i cumulonimbus w `showers`/`thunderstorm`; Cb mają deszcz, pioruny i porywy;
+   - congestus i cumulonimbus w `showers`/`thunderstorm`/`gale` (opad przelotny); Cb mają deszcz,
+     pioruny i porywy;
    - stratus, altostratus i cirrus jako warstwy zależne od reżimu.
 5. **Stan morza.** Wysokość fali dąży do równowagi zależnej od wiatru (~0,02·U², ze stałą czasu).
    Większa fala hamuje łódki i zwiększa przechył.
@@ -173,6 +193,11 @@ Status (2026-12-01):
   - 3D: niebo i słońce wg pory dnia, chmury (cumulus, congestus, cumulonimbus z kowadłem, warstwy stratus/altostratus/cirrus), deszcz, pioruny, mgła, fale ze stanu morza, okna domków nocą, bandery i żagle na lokalnym wietrze, poziomy jakości.
   - Pominięte na razie: cienie chmur w 3D, kręgi deszczu na wodzie, szkwały widoczne na wodzie w 2D.
 - **W4 (część):** zakotwiczenie przy kei naprawia kadłub (~4 HP/s), po zatonięciu łódka wraca przy losowym porcie, pioruny uszkadzają łódki.
+- **W0+ (mapy):**
+  - Ląd jest łagodniejszy: wysokość podniesiona do potęgi 1,7, szczyty obniżone do 0,72, plaże przy brzegu.
+  - Laguny: płytkie baseny za piaszczystą mierzeją z przesmykiem, 1–3 na akwen.
+  - Dla jachtów jest osobne pole odległości „pod kil” (`keelSdf`), w którym płycizna laguny liczy się jak brzeg. Korzystają z niego kolizje, boty, spawny, porty i szlaki.
+  - Deski startują w lagunie najbardziej otwartej na wiatr. Fale są tam o 85% mniejsze.
 
 | Etap | Zakres | Backend | Frontend |
 |---|---|---|---|

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WorldMap } from '../../../../store/simulation/simulation.models';
+import { lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
 import { syntheticGrid, syntheticPort } from '../terrain-test-utils';
 import { computeEnvironment, createEnvironment } from '../weather-visuals';
 import { FrameContext } from './scene-types';
@@ -82,5 +83,44 @@ describe('WorldLayer (3D geography)', () => {
 
     world.dispose();
     expect(scene.children.length).toBe(0);
+  });
+
+  it('lights the lighthouse only at night, flashing its character', () => {
+    const scene = new THREE.Scene();
+    const world = new WorldLayer(scene);
+    world.sync(map, []);
+    const glow = scene.children.find((o) => (o as THREE.Sprite).isSprite) as THREE.Sprite;
+    const beams = scene.children.find(
+      (o) => (o as THREE.InstancedMesh).isInstancedMesh && ((o as THREE.InstancedMesh).material as THREE.Material).blending === THREE.AdditiveBlending,
+    ) as THREE.InstancedMesh;
+    expect(glow && beams).toBeTruthy();
+
+    // By day: plain glass, no glow, no beams.
+    for (const t of [0, 0.4, 2, 5]) {
+      const day = frame(t);
+      day.env.lampsOn = 0;
+      world.update(day);
+      expect(glow.visible).toBe(false);
+      expect(beams.visible).toBe(false);
+    }
+
+    // At night the glow follows the character (seeded from the lake seed).
+    const c = lighthouseCharacter(map.seed, 'lh-1');
+    const phase = lightPhase(map.seed, 'lh-1', c);
+    let lit = 0;
+    let dark = 0;
+    for (let t = 0; t < c.period; t += 0.1) {
+      const night = frame(t);
+      night.env.lampsOn = 1;
+      world.update(night);
+      expect(beams.visible).toBe(true);
+      const on = lightIntensity(c, t, phase) > 0.02;
+      expect(glow.visible).toBe(on);
+      if (on) lit++;
+      else dark++;
+    }
+    expect(lit).toBeGreaterThan(0);
+    expect(dark).toBeGreaterThan(0);
+    world.dispose();
   });
 });

@@ -60,6 +60,11 @@ export class WaveField {
     this.wScale = Math.sqrt(this.kScale);
   }
 
+  /** Highest possible crest above the mean surface for the current wind and sea. */
+  get amplitude(): number {
+    return (SWELL_AMP + CHOP_AMP) * this.gust * this.heightScale + RIPPLE_AMP * this.heightScale;
+  }
+
   /** Surface height at world (x, z) and time t. */
   height(wx: number, wz: number, t: number): number {
     const along = wx * this.dx + wz * this.dz;

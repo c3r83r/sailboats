@@ -1,11 +1,11 @@
-import { beaufort, clock, displayKnots, settingsLabel, windFromName } from './weather-format';
+import { beaufort, clock, daysText, displayKnots, moonPhaseText, pressureTendency, settingsLabel, windFromName } from './weather-format';
 
 describe('weather format', () => {
   it('maps knots to the Beaufort scale', () => {
     expect(beaufort(0)).toBe(0);
     expect(beaufort(10)).toBe(3);
     expect(beaufort(15)).toBe(4);
-    expect(beaufort(displayKnots(13))).toBe(7); // a game "gale"
+    expect(beaufort(displayKnots(14.5))).toBe(8); // a game "gale" is a real 8 B gale (podręcznik s. 145)
     expect(beaufort(70)).toBe(12);
   });
 
@@ -17,6 +17,19 @@ describe('weather format', () => {
     expect(windFromName(180)).toBe('E');
   });
 
+  it('reads the barometer tendency on the game scale', () => {
+    // An ordinary change of weather (fair -> breezy, ~-6 hPa per game hour) is a plain fall ...
+    expect(pressureTendency(-1.5)).toBe('steady');
+    expect(pressureTendency(-4.9)).toBe('steady');
+    expect(pressureTendency(-6)).toBe('fall');
+    // ... while a front ahead of a gale (-16..-27) reads as a fast fall.
+    expect(pressureTendency(-12)).toBe('fast_fall');
+    expect(pressureTendency(-22)).toBe('fast_fall');
+    expect(pressureTendency(5)).toBe('rise');
+    expect(pressureTendency(15)).toBe('fast_rise');
+    expect(pressureTendency(NaN)).toBe('steady');
+  });
+
   it('formats the game clock', () => {
     expect(clock(9.5)).toBe('09:30');
     expect(clock(25.25)).toBe('01:15');
@@ -26,5 +39,22 @@ describe('weather format', () => {
     expect(settingsLabel({ mode: 'fixed', regime: 'thunderstorm' })).toContain('burza');
     expect(settingsLabel({ mode: 'dynamic', pace: 'very_dynamic' })).toContain('bardzo dynamiczna');
     expect(settingsLabel(undefined)).toBe('');
+  });
+
+  it('describes the moon phase with a countdown to the full moon', () => {
+    expect(moonPhaseText(0.32)).toBe('🌔 przybywający garb · pełnia za 1,5 dnia');
+    expect(moonPhaseText(0.5)).toBe('🌕 pełnia');
+    expect(moonPhaseText(0.47)).toBe('🌕 pełnia');
+    expect(moonPhaseText(0)).toBe('🌑 nów · pełnia za 4 dni');
+    expect(moonPhaseText(0.75)).toBe('🌗 ostatnia kwadra · pełnia za 6 dni');
+    expect(moonPhaseText(0.375)).toBe('🌔 przybywający garb · pełnia za 1 dzień');
+  });
+
+  it('counts days in Polish, to half a day', () => {
+    expect(daysText(1)).toBe('1 dzień');
+    expect(daysText(3)).toBe('3 dni');
+    expect(daysText(1.5)).toBe('1,5 dnia');
+    expect(daysText(0.3)).toBe('0,5 dnia');
+    expect(daysText(7.9)).toBe('8 dni');
   });
 });

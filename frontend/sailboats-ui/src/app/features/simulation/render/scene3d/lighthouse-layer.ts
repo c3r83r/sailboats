@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Landmark } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
+import { LightCharacter, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
 import { FrameContext } from './scene-types';
 import { TerrainRelief } from './terrain-mesh';
 
@@ -19,6 +20,11 @@ const BEAM_TILT = 0.04; // rad, aimed slightly down toward the sea
 /** Beam strength with the lamps fully on; real beams are invisible by day. */
 const BEAM_OPACITY = 0.28;
 const GLOW_SIZE = 1.3;
+/** Below this `lampsOn` the lights are off (daytime): no glow, no beams. */
+const LIGHTS_ON = 0.03;
+/** Lantern glass by day, and the extra glow with the lamp lit at night. */
+const LANTERN_DAY = 0.15;
+const LANTERN_NIGHT = 1.6;
 const BAND_RED = new THREE.Color('#c62f2a');
 const BAND_WHITE = new THREE.Color('#f4f4f0');
 
@@ -30,8 +36,10 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  * lantern and roof (instanced: one draw call per part for all lighthouses),
  * a soft glow sprite and two opposite light beams sweeping round — additive
  * cones with a fading tip, no real light sources (a SpotLight per tower would
- * be far too expensive). Built once per map. Like real lighthouses the beams
- * only show when the lamps are on (dusk, night, dark storms).
+ * be far too expensive). Built once per map. Like real lighthouses the light
+ * only shows when the lamps are on (dusk, night, dark storms), and each one
+ * flashes its own character (Fl W 5s, Fl(3) W 10s, Oc W 6s ...) from the lake
+ * seed, the same as in the 2D view.
  */
 export class LighthouseLayer {
   private readonly towerGeo: THREE.BufferGeometry;
@@ -63,14 +71,15 @@ export class LighthouseLayer {
   private meshes: THREE.InstancedMesh[] = [];
   private beams: THREE.InstancedMesh | null = null;
   private sprites: THREE.Sprite[] = [];
-  /** Lantern centre and phase offset per lighthouse. */
-  private lamps: { x: number; y: number; z: number; phase: number }[] = [];
+  /** Lantern centre, beam phase offset, light character and its time offset per lighthouse. */
+  private lamps: { x: number; y: number; z: number; phase: number; character: LightCharacter; offset: number }[] = [];
 
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly qTilt = new THREE.Quaternion();
   private readonly p = new THREE.Vector3();
   private readonly s = new THREE.Vector3(1, 1, 1);
+  private readonly c = new THREE.Color();
 
   constructor(private readonly scene: THREE.Scene) {
     // Tower: tapered cylinder, base at y = 0, non-indexed so each band of
@@ -121,7 +130,7 @@ export class LighthouseLayer {
     });
   }
 
-  build(landmarks: readonly Landmark[], relief: TerrainRelief): void {
+  build(landmarks: readonly Landmark[], relief: TerrainRelief, mapSeed = 0): void {
     this.clear();
     const towers = landmarks.filter((l) => l.kind === 'lighthouse');
     if (!towers.length) {
@@ -143,15 +152,25 @@ export class LighthouseLayer {
       place(gallery, base + GALLERY_Y);
       place(lantern, base + LANTERN_Y);
       place(roof, base + ROOF_Y);
-      const lamp = { x: lh.x, y: base + LANTERN_Y, z: lh.y, phase: (hashId(lh.id) % 628) / 100 };
+      const character = lighthouseCharacter(mapSeed, lh.id);
+      const lamp = {
+        x: lh.x,
+        y: base + LANTERN_Y,
+        z: lh.y,
+        phase: (hashId(lh.id) % 628) / 100,
+        character,
+        offset: lightPhase(mapSeed, lh.id, character),
+      };
       this.lamps.push(lamp);
       const glow = new THREE.Sprite(this.glowMat);
       glow.position.set(lamp.x, lamp.y, lamp.z);
       glow.scale.set(GLOW_SIZE, GLOW_SIZE, 1);
+      glow.visible = false;
       this.sprites.push(glow);
       this.scene.add(glow);
     });
     for (const mesh of [towerMesh, gallery, lantern, roof]) {
+      mesh.castShadow = true; // only rendered into the shadow map on medium/high
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
       this.scene.add(mesh);
@@ -160,6 +179,11 @@ export class LighthouseLayer {
     this.beams = new THREE.InstancedMesh(this.beamGeo, this.beamMat, n * 2);
     this.beams.frustumCulled = false; // rotating every frame
     this.beams.renderOrder = 3;
+    // Per-beam brightness (additive: a darker instance colour is a dimmer beam).
+    for (let i = 0; i < n * 2; i++) {
+      this.beams.setColorAt(i, this.c.setScalar(0));
+    }
+    this.beams.visible = false;
     this.scene.add(this.beams);
   }
 
@@ -168,26 +192,42 @@ export class LighthouseLayer {
     if (!beams) {
       return;
     }
-    // Brighter beams, glow and lantern after dusk (and under a dark storm sky).
+    // The lights burn only when the lamps are on (dusk, night, dark storms):
+    // by day the lantern is plain glass and there is no glow and no beam.
     const night = frame.env.lampsOn;
-    this.beamMat.opacity = BEAM_OPACITY * night;
-    beams.visible = night > 0.03;
-    this.glowMat.opacity = 0.35 + 0.65 * night;
-    const glow = GLOW_SIZE * (0.7 + 1.5 * night);
-    for (const s of this.sprites) {
-      s.scale.set(glow, glow, 1);
+    const lit = night > LIGHTS_ON;
+    this.lanternMat.emissiveIntensity = LANTERN_DAY + LANTERN_NIGHT * night;
+    beams.visible = lit;
+    if (!lit) {
+      for (const s of this.sprites) {
+        s.visible = false;
+      }
+      return;
     }
-    this.lanternMat.emissiveIntensity = 1.3 + 1.7 * night;
+    this.beamMat.opacity = BEAM_OPACITY * night;
+    this.glowMat.opacity = 0.9 * night;
+    const glow = GLOW_SIZE * (0.7 + 1.5 * night);
     this.qTilt.setFromAxisAngle(Z_AXIS, -BEAM_TILT);
     const spin = (frame.t / BEAM_PERIOD) * Math.PI * 2;
     this.lamps.forEach((lamp, i) => {
+      // Flash / eclipse by the light's character.
+      const on = lightIntensity(lamp.character, frame.t, lamp.offset);
+      const sprite = this.sprites[i];
+      sprite.visible = on > 0.02;
+      const size = glow * (0.45 + 0.55 * on);
+      sprite.scale.set(size, size, 1);
+      this.c.setScalar(on);
       for (let b = 0; b < 2; b++) {
         this.q.setFromAxisAngle(Y_AXIS, spin + lamp.phase + b * Math.PI).multiply(this.qTilt);
         this.m.compose(this.p.set(lamp.x, lamp.y, lamp.z), this.q, this.s.set(1, 1, 1));
         beams.setMatrixAt(i * 2 + b, this.m);
+        beams.setColorAt(i * 2 + b, this.c);
       }
     });
     beams.instanceMatrix.needsUpdate = true;
+    if (beams.instanceColor) {
+      beams.instanceColor.needsUpdate = true;
+    }
   }
 
   clear(): void {

@@ -12,6 +12,7 @@ public record WorldMapDto(
     TerrainGridDto grid,
     List<PortDto> ports,
     List<WaterwayDto> waterways,
-    List<LandmarkDto> landmarks
+    List<LandmarkDto> landmarks,
+    List<LagoonDto> lagoons
 ) {
 }

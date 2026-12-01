@@ -21,7 +21,69 @@ export interface BoatState {
   windKnots?: number;
   /** Anchored at a harbour quay: the hull is being repaired. */
   repairing?: boolean;
+  /** Vessel class (see features/simulation/vessels/vessel-catalog.ts). Missing = 'sloop'. */
+  vessel?: VesselClass;
+  /** Windsurf / dinghy is planing (speed jump, spray). */
+  planing?: boolean;
+  /** Kite is in the air (false = kite down: too little wind or crashed). */
+  kiteUp?: boolean;
+  /** Milliseconds until this boat may switch vessel (0 = allowed). */
+  vesselLockMs?: number;
+  /**
+   * Kite position on its wind window - a quarter sphere downwind of the rider
+   * (radius = line length). Azimuth in degrees relative to the downwind
+   * direction (`windDir`), + = clockwise seen from above, about ±90 at the
+   * window edge; elevation 0..90 (90 = zenith).
+   */
+  kiteAngle?: number;
+  kiteElevation?: number;
+  /** Kite parked overhead (elevation >= ~80): almost no power. */
+  kiteZenith?: boolean;
+  /** Windsurf rig / kite lying in the water (boards have no anchor). */
+  rigDown?: boolean;
+  /** Windsurf rig rake -1..1: + = mast tilted toward the stern (luff up), - = toward the bow (bear away). */
+  rake?: number;
+  /** Board in the air (kite: sent through the zenith; windsurf: popped off a wave). */
+  airborne?: boolean;
+  /** Height above the water in metres (1 world unit ~ 5 m). */
+  jumpHeight?: number;
+  /** Board pitch in the air, degrees, + = nose up (windsurf). */
+  jumpPitch?: number;
+  /** Windsurf: wave face ahead 0..1 (pop now for a ramp jump). */
+  ramp?: number;
+  /** Kite: edge tension 0..1 (loaded edge = higher pop). */
+  edge?: number;
+  /** Landing verdict for a few seconds after touchdown, else null. */
+  landing?: LandingKind | null;
+  lastJumpHeight?: number;
+  lastJumpAir?: number;
+  /** Best landed jump of this life, metres. */
+  bestJump?: number;
+  /** Board rider on foot (rig down, standing in the shallows or on a beach). */
+  walking?: boolean;
+  /** On the sand (not in the water). */
+  ashore?: boolean;
+  /** Board rider swimming the board in deep water (rig / kite down). */
+  swimming?: boolean;
+  /**
+   * Kite flight on the window seen from behind the rider (looking downwind):
+   * where its leading edge points, degrees (0 = up to the zenith, +90 = to the
+   * rider's right, ±180 = down to the water).
+   */
+  kiteHeading?: number;
+  /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
+  kiteSteer?: number;
+  /** Window turned by the apparent wind, degrees (+ = to the right). */
+  kiteWindowShift?: number;
+  /** Outboard (keelboats): lowered into the water, running, throttle 0..1. */
+  engineDown?: boolean;
+  engineOn?: boolean;
+  throttle?: number;
 }
+
+export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
+
+export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite';
 
 export type FireSide = 'port' | 'starboard';
 
@@ -163,7 +225,10 @@ export interface Port {
 export interface WaterwayMark {
   x: number;
   y: number;
-  /** IALA region A: 'port' = red (left toward the nearer harbour), 'starboard' = green. */
+  /**
+   * Side of the fairway seen in the buoyage direction (south to north, or east to west), Polish
+   * inland system: 'starboard' = right-hand boundary, red can; 'port' = left-hand, green cone.
+   */
   side: 'port' | 'starboard';
 }
 
@@ -188,6 +253,16 @@ export interface WorldMap {
   ports: Port[];
   waterways: Waterway[];
   landmarks: Landmark[];
+  /** Shallow lagoons behind sand spits: board spots, keelboats ground on the bar. */
+  lagoons?: Lagoon[];
+}
+
+export interface Lagoon {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
 }
 
 /** Renderer detail level (rain particles, cloud detail, pixel ratio). */
@@ -207,7 +282,29 @@ export interface HelmControlState {
   heelLoad?: number; // how hard the sails are sheeted/loaded 0..1 (drives heel)
   jib: SailControl;
   main: SailControl;
-  anchored: boolean; // K key: anchor down -> boat held bow-into-wind
+  anchored: boolean; // K key: anchor down -> boat held bow-into-wind (keelboats only)
+  /** Windsurf: rig rake -1..1 (+ aft = luff up, - forward = bear away). */
+  rake?: number;
+  /** Kite: target position across the wind window -1..1 (- = left edge, + = right edge, seen downwind). */
+  kitePos?: number;
+  /** Kite: bar position 0..1 (1 = sheeted in, full power; 0 = depowered). */
+  bar?: number;
+  /** Boards: rig / kite in the water (stopped). */
+  rigDown?: boolean;
+  /** Kite: parked in the zenith. */
+  zenith?: boolean;
+  /** Boards: jump key held (kite: send to 12 and hold; windsurf: pop). */
+  jump?: boolean;
+  /** Boards on foot: -1 step back .. +1 walk forward (W/S). */
+  walk?: number;
+  /** Kite: bar tilt -1 (pull left) .. +1 (pull right) — turns the kite. */
+  kiteSteer?: number;
+  /** Kite: autopilot keeps it in the power zone (T). */
+  kiteAuto?: boolean;
+  /** Outboard: lowered (O), running (P), throttle 0 / 0.5 / 1 (R/V). */
+  engineDown?: boolean;
+  engineOn?: boolean;
+  throttle?: number;
 }
 
 export interface SimulationSnapshot {

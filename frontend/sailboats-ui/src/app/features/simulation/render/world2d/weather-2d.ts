@@ -21,6 +21,10 @@ const BOLT_LIFE = 0.45; // s
 const MAX_BOLTS = 6;
 const FLASH_MAX = 0.3; // never brighter than this (eye comfort)
 const FLASH_DECAY = 0.09; // s
+/** Moon glint on the water: drawn above this moonlight, peak alpha, silver (0..1 rgb). */
+const MOON_GLINT_MIN = 0.03;
+const MOON_GLINT_ALPHA = 0.22;
+const MOON_GLINT_COLOR: readonly number[] = [0.8, 0.86, 0.97];
 
 interface Bolt {
   x: number;
@@ -196,6 +200,63 @@ export class Weather2D {
     g.addColorStop(1, css(env.fogColor, env.fogVeil));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, v.width, v.height);
+  }
+
+  /**
+   * Faint silver moonlight on the water toward the moon (medium/high): a soft
+   * streak from the player toward the moon's azimuth — longer when the moon is
+   * low — with a few glittering wavelets. Drawn over the water before the land
+   * and the night tint; nothing at all by day or without a moon.
+   */
+  drawMoonGlint(ctx: CanvasRenderingContext2D, v: WorldView2D, env: Environment, focusX: number, focusY: number, quality: GraphicsQuality): void {
+    const m = env.moonlight;
+    if (m < MOON_GLINT_MIN || quality === 'low') {
+      return;
+    }
+    const az = env.moon.azimuth;
+    const dx = Math.cos(az);
+    const dy = Math.sin(az);
+    const span = Math.min(v.width, v.height);
+    const low = 1 - Math.min(1, Math.sin(Math.max(0.05, env.moon.elevation)));
+    const len = span * (0.26 + 0.3 * low);
+    const wid = span * (0.1 - 0.04 * low);
+    const cx = v.ox + focusX * v.ppu + dx * len * 0.85;
+    const cy = v.oy + focusY * v.ppu + dy * len * 0.85;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(cx, cy);
+    ctx.rotate(az);
+    ctx.scale(len, wid);
+    const a = MOON_GLINT_ALPHA * m;
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, css(MOON_GLINT_COLOR, a));
+    g.addColorStop(0.5, css(MOON_GLINT_COLOR, a * 0.35));
+    g.addColorStop(1, css(MOON_GLINT_COLOR, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.scale(1 / len, 1 / wid); // back to px, still rotated along the path
+    // Glitter: short dashes across the path, drifting and flickering with the waves.
+    const n = quality === 'high' ? 22 : 12;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.2;
+    const time = v.time;
+    for (let k = 0; k < n; k++) {
+      const h = (k * 0.618034) % 1;
+      const along = (((h + time * 0.02 * (1 + h)) % 1) * 2 - 1) * len * 0.9;
+      const across = (((k * 0.414214) % 1) - 0.5) * wid * 1.4 * (1 - Math.abs(along) / len);
+      const flicker = Math.max(0, Math.sin(time * (1.6 + h * 1.9) + k * 2.3));
+      const alpha = 0.55 * m * flicker * flicker * flicker * (1 - Math.abs(along) / len);
+      if (alpha < 0.01) {
+        continue;
+      }
+      const half = 2 + 3.5 * ((k * 0.732) % 1);
+      ctx.strokeStyle = css(MOON_GLINT_COLOR, alpha);
+      ctx.beginPath();
+      ctx.moveTo(along, across - half);
+      ctx.lineTo(along, across + half);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /** Night blue, dusk warmth and overcast grey as one multiply pass. */

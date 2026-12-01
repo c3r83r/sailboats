@@ -16,6 +16,7 @@ import com.sailboats.simulation.model.BoatState;
 import com.sailboats.simulation.model.ControlInput;
 import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.model.Projectile;
+import com.sailboats.simulation.model.VesselClass;
 import com.sailboats.simulation.weather.LocalWeather;
 import com.sailboats.simulation.weather.LocalWeather.WindSample;
 import com.sailboats.simulation.world.TerrainGrid;
@@ -50,15 +51,11 @@ public class LakeWorld {
     private final double worldHeight;
     private final boolean botsEnabled;
     private static final double DELTA_SECONDS = 0.05;
-    private static final double COLLISION_DISTANCE = 1.5;
     private static final double BASE_DRIFT = 0.05;
-    private static final double MAX_SPEED = 2.4;
 
     private static final double KNOTS_PER_UNIT = 4.0;
-    private static final double SPEED_RESPONSE = 0.05;
 
     private static final double MAX_RUDDER_DEG = 60.0;
-    private static final double TURN_GAIN = 70.0;
     private static final double TURN_SPEED_REF = 0.8;
     private static final double RUDDER_DRAG = 0.018;
 
@@ -69,13 +66,11 @@ public class LakeWorld {
     private static final double ANCHOR_TURN_RATE = 60.0;
 
     // Heel & capsize: the lateral component of the rig force leans the boat to
-    // leeward; a big enough gust on a beam reach with full sail knocks it flat.
-    private static final double HEEL_GAIN = 27.0; // deg per unit of heeling pressure
+    // leeward (per-vessel gain, capsize angle and recovery time in VesselClass);
+    // a dinghy knocked flat lies at CAPSIZE_LIE_DEG.
     private static final double MAX_HEEL_DEG = 55.0;
     private static final double HEEL_RESPONSE = 0.10; // how fast heel eases toward target
-    private static final double CAPSIZE_HEEL_DEG = 50.0; // beyond this the boat capsizes
     private static final double CAPSIZE_LIE_DEG = 85.0; // heel angle while lying capsized
-    private static final long CAPSIZE_RECOVER_MS = 4000; // time flat before it rights
     private static final double CAPSIZE_HEALTH_PENALTY = 8.0; // hull damage from a knockdown
 
     // Dynamic wind: a global gust factor that breathes over time with occasional
@@ -90,23 +85,100 @@ public class LakeWorld {
     private static final double LIGHTNING_RADIUS = 1.2;
     private static final double LIGHTNING_DAMAGE = 20.0;
     private static final long FORECAST_RESEND_MS = 5000;
+    // Boards (windsurf, kite): no anchor; deep water drifts them downwind, in the
+    // shallows the rider simply stands on the bottom.
+    private static final double BOARD_DRIFT = 0.18;
+    private static final double BOARD_STAND_SDF = 1.4;
+    private static final double BOARD_STAND_DEPTH = -0.08;
+    // On foot: walking the board along a beach (only the low, flat sand), wading
+    // in the shallows, turning on the spot (units/s, deg/s).
+    private static final double BEACH_WALK_HEIGHT = 0.1;
+    private static final double WALK_SPEED = 0.35;
+    private static final double WADE_SPEED = 0.22;
+    private static final double WALK_TURN_RATE = 110;
+    // Boards: pivot rate when slow or stopped (deg/s at full A/D), swimming speed
+    // with the board in deep water (units/s), minimum rake effect on a flagging sail.
+    private static final double BOARD_PIVOT_RATE = 45;
+    private static final double SWIM_SPEED = 0.12;
+    private static final double RAKE_MIN_DRIVE = 0.3;
+    // Kite: keeps flying in lulls down to this fraction of the launch minimum, for
+    // up to the grace time below it; lands at this window-edge spot (deg).
+    private static final double KITE_KEEP_FRACTION = 0.7;
+    private static final long KITE_LULL_GRACE_MS = 2500;
+    private static final double KITE_LANDING_AZ = 82;
+    private static final double KITE_LANDING_EL = 10;
+    // A kite pulling harder than this drags a rider standing on the sand.
+    private static final double BEACH_DRAG_PULL = 1.2;
+    // Board speed vs. wind in apparent-wind sums (speed units vs. wind units).
+    private static final double APPARENT_SPEED = 0.4;
+    // Weather helm / lee helm from an unbalanced rig, deg/s at full imbalance.
+    private static final double SAIL_BALANCE_TURN = 10;
+    // Rudder: best at up to ~45 deg; beyond it brakes (fraction of the target speed
+    // at full lock) and turns less. Bots stay at the optimum.
+    private static final double RUDDER_OPTIMUM_DEG = 45;
+    private static final double RUDDER_OVERSTEER_BRAKE = 0.35;
+    private static final double RUDDER_OVERSTEER_TURN = 0.6;
+    private static final double BOT_MAX_RUDDER = RUDDER_OPTIMUM_DEG / 60.0;
+    // Slowing down happens at this fraction of the speed-up response (momentum).
+    private static final double COAST_RESPONSE = 0.35;
+    // Leeway per unit of wind x sail load (units/s), and the crash gybe thresholds
+    // (wind units, sheet/load below which the main counts as let out).
+    private static final double LEEWAY = 0.035;
+    private static final double CRASH_GYBE_WIND = 1.5;
+    private static final double CRASH_GYBE_SHEET = 0.3;
+    // Heel: free up to this angle, then the drive falls off as cos^2 of the excess.
+    private static final double HEEL_FREE_DEG = 12;
+    // Ballasted keelboats: heel saturates toward this limit; past BROACH_HEEL_DEG
+    // they round up into the wind at up to BROACH_RATE deg/s.
+    private static final double BALLAST_HEEL_LIMIT = 62;
+    private static final double BROACH_HEEL_DEG = 35;
+    private static final double BROACH_RATE = 40;
+    // A lowered outboard that is not running drags a little.
+    private static final double ENGINE_DRAG = 0.97;
+    // Waves inside a lagoon, as a fraction of the open lake's.
+    private static final double LAGOON_WAVES = 0.15;
+    private static final long RIG_RAISE_MS = 1500;
+    private static final long KITE_RELAUNCH_MS = 2200;
+    // Kite window: azimuth edge, riding elevation, how fast the rider moves the kite.
+    private static final double KITE_EDGE_DEG = 85;
+    private static final double KITE_RIDE_ELEVATION = 35;
+    private static final double KITE_MOVE_RATE = 75; // deg/s across the window
+    private static final double KITE_CLIMB_RATE = 45; // deg/s up/down (zenith park)
+    // Kite power zone: travel is efficient when the kite flies a bit toward the
+    // side you head to (fraction of the heading-vs-downwind angle).
+    private static final double KITE_LEAD = 0.4;
+    private static final double KITE_RIDE_POWER = 0.6; // raw window power at the riding spot
+    private static final double KITE_POWER_ZONE_MAX = 1.6;
+    // How much of the apparent-wind turn of the window is modelled (kept mild).
+    private static final double APPARENT_WINDOW = 0.6;
+    private static final double APPARENT_WINDOW_MAX = 35;
+    // Windsurf: the rider counters the rig up to this load (wind x sheet), leaning this much.
+    private static final double RIDER_HOLD = 2.6;
+    private static final double RIDER_LEAN_DEG = 14;
+    // Windsurf: rig rake swings the bow (CE moves vs. CLR): deg/s at full rake.
+    private static final double RAKE_TURN_RATE = 48;
+
     // Harbours: anchoring this close to a quay repairs the hull; boats respawn there.
     private static final double HARBOUR_RADIUS = 2.5;
     private static final double REPAIR_PER_SECOND = 4.0;
     private static final double VENTURI_RANGE = 6.0;
     private static final double VENTURI_MAX = 0.6;
     private static final double SHADOW_LENGTH = 9.0;
+    // Shadow reach = SHADOW_PER_HEIGHT x obstacle height (world units); terrain
+    // height 1.0 ~ TERRAIN_HEIGHT_UNITS world units; venturi needs walls this high.
+    private static final double SHADOW_PER_HEIGHT = 12;
+    private static final double TERRAIN_HEIGHT_UNITS = 3.0;
+    private static final double SHADOW_SEARCH = 30;
+    private static final double VENTURI_TALL = 0.15;
     private static final int SHADOW_SAMPLES = 9;
     private static final double SHADOW_STRENGTH = 0.6;
     private static final double WIND_BLOCK_FACTOR = 0.12;
 
-    private static final double BOAT_HIT_RADIUS = 0.7;
     private static final double COLLISION_DAMAGE_SCALE = 22.0;
     private static final double COLLISION_CLOSING_THRESHOLD = 0.25;
     private static final long FIRE_COOLDOWN_MS = 2000;
     private static final double PROJECTILE_SPEED = 9.0;
     private static final double PROJECTILE_TTL = 1.1;
-    private static final double PROJECTILE_DAMAGE = 16.0;
     private static final long RESPAWN_MS = 5000;
 
     // AI bots: each lake is topped up so that roughly half the boats are bots
@@ -117,7 +189,8 @@ public class LakeWorld {
     // instead of tracking someone clear across the lake.
     private static final double BOT_SIGHT_RANGE = 11.0;
     private static final double BOT_FIRE_RANGE = 5.0;
-    private static final double BOT_NOGO_DEG = 42.0;
+    // Bots treat this much past the vessel's no-go edge as "in irons".
+    private static final double BOT_NOGO_MARGIN_DEG = 8.0;
     // How far ahead a bot looks for hazards, how close it keeps to landmasses and
     // how wide a buffer it leaves around the lake edge before bearing away. These
     // are deliberately generous so bots peel off well before grazing a shore.
@@ -185,8 +258,16 @@ public class LakeWorld {
     private record FireOrder(String boatId, String side, double power) {
     }
 
+    // Vessel switches requested from WebSocket threads, applied on the tick thread.
+    private final Map<String, VesselClass> pendingVessel = new ConcurrentHashMap<>();
+    // A boat that took damage this recently cannot switch (no escaping a fight).
+    static final long VESSEL_SWITCH_LOCK_MS = 10_000;
+
     private final WorldMap map;
     private final TerrainGrid terrain;
+    // The same terrain for keelboats: lagoon shoals count as shore.
+    private final TerrainGrid keelTerrain;
+    private final List<double[]> lagoons;
     private final List<IslandDto> islandDtos;
     private final WorldMapDto mapDto;
     private final List<double[]> docks;
@@ -224,6 +305,8 @@ public class LakeWorld {
         this.botsEnabled = botsEnabled;
         this.map = WorldMap.generate(seed, size);
         this.terrain = map.terrain();
+        this.keelTerrain = map.keelTerrain();
+        this.lagoons = map.lagoons();
         this.islandDtos = map.islands();
         this.mapDto = map.dto();
         this.docks = map.docks();
@@ -282,6 +365,11 @@ public class LakeWorld {
     }
 
     public void addBoat(String boatId, String name) {
+        addBoat(boatId, name, VesselClass.SLOOP);
+    }
+
+    /** Joins with the vessel the player sailed last (boards launch from their spot). */
+    public void addBoat(String boatId, String name, VesselClass vessel) {
         boats.computeIfAbsent(boatId, id -> {
             BoatState boat = new BoatState();
             boat.setBoatId(id);
@@ -296,6 +384,10 @@ public class LakeWorld {
             boat.setAnchored(true);
             boat.setHealth(100);
             boat.setSunk(false);
+            if (vessel != null && vessel != VesselClass.SLOOP) {
+                boat.setVessel(vessel);
+                respawn(boat);
+            }
             return boat;
         });
     }
@@ -303,6 +395,26 @@ public class LakeWorld {
     /** Direct access for tests in this package. */
     BoatState boatForTest(String boatId) {
         return boats.get(boatId);
+    }
+
+    List<double[]> lagoonsForTest() {
+        return lagoons;
+    }
+
+    boolean inShoalForTest(double x, double y) {
+        return terrain.inShoal(x, y);
+    }
+
+    double beachHeightForTest(double x, double y) {
+        return terrain.heightAt(x, y);
+    }
+
+    boolean boardStandsForTest(double x, double y) {
+        return boardStands(x, y);
+    }
+
+    boolean isLandForTest(double x, double y) {
+        return terrain.isLand(x, y);
     }
 
     List<double[]> docksForTest() {
@@ -318,6 +430,13 @@ public class LakeWorld {
     public void updateControls(ControlInput input) {
         if (boats.containsKey(input.boatId())) {
             pendingControls.put(input.boatId(), input);
+        }
+    }
+
+    /** Queue a vessel change (applied on the next tick unless the boat was hit recently). */
+    public void chooseVessel(String boatId, VesselClass vessel) {
+        if (vessel != null && boats.containsKey(boatId)) {
+            pendingVessel.put(boatId, vessel);
         }
     }
 
@@ -340,11 +459,47 @@ public class LakeWorld {
             boat.setRudder(clampFinite(input.rudder(), -1, 1));
             boat.setSailTrim(clampFinite(input.sailTrim(), 0, 1));
             boat.setHeelLoad(clampFinite(input.heelLoad(), 0, 1));
-            boat.setAnchored(input.anchored());
+            boolean board = boat.getVessel() == VesselClass.WINDSURF || boat.getVessel() == VesselClass.KITE;
+            boat.setAnchored(!board && input.anchored());
+            boat.setRake(clampFinite(input.rake(), -1, 1));
+            boat.setKitePosTarget(clampFinite(input.kitePos(), -1, 1));
+            boat.setZenith(input.zenith());
+            boat.setRigWantedUp(!input.rigDown());
+            boolean jump = board && input.jump();
+            if (jump && !boat.isJumpHeld()) {
+                boat.setJumpLatch(BoardJumps.JUMP_LATCH_TICKS);
+            }
+            boat.setJumpHeld(jump);
+            boat.setWalkInput(board ? clampFinite(input.walk(), -1, 1) : 0);
+            boat.setKiteSteer(board ? clampFinite(input.kiteSteer(), -1, 1) : 0);
+            boat.setKiteAuto(board && input.kiteAuto());
+            boolean engine = boat.getVessel().hasEngine();
+            boat.setEngineDown(engine && input.engineDown());
+            boat.setEngineOn(engine && input.engineDown() && input.engineOn()); // only runs lowered
+            boat.setThrottle(engine ? clampFinite(input.throttle(), 0, 1) : 0);
         }
         FireOrder order;
         while ((order = pendingFire.poll()) != null) {
             fireNow(order.boatId(), order.side(), order.power());
+        }
+        Iterator<Map.Entry<String, VesselClass>> vit = pendingVessel.entrySet().iterator();
+        long now = System.currentTimeMillis();
+        while (vit.hasNext()) {
+            Map.Entry<String, VesselClass> e = vit.next();
+            vit.remove();
+            BoatState boat = boats.get(e.getKey());
+            if (boat == null || boat.isBot() || boat.getVessel() == e.getValue()) {
+                continue;
+            }
+            if (now - boat.getLastDamagedAt() < VESSEL_SWITCH_LOCK_MS) {
+                continue; // still in a fight
+            }
+            // New craft launched from a harbour (boards: from the lagoon). The hull
+            // keeps its percentage: switching is not a free repair.
+            double health = boat.isSunk() ? 100 : Math.max(1, boat.getHealth());
+            boat.setVessel(e.getValue());
+            respawn(boat);
+            boat.setHealth(health);
         }
     }
 
@@ -358,7 +513,7 @@ public class LakeWorld {
     // Must run on the tick thread (player orders are drained in applyPendingInput).
     private void fireNow(String boatId, String side, double power) {
         BoatState boat = boats.get(boatId);
-        if (boat == null || boat.isSunk() || side == null) {
+        if (boat == null || boat.isSunk() || side == null || !boat.getVessel().armed()) {
             return;
         }
         long now = System.currentTimeMillis();
@@ -379,17 +534,23 @@ public class LakeWorld {
         double bx = boat.getX();
         double by = boat.getY();
 
-        switch (side) {
-            case "starboard" -> {
-                spawn(boat, bx + fx * 0.3 + sx * 0.5, by + fy * 0.3 + sy * 0.5, sx, sy, speed, ttl);
-                spawn(boat, bx - fx * 0.3 + sx * 0.5, by - fy * 0.3 + sy * 0.5, sx, sy, speed, ttl);
-            }
-            case "port" -> {
-                spawn(boat, bx + fx * 0.3 - sx * 0.5, by + fy * 0.3 - sy * 0.5, -sx, -sy, speed, ttl);
-                spawn(boat, bx - fx * 0.3 - sx * 0.5, by - fy * 0.3 - sy * 0.5, -sx, -sy, speed, ttl);
-            }
-            default -> {
-            }
+        double sign = switch (side) {
+            case "starboard" -> 1.0;
+            case "port" -> -1.0;
+            default -> 0.0;
+        };
+        if (sign == 0.0) {
+            return;
+        }
+        // Guns spread evenly along the hull; ports sit just outside the beam.
+        VesselClass v = boat.getVessel();
+        int guns = v.gunsPerSide();
+        double spread = v.collisionRadius() * 0.8;
+        double out = v.collisionRadius() * 0.67;
+        for (int g = 0; g < guns; g++) {
+            double along = guns == 1 ? 0 : -spread + 2 * spread * g / (guns - 1);
+            spawn(boat, bx + fx * along + sign * sx * out, by + fy * along + sign * sy * out,
+                sign * sx, sign * sy, speed, ttl);
         }
     }
 
@@ -442,13 +603,18 @@ public class LakeWorld {
                 double lieSign = boat.getHeel() >= 0 ? 1.0 : -1.0;
                 double lie = lieSign * CAPSIZE_LIE_DEG;
                 boat.setHeel(boat.getHeel() + (lie - boat.getHeel()) * 0.2);
-                if (now - boat.getCapsizedAt() >= CAPSIZE_RECOVER_MS) {
+                if (now - boat.getCapsizedAt() >= boat.getVessel().recoverMs()) {
                     // Righted: sails spilled, dead in the water, and took on some water.
                     boat.setCapsized(false);
                     boat.setHeel(boat.getHeel() * 0.3);
                     boat.setSpeed(0);
                     boat.setSailTrim(0);
-                    boat.setHealth(Math.max(1.0, boat.getHealth() - CAPSIZE_HEALTH_PENALTY));
+                    boat.setHeelLoad(0);
+                    if (isBoard(boat)) {
+                        boat.setRigDown(true); // catapult / kite crash: rig in the water
+                    } else {
+                        boat.setHealth(Math.max(1.0, boat.getHealth() - CAPSIZE_HEALTH_PENALTY));
+                    }
                 }
                 continue;
             }
@@ -456,6 +622,11 @@ public class LakeWorld {
             if (boat.isBot()) {
                 // AI helm: steer, trim and fire before the shared physics runs.
                 botThink(boat, now, localDir, localKnots / KNOTS_PER_UNIT);
+            }
+
+            if (isBoard(boat)) {
+                sailBoard(boat, now, localDir, localKnots, waveDrag);
+                continue;
             }
 
             if (boat.isAnchored()) {
@@ -470,20 +641,71 @@ public class LakeWorld {
             double windUnits = localKnots / KNOTS_PER_UNIT;
             double beta = Math.abs(signedDelta(windFrom, boat.getHeading()));
 
-            double targetSpeed = windUnits * speedPolar(beta) * boat.getSailTrim() * waveDrag;
+            VesselClass vessel = boat.getVessel();
+            // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
+            double into = Math.max(0, Math.cos(Math.toRadians(beta)));
+            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight()) * (0.3 + 1.7 * into);
+            double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * courseDrag * vessel.speedScale();
+            // Kites need enough wind to fly; below it the kite drops into the water.
+            boolean kiteUp = !vessel.needsKiteWind() || localKnots >= vessel.minWindKnots();
+            boat.setKiteUp(vessel.needsKiteWind() && kiteUp);
+            if (!kiteUp) {
+                targetSpeed = 0;
+            }
+            // Boards and dinghies plane: a step change in speed once the wind and
+            // the point of sail allow it.
+            boolean planing = vessel.planes() && localKnots >= vessel.planingKnots()
+                && beta >= 60 && beta <= 160 && boat.getSailTrim() >= 0.45;
+            boat.setPlaning(planing || (vessel == VesselClass.KITE && kiteUp && boat.getSpeed() > 2.0));
+            if (planing) {
+                targetSpeed *= vessel.planingBoost();
+            }
+            // Outboard: a small engine to motor home or through a calm. A lowered,
+            // idle propeller drags a little; running, its push adds to the sails'.
+            double motorShare = 0;
+            if (vessel.hasEngine() && boat.isEngineDown()) {
+                if (boat.isEngineOn() && boat.getThrottle() > 0) {
+                    motorShare = boat.getThrottle();
+                    double motor = vessel.motorSpeed() * motorShare;
+                    targetSpeed += motor * (1 - Math.min(1, targetSpeed / vessel.maxSpeed()));
+                } else {
+                    targetSpeed *= ENGINE_DRAG;
+                }
+            }
 
-            double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * SPEED_RESPONSE;
-            nextSpeed = Math.max(0, Math.min(MAX_SPEED, nextSpeed));
+            // Heeling spills drive: a boat laid over sails slower (podręcznik s. 35),
+            // which is what makes reefing pay off in a blow.
+            double overHeel = Math.toRadians(Math.max(0, Math.abs(boat.getHeel()) - HEEL_FREE_DEG));
+            targetSpeed *= Math.pow(Math.cos(Math.min(overHeel, Math.PI / 2)), 2);
+
+            // Over-steering (past ~45 deg) brakes hard and hardly turns any faster
+            // (podręcznik s. 38).
+            double rudderDeg = Math.abs(boat.getRudder()) * MAX_RUDDER_DEG;
+            double overSteer = Math.max(0, (rudderDeg - RUDDER_OPTIMUM_DEG) / (MAX_RUDDER_DEG - RUDDER_OPTIMUM_DEG));
+            double flowNow = Math.min(1.0, boat.getSpeed() / TURN_SPEED_REF);
+            targetSpeed *= 1 - RUDDER_OVERSTEER_BRAKE * overSteer * flowNow;
+            // A hull carries its way: it slows more gently than it speeds up, so a
+            // brisk tack keeps much of its speed (s. 47).
+            double response = targetSpeed < boat.getSpeed()
+                ? vessel.speedResponse() * COAST_RESPONSE : vessel.speedResponse();
+            double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * response;
+            nextSpeed = Math.max(0, Math.min(vessel.maxSpeed(), nextSpeed));
 
             double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
             double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
-            double turn = TURN_GAIN * Math.sin(2 * rudderRad) * flow;
+            double turn = vessel.turnGain() * Math.sin(2 * rudderRad) * flow * (1 - RUDDER_OVERSTEER_TURN * overSteer);
+            // Sail balance (podręcznik s. 37-38): more main than jib luffs the boat
+            // up, more jib bears it away. Keelboat clients send main-minus-jib drive
+            // in the otherwise unused rake field.
+            turn += SAIL_BALANCE_TURN * clampFinite(boat.getRake(), -1, 1) * flow
+                * Math.signum(signedDelta(windFrom, boat.getHeading()));
             double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 
             double rudderBrake = 1.0 - RUDDER_DRAG * Math.abs(Math.sin(rudderRad)) * flow;
             nextSpeed *= Math.max(0.5, rudderBrake);
 
-            double idle = 1.0 - Math.min(1.0, boat.getSailTrim() / FALL_OFF_DRIVE_REF);
+            // Under power the boat holds its course even head to wind.
+            double idle = 1.0 - Math.min(1.0, (boat.getSailTrim() + motorShare) / FALL_OFF_DRIVE_REF);
             double slow = 1.0 - Math.min(1.0, nextSpeed / FALL_OFF_SPEED_REF);
             double blow = idle * slow;
             if (blow > 0.001) {
@@ -505,9 +727,25 @@ public class LakeWorld {
             double nextX = boat.getX() + Math.cos(headingRad) * nextSpeed * DELTA_SECONDS;
             double nextY = boat.getY() + Math.sin(headingRad) * nextSpeed * DELTA_SECONDS;
 
-            double driftFactor = BASE_DRIFT * (1.0 + 2.5 * blow);
-            nextX += Math.cos(windRad) * driftFactor * DELTA_SECONDS;
-            nextY += Math.sin(windRad) * driftFactor * DELTA_SECONDS;
+            // Drift: a boat with drawing sails makes leeway sideways (the heeling
+            // force, podręcznik s. 34, 101); an idle one is blown downwind.
+            double hx = Math.cos(headingRad);
+            double hy = Math.sin(headingRad);
+            double wx = Math.cos(windRad);
+            double wy = Math.sin(windRad);
+            double along = wx * hx + wy * hy;
+            double lx = wx - along * hx;
+            double ly = wy - along * hy;
+            double crossWind = Math.hypot(lx, ly);
+            double load = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
+            double leeway = LEEWAY * windUnits * load * crossWind;
+            double downwind = BASE_DRIFT * (0.3 + 2.5 * blow);
+            if (crossWind > 1e-6) {
+                nextX += lx / crossWind * leeway * DELTA_SECONDS;
+                nextY += ly / crossWind * leeway * DELTA_SECONDS;
+            }
+            nextX += wx * downwind * DELTA_SECONDS;
+            nextY += wy * downwind * DELTA_SECONDS;
 
             if (nextX < 0) {
                 nextX = 0;
@@ -524,6 +762,19 @@ public class LakeWorld {
                 nextSpeed *= 0.4;
             }
 
+            // Gybing: the boom swings across. With the main let out in a breeze it
+            // slams over (crash gybe) - speed lost and a lurch onto the new side;
+            // the handbook has the main sheeted to the centreline first (s. 47-48).
+            int side = signedDelta(windFrom, nextHeading) >= 0 ? 1 : -1;
+            double offWind = Math.abs(signedDelta(windFrom, nextHeading));
+            if (boat.getWindSide() != 0 && side != boat.getWindSide() && offWind > 140
+                && windUnits > CRASH_GYBE_WIND && boat.getHeelLoad() < CRASH_GYBE_SHEET && !boat.isBot()) {
+                nextSpeed *= 0.6;
+                // Thrown onto the new leeward side (heel sign: wind from the new side).
+                boat.setHeel(-side * Math.min(45, 10 * windUnits));
+            }
+            boat.setWindSide(side);
+
             boat.setHeading(nextHeading);
             boat.setSpeed(nextSpeed);
             boat.setX(nextX);
@@ -536,16 +787,35 @@ public class LakeWorld {
             double relRad = Math.toRadians(signedDelta(windFrom, nextHeading));
             double lateral = Math.sin(relRad);
             double sailLoad = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
-            double heelPressure = windUnits * sailLoad * Math.abs(lateral);
-            double heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, HEEL_GAIN * heelPressure);
+            // The sails feel the apparent wind: stronger close-hauled, weaker running.
+            double k = APPARENT_SPEED * nextSpeed / Math.max(0.1, windUnits);
+            double cosBeta = Math.cos(Math.toRadians(signedDelta(windFrom, nextHeading)));
+            double apparent = Math.sqrt(Math.max(0, 1 + k * k + 2 * k * cosBeta));
+            double heelPressure = windUnits * apparent * sailLoad * Math.abs(lateral);
+            double rawHeel = vessel.heelGain() * heelPressure;
+            // A ballasted hull stiffens as it heels (righting moment grows): the
+            // heel saturates well short of a knock-down.
+            double heelMagnitude = vessel.ballasted()
+                ? BALLAST_HEEL_LIMIT * Math.tanh(rawHeel / BALLAST_HEEL_LIMIT)
+                : Math.min(MAX_HEEL_DEG, rawHeel);
+            double heelTarget = -Math.signum(lateral) * heelMagnitude;
             double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
             boat.setHeel(newHeel);
-            if (Math.abs(newHeel) >= CAPSIZE_HEEL_DEG) {
+            if (vessel.ballasted() && Math.abs(newHeel) > BROACH_HEEL_DEG) {
+                // Laid over, the rudder loses grip and the boat rounds up into the wind.
+                double toward = Math.signum(signedDelta(windFrom, boat.getHeading()));
+                double broach = BROACH_RATE * Math.min(1, (Math.abs(newHeel) - BROACH_HEEL_DEG) / 20);
+                boat.setHeading(normalizeHeading(boat.getHeading() + toward * broach * DELTA_SECONDS));
+            }
+            boolean kiteCrash = vessel.needsKiteWind() && kiteUp
+                && windUnits * sailLoad > VesselClass.KITE_OVERPOWER;
+            if ((!vessel.ballasted() && Math.abs(newHeel) >= vessel.capsizeDeg()) || kiteCrash) {
                 // Knocked down: laid flat, sails spilled, dead in the water.
                 boat.setCapsized(true);
                 boat.setCapsizedAt(now);
                 boat.setSpeed(0);
                 boat.setSailTrim(0);
+                boat.setHeelLoad(0);
             }
         }
 
@@ -557,19 +827,466 @@ public class LakeWorld {
         return buildSnapshot(now);
     }
 
+    private static boolean isBoard(BoatState boat) {
+        return boat.getVessel() == VesselClass.WINDSURF || boat.getVessel() == VesselClass.KITE;
+    }
+
+    /**
+     * Windsurf and kite physics. No anchor: the rider stops by dropping the rig
+     * (or parking the kite overhead) and then drifts in deep water or stands in
+     * the shallows.
+     *
+     * <ul>
+     *   <li>Kite: the kite moves on its wind window, a quarter sphere downwind of
+     *       the rider. Power ~ (cos elevation x cos azimuth): most in the middle
+     *       low down, none at the window edge or in the zenith. The bar (sailTrim)
+     *       depowers. Travel needs the kite on the side the rider heads to.</li>
+     *   <li>Windsurf: the sheet (sailTrim from the client) drives; board tilt
+     *       (rudder) carves - strong when planing; raking the rig to the stern
+     *       moves the centre of effort aft and luffs up, to the bow bears away.</li>
+     * </ul>
+     */
+    private void sailBoard(BoatState boat, long now, double localDir, double localKnots, double waveDrag) {
+        VesselClass v = boat.getVessel();
+        boolean kite = v == VesselClass.KITE;
+        double windUnits = localKnots / KNOTS_PER_UNIT;
+        double windFrom = localDir + 180.0;
+        double heading = boat.getHeading();
+        double beta = Math.abs(signedDelta(windFrom, heading));
+        if (boat.isAirborne()) {
+            flyBoard(boat, now, localDir, windUnits, kite);
+            return;
+        }
+        double drive = 0;
+        double turn = 0;
+        double heelTarget = 0;
+        double slope = 0;
+        boolean planing = false;
+
+        // Raising / dropping the rig follows the rider's wish, with a delay up.
+        // On the sand the rig / kite simply lies there.
+        boolean ashore = terrain.sdfAt(boat.getX(), boat.getY()) < 0;
+        // A kite launches at the minimum wind but, once flying, stays up in lulls
+        // down to ~70% of it (more easily high up, where it blows harder; book
+        // s. 48) and drops only after a few seconds below that.
+        boolean enoughWind = true;
+        if (kite) {
+            boolean flying = !boat.isRigDown();
+            double gradient = (0.85 + 0.3 * Math.sin(Math.toRadians(boat.getKiteElevation()))) / 1.02;
+            double needed = flying ? v.minWindKnots() * KITE_KEEP_FRACTION / gradient : v.minWindKnots();
+            if (localKnots >= needed) {
+                boat.setLowWindSince(0);
+            } else if (!flying) {
+                enoughWind = false;
+            } else {
+                if (boat.getLowWindSince() == 0) {
+                    boat.setLowWindSince(now);
+                }
+                enoughWind = now - boat.getLowWindSince() < KITE_LULL_GRACE_MS;
+            }
+        }
+        // Landing a kite: the rider first brings it to the edge of the window,
+        // then lays it on the water (book s. 21, 33).
+        boolean landingKite = kite && !boat.isRigWantedUp() && !boat.isRigDown() && enoughWind && !ashore
+            && !boat.isAirborne() && !kiteAtLandingSpot(boat);
+        if ((!boat.isRigWantedUp() && !landingKite) || !enoughWind || (ashore && !kite)) {
+            boat.setRigDown(true);
+            boat.setRigUpAt(0);
+        } else if (boat.isRigDown()) {
+            if (boat.getRigUpAt() == 0) {
+                boat.setRigUpAt(now + (kite ? KITE_RELAUNCH_MS : RIG_RAISE_MS));
+            } else if (now >= boat.getRigUpAt()) {
+                boat.setRigDown(false);
+                boat.setRigUpAt(0);
+                if (kite) {
+                    // A kite relaunches from the window edge on the side we head to,
+                    // nose up: it climbs along the edge (book s. 32).
+                    double rel = signedDelta(heading, localDir);
+                    boat.setKiteAngle(Math.copySign(KITE_EDGE_DEG * 0.9, rel == 0 ? 1 : rel));
+                    boat.setKiteElevation(10);
+                    boat.setKiteHeading(0);
+                }
+            }
+        }
+        boolean rigUp = !boat.isRigDown();
+
+        // Feet on the ground (beach or shallows) with the rig down: walk the board.
+        boolean onFoot = (!rigUp && (ashore || boardStands(boat.getX(), boat.getY()))) || (ashore && kite);
+        boat.setWalking(onFoot);
+        boat.setAshore(ashore);
+        if (onFoot) {
+            boat.setSwimming(false);
+        }
+        if (onFoot) {
+            walkBoard(boat, ashore, kite, localDir, windUnits);
+            return;
+        }
+
+        if (kite) {
+            boat.setKiteUp(rigUp);
+            double relNow = signedDelta(heading, localDir);
+            if (rigUp) {
+                if (boat.isKiteSending() && !boat.isJumpHeld()) {
+                    boat.setKiteSending(false); // send aborted
+                } else if (!boat.isKiteSending() && boat.getJumpLatch() > 0
+                    && boat.getKiteElevation() < BoardJumps.POP_ELEVATION - 5) {
+                    // Jump: send the kite quickly from 10/2 o'clock up to 12.
+                    boat.setJumpLatch(0);
+                    boat.setKiteSending(true);
+                    boat.setSendQuality(BoardJumps.sendQuality(boat.getKiteAngle(), boat.getKiteElevation(), relNow));
+                }
+                // Apparent wind turns the window away from the direction of travel.
+                double relRad = Math.toRadians(relNow);
+                double boardSpeed = boat.getSpeed();
+                // Board speed and wind are in different units (HUD x4 vs x10): scale first.
+                double vs = APPARENT_SPEED * boardSpeed;
+                double turnDeg = Math.toDegrees(Math.atan2(-vs * Math.sin(relRad), windUnits - vs * Math.cos(relRad)));
+                // Smoothed: the window follows the speed with some lag, which keeps the
+                // speed / window / autopilot loop from oscillating.
+                double shiftTarget = clampFinite(APPARENT_WINDOW * turnDeg, -APPARENT_WINDOW_MAX, APPARENT_WINDOW_MAX);
+                boat.setKiteShift(boat.getKiteShift() + (shiftTarget - boat.getKiteShift()) * (DELTA_SECONDS / 1.5));
+                if (boat.isKiteSending()) {
+                    // The send: a hard pull on the back hand, straight up to 12.
+                    boat.setKiteAngle(moveToward(boat.getKiteAngle(), 0, BoardJumps.SEND_RATE * DELTA_SECONDS));
+                    boat.setKiteElevation(moveToward(boat.getKiteElevation(), 90, BoardJumps.SEND_RATE * DELTA_SECONDS));
+                    boat.setKiteHeading(0);
+                } else {
+                    double steer = boat.getKiteSteer();
+                    double slow = 1;
+                    if (landingKite) {
+                        // Bring it down at the window edge on its current side.
+                        double side = boat.getKiteAngle() >= 0 ? 1 : -1;
+                        double[] pilot = KiteFlight.autopilot(boat, side * KITE_LANDING_AZ, KITE_LANDING_EL);
+                        steer = pilot[0];
+                        slow = Math.max(0.5, pilot[1]);
+                    } else if (boat.isZenith() || boat.isKiteAuto()) {
+                        double targetAz = boat.isZenith() ? 0
+                            : clampFinite(boat.getKitePosTarget() * KITE_EDGE_DEG + 0.5 * boat.getKiteShift(), -85, 85);
+                        // In a blow the autopilot flies higher, out of the power zone,
+                        // before the pull gets dangerous.
+                        double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
+                        double load = windUnits * bar / VesselClass.KITE_OVERPOWER;
+                        double rideEl = KITE_RIDE_ELEVATION + 35 * clampFinite((load - 0.7) / 0.35, 0, 1);
+                        // Safety: diving deep into the power zone near the overpower limit,
+                        // send it up at once.
+                        double pullNow = windUnits * bar
+                            * kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
+                        if (pullNow > 0.85 * VesselClass.KITE_OVERPOWER) {
+                            rideEl = Math.max(rideEl, 70);
+                        }
+                        double[] pilot = KiteFlight.autopilot(boat, targetAz,
+                            boat.isZenith() ? 90 : rideEl);
+                        steer = pilot[0];
+                        slow = pilot[1];
+                    }
+                    double flyPower = kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
+                    if (KiteFlight.fly(boat, steer, flyPower, clampFinite(windUnits / 2.5, 0.6, 1.4), slow,
+                        DELTA_SECONDS)) {
+                        // Steered into the water: it lies there until relaunched.
+                        boat.setRigDown(true);
+                        boat.setRigUpAt(0);
+                        boat.setKiteUp(false);
+                        rigUp = false;
+                    }
+                }
+            } else {
+                boat.setKiteSending(false);
+                boat.setKiteShift(0);
+                boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
+            }
+            double az = Math.toRadians(boat.getKiteAngle());
+            double windowPower = rigUp ? kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(),
+                boat.getKiteElevation()) : 0;
+            double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
+            double rel = signedDelta(heading, localDir); // heading vs. downwind
+            double match = Math.max(0, Math.cos(az - Math.toRadians(rel * KITE_LEAD)));
+            drive = windowPower * bar * match;
+            double power = windUnits * windowPower * bar;
+            if (power > VesselClass.KITE_OVERPOWER) {
+                // Overpowered: the kite yanks the rider off the board.
+                boat.setCapsized(true);
+                boat.setCapsizedAt(now);
+                boat.setSpeed(0);
+                boat.setRigDown(true);
+                boat.setKiteUp(false);
+                return;
+            }
+            if (boat.isKiteSending() && boat.getKiteElevation() >= BoardJumps.POP_ELEVATION
+                && BoardJumps.kitePop(boat, now, windUnits, bar)) {
+                boat.setKiteSending(false);
+                return; // airborne from the next tick
+            }
+            // The rider leans against the pull of the kite.
+            double lateral = Math.sin(Math.toRadians(localDir + boat.getKiteAngle() - heading));
+            heelTarget = -Math.signum(lateral) * Math.min(40, v.heelGain() * power * Math.abs(lateral));
+        }
+        // A lagoon is flat water behind its sand bar: hardly any waves.
+        boolean lagoon = terrain.inShoal(boat.getX(), boat.getY());
+        double waves = weather.waveHeight() * (lagoon ? LAGOON_WAVES : 1.0);
+        if (lagoon) {
+            waveDrag = 1 - (1 - waveDrag) * LAGOON_WAVES;
+        }
+        if (!kite) {
+            slope = BoardJumps.rampSlope(boat.getX(), boat.getY(), heading, localDir, waves, now);
+            boat.setRamp(BoardJumps.rampLevel(slope));
+        }
+        if (!kite && rigUp) {
+            drive = clampFinite(boat.getSailTrim(), 0, 1);
+            planing = localKnots >= v.planingKnots() && beta >= 60 && beta <= 160 && drive >= 0.45;
+            if (planing) {
+                drive *= v.planingBoost();
+            }
+            // Rig rake: to the stern (+) luffs toward the wind, to the bow (-) bears away.
+            double towardWind = Math.signum(signedDelta(windFrom, heading));
+            // Tilting the rig turns the board even with the sail flagging (uphauled).
+            turn += RAKE_TURN_RATE * boat.getRake() * Math.max(RAKE_MIN_DRIVE, clampFinite(boat.getSailTrim(), 0, 1))
+                * (planing ? 0.5 : 1.0) * towardWind;
+            // The rider hangs off the boom and holds the rig up to a point; past
+            // that (sheeted in too hard for the wind) the rig wins: catapult.
+            double lateral = Math.sin(Math.toRadians(signedDelta(windFrom, heading)));
+            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral);
+            double lean = RIDER_LEAN_DEG * Math.min(1, load / RIDER_HOLD)
+                + v.heelGain() * 2 * Math.max(0, load - RIDER_HOLD);
+            heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, lean);
+        }
+
+        double targetSpeed = windUnits * v.polar(beta) * v.speedScale() * drive * waveDrag;
+        double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * v.speedResponse();
+        nextSpeed = Math.max(0, Math.min(v.maxSpeed(), nextSpeed));
+
+        // Board steering: carving needs speed; a windsurfer carves mainly when planing.
+        double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
+        double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
+        double carve = kite ? 1.0 : (planing ? 1.0 : 0.35);
+        turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve;
+        // Slow or stopped, the rider pivots the board with the feet (or swims it
+        // round): never stuck head to wind.
+        turn += BOARD_PIVOT_RATE * clampFinite(boat.getRudder(), -1, 1) * (1 - flow);
+        if (kite && !boat.isKiteSending()) {
+            // While the kite is being sent the rider holds the edge until the pop.
+            BoardJumps.loadEdge(boat, signedDelta(heading, localDir), turn, nextSpeed, rigUp);
+        }
+        double nextHeading = normalizeHeading(heading + turn * DELTA_SECONDS);
+
+        double headingRad = Math.toRadians(nextHeading);
+        double nextX = boat.getX() + Math.cos(headingRad) * nextSpeed * DELTA_SECONDS;
+        double nextY = boat.getY() + Math.sin(headingRad) * nextSpeed * DELTA_SECONDS;
+        // No anchor: in deep water rider + rig drift downwind; in the shallows the
+        // rider stands on the bottom.
+        boolean standing = boardStands(nextX, nextY);
+        boolean swimming = !rigUp && !standing;
+        boat.setSwimming(swimming);
+        if (swimming) {
+            // Deep water, rig / kite in the water: swim with the board (book p. 52, 54).
+            double stroke = boat.getWalkInput();
+            double swim = SWIM_SPEED * (stroke >= 0 ? stroke : stroke * 0.6);
+            nextX += Math.cos(headingRad) * swim * DELTA_SECONDS;
+            nextY += Math.sin(headingRad) * swim * DELTA_SECONDS;
+        }
+        if (!standing) {
+            double windRad = Math.toRadians(localDir);
+            double drift = nextSpeed < 0.3 ? BOARD_DRIFT : BASE_DRIFT;
+            nextX += Math.cos(windRad) * drift * DELTA_SECONDS;
+            nextY += Math.sin(windRad) * drift * DELTA_SECONDS;
+        } else if (!rigUp) {
+            nextSpeed *= 0.8; // standing next to the board
+        }
+        if (nextX < 0 || nextX > worldWidth || nextY < 0 || nextY > worldHeight) {
+            nextSpeed *= 0.4;
+        }
+        boat.setHeading(nextHeading);
+        boat.setSpeed(nextSpeed);
+        boat.setX(clampAxis(nextX, worldWidth));
+        boat.setY(clampAxis(nextY, worldHeight));
+        boat.setPlaning(planing || (kite && rigUp && nextSpeed > 2.0));
+
+        double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
+        boat.setHeel(newHeel);
+        if (!kite && Math.abs(newHeel) >= v.capsizeDeg()) {
+            // Catapult: thrown over the rig.
+            boat.setCapsized(true);
+            boat.setCapsizedAt(now);
+            boat.setSpeed(0);
+            boat.setRigDown(true);
+            return;
+        }
+        if (!kite && rigUp && boat.getJumpLatch() > 0 && nextSpeed >= BoardJumps.WS_MIN_SPEED
+            && drive > 0.2) {
+            // Pop the tail: off the wave face if there is one, else a chop hop.
+            boat.setJumpLatch(0);
+            BoardJumps.windsurfPop(boat, now, slope, waves, heading, localDir);
+            return;
+        }
+        if (boat.getJumpLatch() > 0) {
+            boat.setJumpLatch(boat.getJumpLatch() - 1);
+        }
+    }
+
+    /**
+     * On foot: A/D turn on the spot, W/S walk forward / back. The rider can walk
+     * along beaches and sand spits and wade through the shallows, but not climb
+     * the hills inland; stepping off the shelf into deep water means swimming
+     * (the board drifts again).
+     */
+    private void walkBoard(BoatState boat, boolean ashore, boolean kite, double localDir, double windUnits) {
+        double heading = normalizeHeading(boat.getHeading()
+            + WALK_TURN_RATE * clampFinite(boat.getRudder(), -1, 1) * DELTA_SECONDS);
+        double walk = boat.getWalkInput();
+        double pace = (ashore ? WALK_SPEED : WADE_SPEED) * (walk >= 0 ? walk : walk * 0.6);
+        double rad = Math.toRadians(heading);
+        double nx = boat.getX() + Math.cos(rad) * pace * DELTA_SECONDS;
+        double ny = boat.getY() + Math.sin(rad) * pace * DELTA_SECONDS;
+        boolean uphill = terrain.sdfAt(nx, ny) < 0 && terrain.heightAt(nx, ny) >= BEACH_WALK_HEIGHT;
+        if (!uphill && nx > 0.5 && ny > 0.5 && nx < worldWidth - 0.5 && ny < worldHeight - 0.5) {
+            boat.setX(nx);
+            boat.setY(ny);
+        } else {
+            pace = 0;
+        }
+        boat.setHeading(heading);
+        boat.setSpeed(Math.abs(pace));
+        boat.setPlaning(false);
+        boat.setHeel(boat.getHeel() * 0.8);
+        boat.setEdge(0);
+        boat.setRamp(0);
+        if (kite && !boat.isRigDown()) {
+            flyKiteOnFoot(boat, localDir, windUnits);
+        } else if (kite) {
+            boat.setKiteUp(false);
+            boat.setKiteSending(false);
+            boat.setKiteShift(0);
+            boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
+        }
+        if (boat.getJumpLatch() > 0) {
+            boat.setJumpLatch(boat.getJumpLatch() - 1);
+        }
+    }
+
+    /**
+     * Kite pull at a window spot (azimuth vs. the apparent downwind): 1.0 at the
+     * usual riding spot (35 deg up, 30 deg off the middle), more deep in the power
+     * zone, nothing at the edge or overhead; a little more higher up, where the
+     * wind is stronger (wind gradient).
+     */
+    private static double kiteWindowPower(double azimuthDeg, double elevationDeg) {
+        double az = Math.toRadians(azimuthDeg);
+        double el = Math.toRadians(elevationDeg);
+        double raw = Math.pow(Math.max(0, Math.cos(el) * Math.cos(az)), 1.5);
+        double gradient = (0.85 + 0.3 * Math.sin(el)) / 1.02;
+        return Math.min(KITE_POWER_ZONE_MAX, raw / KITE_RIDE_POWER * gradient);
+    }
+
+    /**
+     * Kite up while the rider is on the sand (like landkiting): the kite keeps
+     * flying (bar steering, or the autopilot parks it at 12); a kite pulling hard
+     * drags the rider downwind along the beach.
+     */
+    private void flyKiteOnFoot(BoatState boat, double localDir, double windUnits) {
+        boat.setKiteUp(true);
+        boat.setKiteSending(false);
+        double steer = boat.getKiteSteer();
+        double slow = 1;
+        if (boat.isZenith() || boat.isKiteAuto()) {
+            double[] pilot = KiteFlight.autopilot(boat, 0, 90); // on land: park it overhead
+            steer = pilot[0];
+            slow = pilot[1];
+        }
+        double power = kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
+        if (KiteFlight.fly(boat, steer, power, clampFinite(windUnits / 2.5, 0.6, 1.4), slow, DELTA_SECONDS)) {
+            boat.setRigDown(true);
+            boat.setRigUpAt(0);
+            boat.setKiteUp(false);
+            return;
+        }
+        double pull = windUnits * power * (0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1));
+        if (pull > BEACH_DRAG_PULL) {
+            double rad = Math.toRadians(localDir + boat.getKiteAngle());
+            double drag = 0.3 * (pull - BEACH_DRAG_PULL);
+            double nx = boat.getX() + Math.cos(rad) * drag * DELTA_SECONDS;
+            double ny = boat.getY() + Math.sin(rad) * drag * DELTA_SECONDS;
+            if (!(terrain.sdfAt(nx, ny) < 0 && terrain.heightAt(nx, ny) >= BEACH_WALK_HEIGHT)) {
+                boat.setX(clampAxis(nx, worldWidth));
+                boat.setY(clampAxis(ny, worldHeight));
+            }
+        }
+    }
+
+    private static boolean kiteAtLandingSpot(BoatState boat) {
+        return Math.abs(boat.getKiteAngle()) >= KITE_LANDING_AZ - 6 && boat.getKiteElevation() <= KITE_LANDING_EL + 6;
+    }
+
+    /** Deep water drifts a board; here the rider can stand on the bottom. */
+    private boolean boardStands(double x, double y) {
+        return terrain.sdfAt(x, y) < BOARD_STAND_SDF || terrain.heightAt(x, y) > BOARD_STAND_DEPTH;
+    }
+
+    /**
+     * A board in the air: no steering, momentum carries it on and a kite drags
+     * it a little downwind; height, kite and pitch follow {@link BoardJumps}.
+     */
+    private void flyBoard(BoatState boat, long now, double localDir, double windUnits, boolean kite) {
+        boat.setJumpLatch(0);
+        double rel = signedDelta(boat.getHeading(), localDir);
+        BoardJumps.Landing landing = kite
+            ? BoardJumps.flyKite(boat, rel, windUnits, KITE_EDGE_DEG, KITE_LEAD)
+            : BoardJumps.flyWindsurf(boat, windUnits);
+        double speed = boat.getSpeed() * (1 - 0.12 * DELTA_SECONDS);
+        double hr = Math.toRadians(boat.getHeading());
+        double wr = Math.toRadians(localDir);
+        double carry = (kite ? 0.10 : 0.03) * windUnits;
+        boat.setSpeed(speed);
+        boat.setX(clampAxis(boat.getX() + (Math.cos(hr) * speed + Math.cos(wr) * carry) * DELTA_SECONDS, worldWidth));
+        boat.setY(clampAxis(boat.getY() + (Math.sin(hr) * speed + Math.sin(wr) * carry) * DELTA_SECONDS, worldHeight));
+        boat.setHeel(boat.getHeel() * 0.9);
+        if (landing != null) {
+            BoardJumps.land(boat, now, landing);
+            if (kite && !landing.crashed()) {
+                // Landed: dive the kite back into the power zone to ride away.
+                double az = boat.getKiteAngle();
+                boat.setKiteHeading(az < 0 ? 135 : -135);
+            }
+        }
+    }
+
+    private static double moveToward(double value, double target, double step) {
+        if (Math.abs(target - value) <= step) {
+            return target;
+        }
+        return value + Math.signum(target - value) * step;
+    }
+
     private void respawn(BoatState boat) {
-        double[] spot = harbourSpawn();
+        double[] spot = isBoard(boat) ? boardSpawn() : harbourSpawn();
         boat.setX(spot[0]);
         boat.setY(spot[1]);
         boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
         boat.setSpeed(0);
         boat.setRudder(0);
         boat.setSailTrim(0);
-        boat.setAnchored(true);
+        boat.setAnchored(!isBoard(boat));
         boat.setHealth(100);
         boat.setSunk(false);
         boat.setHeel(0);
         boat.setCapsized(false);
+        boat.setRigDown(true);
+        boat.setRigWantedUp(false);
+        boat.setRigUpAt(0);
+        boat.setZenith(false);
+        boat.setRake(0);
+        boat.setKiteAngle(0);
+        boat.setKiteElevation(0);
+        BoardJumps.reset(boat);
+        boat.setWalking(false);
+        boat.setAshore(false);
+        boat.setSwimming(false);
+        boat.setWindSide(0);
+        boat.setWalkInput(0);
+        boat.setKiteHeading(0);
+        boat.setKiteSteer(0);
+        boat.setKiteShift(0);
+        boat.setEngineDown(false);
+        boat.setEngineOn(false);
+        boat.setThrottle(0);
         // Fresh life starts peaceful: bots ignore the player again until struck.
         boat.setProvoked(false);
     }
@@ -580,13 +1297,14 @@ public class LakeWorld {
             for (int j = i + 1; j < entries.size(); j++) {
                 BoatState a = entries.get(i);
                 BoatState b = entries.get(j);
-                if (a.isSunk() || b.isSunk()) {
+                if (a.isSunk() || b.isSunk() || a.getJumpZ() > 1.0 || b.getJumpZ() > 1.0) {
                     continue;
                 }
                 double dx = b.getX() - a.getX();
                 double dy = b.getY() - a.getY();
                 double distance = Math.sqrt(dx * dx + dy * dy);
-                if (distance >= COLLISION_DISTANCE) {
+                double reach = a.getVessel().collisionRadius() + b.getVessel().collisionRadius();
+                if (distance >= reach) {
                     continue;
                 }
 
@@ -600,7 +1318,7 @@ public class LakeWorld {
                     ny = dy / distance;
                 }
 
-                double overlap = COLLISION_DISTANCE - distance;
+                double overlap = reach - distance;
                 double push = overlap / 2.0 + 0.01; // fully separate, small bias so they don't stick
                 a.setX(a.getX() - nx * push);
                 a.setY(a.getY() - ny * push);
@@ -664,13 +1382,16 @@ public class LakeWorld {
             }
             boolean hit = false;
             for (BoatState boat : boats.values()) {
-                if (boat.isSunk() || boat.getBoatId().equals(p.ownerId)) {
+                if (boat.isSunk() || boat.getBoatId().equals(p.ownerId) || boat.getJumpZ() > 1.5) {
                     continue;
                 }
                 double dx = boat.getX() - p.x;
                 double dy = boat.getY() - p.y;
-                if (dx * dx + dy * dy < BOAT_HIT_RADIUS * BOAT_HIT_RADIUS) {
-                    applyDamage(boat, PROJECTILE_DAMAGE, now, p.ownerId);
+                double hitR = boat.getVessel().hitRadius();
+                if (dx * dx + dy * dy < hitR * hitR) {
+                    BoatState shooter = boats.get(p.ownerId);
+                    double damage = shooter == null ? 16.0 : shooter.getVessel().projectileDamage();
+                    applyDamage(boat, damage, now, p.ownerId);
                     // A bot actually struck by a human's cannonball becomes hostile
                     // toward players; being shot AT and missed never provokes it.
                     if (boat.isBot()) {
@@ -695,7 +1416,9 @@ public class LakeWorld {
         if (boat.isSunk() || amount <= 0) {
             return;
         }
-        double next = boat.getHealth() - amount;
+        boat.setLastDamagedAt(now);
+        // Health stays a percentage; tougher hulls take proportionally less.
+        double next = boat.getHealth() - amount * boat.getVessel().damageFactor();
         if (next <= 0) {
             boat.setHealth(0);
             boat.setSunk(true);
@@ -719,27 +1442,63 @@ public class LakeWorld {
             .serverTime(now)
             .windDirection(round3(weather.baseDirection()))
             .windStrength(round3(weather.headlineKnots()))
-            .boats(boats.values().stream().map(boat -> BoatStateDto.builder()
-                .boatId(boat.getBoatId())
-                .name(boat.getName())
-                .x(round3(boat.getX()))
-                .y(round3(boat.getY()))
-                .heading(round3(boat.getHeading()))
-                .speed(round3(boat.getSpeed()))
-                .rudder(round3(boat.getRudder()))
-                .sailTrim(round3(boat.getSailTrim()))
-                .anchored(boat.isAnchored())
-                .health(round3(boat.getHealth()))
-                .sunk(boat.isSunk())
-                .kills(boat.getKills())
-                .deaths(boat.getDeaths())
-                .bot(boat.isBot())
-                .heel(round3(boat.getHeel()))
-                .capsized(boat.isCapsized())
-                .windDir(Math.round(boat.getWindDir() * 10.0) / 10.0)
-                .windKnots(Math.round(boat.getWindKnots() * 10.0) / 10.0)
-                .repairing(boat.isRepairing())
-                .build()).toList())
+            .boats(boats.values().stream().map(boat -> {
+                VesselClass v = boat.getVessel();
+                boolean board = isBoard(boat);
+                boolean kite = v == VesselClass.KITE;
+                boolean windsurf = v == VesselClass.WINDSURF;
+                boolean engine = v.hasEngine();
+                long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
+                boolean jumped = board && boat.getLastJumpHeight() > 0;
+                return BoatStateDto.builder()
+                    .boatId(boat.getBoatId())
+                    .name(boat.getName())
+                    .x(round3(boat.getX()))
+                    .y(round3(boat.getY()))
+                    .heading(round3(boat.getHeading()))
+                    .speed(round3(boat.getSpeed()))
+                    .rudder(round3(boat.getRudder()))
+                    .sailTrim(round3(boat.getSailTrim()))
+                    .anchored(boat.isAnchored())
+                    .health(round3(boat.getHealth()))
+                    .sunk(boat.isSunk())
+                    .kills(boat.getKills())
+                    .deaths(boat.getDeaths())
+                    .bot(boat.isBot())
+                    .heel(round3(boat.getHeel()))
+                    .capsized(boat.isCapsized())
+                    .windDir(round1(boat.getWindDir()))
+                    .windKnots(round1(boat.getWindKnots()))
+                    .repairing(boat.isRepairing() ? Boolean.TRUE : null)
+                    .vessel(v.id())
+                    .planing(boat.isPlaning() ? Boolean.TRUE : null)
+                    .kiteUp(kite ? boat.isKiteUp() : null)
+                    .vesselLockMs(lock > 0 ? lock : null)
+                    .kiteAngle(kite ? round1(boat.getKiteAngle()) : null)
+                    .kiteElevation(kite ? round1(boat.getKiteElevation()) : null)
+                    .kiteZenith(kite ? boat.getKiteElevation() >= 80 : null)
+                    .rigDown(board ? boat.isRigDown() : null)
+                    .rake(windsurf ? round2(boat.getRake()) : null)
+                    .airborne(board ? boat.isAirborne() : null)
+                    .jumpHeight(board && boat.isAirborne() ? round2(boat.getJumpZ()) : null)
+                    .jumpPitch(windsurf && boat.isAirborne() ? round1(boat.getJumpPitch()) : null)
+                    .ramp(windsurf ? round2(boat.getRamp()) : null)
+                    .edge(kite ? round2(boat.getEdge()) : null)
+                    .landing(now - boat.getLandingAt() < BoardJumps.LANDING_SHOW_MS ? boat.getLastLanding() : null)
+                    .lastJumpHeight(jumped ? round1(boat.getLastJumpHeight()) : null)
+                    .lastJumpAir(jumped ? round1(boat.getLastJumpAir()) : null)
+                    .bestJump(board && boat.getBestJump() > 0 ? round1(boat.getBestJump()) : null)
+                    .walking(board ? boat.isWalking() : null)
+                    .ashore(board && boat.isAshore() ? Boolean.TRUE : null)
+                    .swimming(board && boat.isSwimming() ? Boolean.TRUE : null)
+                    .kiteHeading(kite ? round1(boat.getKiteHeading()) : null)
+                    .kiteSteer(kite ? round2(boat.getKiteSteer()) : null)
+                    .kiteWindowShift(kite ? round1(boat.getKiteShift()) : null)
+                    .engineDown(engine ? boat.isEngineDown() : null)
+                    .engineOn(engine ? boat.isEngineOn() : null)
+                    .throttle(engine && boat.isEngineOn() ? round2(boat.getThrottle()) : null)
+                    .build();
+            }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
                 .id(p.id)
                 .ownerId(p.ownerId)
@@ -759,6 +1518,14 @@ public class LakeWorld {
             .forecast(forecastToSend(now))
             .lightning(strikesThisTick.isEmpty() ? null : strikesThisTick)
             .build();
+    }
+
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
     }
 
     // Three decimals is far below one pixel at any zoom and trims the JSON a lot.
@@ -806,6 +1573,8 @@ public class LakeWorld {
         boat.setBoatId(id);
         boat.setName(BOT_NAMES[(int) (seq % BOT_NAMES.length)]);
         boat.setBot(true);
+        double roll = ThreadLocalRandom.current().nextDouble();
+        boat.setVessel(roll < 0.6 ? VesselClass.SLOOP : roll < 0.8 ? VesselClass.SCHOONER : VesselClass.OMEGA);
         double[] spot = randomFreePosition();
         boat.setX(spot[0]);
         boat.setY(spot[1]);
@@ -850,7 +1619,8 @@ public class LakeWorld {
         // off and rebuild speed on a reach BEFORE sailing normally again. The state
         // is sticky (commit to one side, power up past BOT_RECOVER_EXIT_SPEED) so
         // the bot does not claw straight back up and stall over and over.
-        if (!brain.recovering && bot.getSpeed() < BOT_IRONS_SPEED && offWind < BOT_NOGO_DEG) {
+        double noGo = bot.getVessel().noGoDeg() + BOT_NOGO_MARGIN_DEG;
+        if (!brain.recovering && bot.getSpeed() < BOT_IRONS_SPEED && offWind < noGo) {
             brain.recovering = true;
             brain.recoverSide = signedOff >= 0 ? 1.0 : -1.0;
         }
@@ -860,8 +1630,8 @@ public class LakeWorld {
             // then sheet in once it has fallen off far enough to drive.
             bot.setSailTrim(offWind < BOT_RECOVER_DRIVE_DEG ? 0.0 : 0.9);
             double err = signedDelta(reach, bot.getHeading());
-            bot.setRudder(Math.max(-1.0, Math.min(1.0, err / 45.0)));
-            if (bot.getSpeed() >= BOT_RECOVER_EXIT_SPEED && offWind >= BOT_NOGO_DEG) {
+            bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
+            if (bot.getSpeed() >= BOT_RECOVER_EXIT_SPEED && offWind >= noGo) {
                 brain.recovering = false;
             }
             return;
@@ -901,16 +1671,19 @@ public class LakeWorld {
         targetHeading = steerClear(bot, targetHeading);
 
         // Never steer straight into the no-go zone; bear off to close-hauled.
-        targetHeading = avoidIrons(targetHeading, windFrom, brain);
+        targetHeading = avoidIrons(targetHeading, windFrom, brain, bot.getVessel().bestUpwindDeg());
 
         double err = signedDelta(targetHeading, bot.getHeading());
-        bot.setRudder(Math.max(-1.0, Math.min(1.0, err / 45.0)));
+        bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
         // Autotrim: keep the sheets perfectly set so the bot always sails the full
         // speed polar for its point of sail (the polar already shapes drive by
         // angle, so optimal trim is full draught) - but reef in strong wind so the
         // heel stays below BOT_MAX_HEEL_DEG instead of capsizing.
         double lateral = Math.abs(Math.sin(Math.toRadians(signedDelta(windFrom, bot.getHeading()))));
-        double fullHeel = HEEL_GAIN * windUnits * lateral;
+        double kb = APPARENT_SPEED * bot.getSpeed() / Math.max(0.1, windUnits);
+        double cosB = Math.cos(Math.toRadians(signedDelta(windFrom, bot.getHeading())));
+        double fullHeel = bot.getVessel().heelGain() * windUnits * lateral
+            * Math.sqrt(Math.max(0, 1 + kb * kb + 2 * kb * cosB));
         bot.setSailTrim(fullHeel > BOT_MAX_HEEL_DEG ? Math.max(0.25, BOT_MAX_HEEL_DEG / fullHeel) : 1.0);
     }
 
@@ -977,9 +1750,10 @@ public class LakeWorld {
         return Math.toDegrees(Math.atan2(dy, dx));
     }
 
-    private double avoidIrons(double heading, double windFrom, BotBrain brain) {
+    /** Keeps the course out of the no-go zone, close-hauled at the vessel's best VMG angle. */
+    private double avoidIrons(double heading, double windFrom, BotBrain brain, double closeHauled) {
         double diff = signedDelta(heading, windFrom);
-        if (Math.abs(diff) < BOT_NOGO_DEG) {
+        if (Math.abs(diff) < closeHauled) {
             // Pick a tack, but commit to it: only switch sides once the desired
             // heading is well onto the other tack, so the bot stops flip-flopping
             // around dead-upwind (which read as a string of failed tacks).
@@ -994,7 +1768,7 @@ public class LakeWorld {
                 side = brain.tackSide; // hold the current tack
             }
             brain.tackSide = side;
-            return normalizeHeading(windFrom + side * BOT_NOGO_DEG);
+            return normalizeHeading(windFrom + side * closeHauled);
         }
         return normalizeHeading(heading);
     }
@@ -1025,9 +1799,9 @@ public class LakeWorld {
 
         // Land repulsion: probe the course ahead on the distance field and bear
         // away from any shore closer than the clearance (stronger when nearer).
-        double here = terrain.sdfAt(x, y);
+        double here = keelTerrain.sdfAt(x, y);
         if (here < BOT_ISLAND_CLEARANCE) {
-            double[] away = terrain.awayFromLand(x, y);
+            double[] away = keelTerrain.awayFromLand(x, y);
             double w = (BOT_ISLAND_CLEARANCE - here) / BOT_ISLAND_CLEARANCE;
             vx += away[0] * w * BOT_ISLAND_PUSH_SCALE;
             vy += away[1] * w * BOT_ISLAND_PUSH_SCALE;
@@ -1036,11 +1810,11 @@ public class LakeWorld {
             double ahead = BOT_AVOID_LOOKAHEAD * k / 4.0;
             double px = x + dirX * ahead;
             double py = y + dirY * ahead;
-            double sdf = terrain.sdfAt(px, py);
+            double sdf = keelTerrain.sdfAt(px, py);
             if (sdf >= BOT_ISLAND_CLEARANCE) {
                 continue;
             }
-            double[] away = terrain.awayFromLand(px, py);
+            double[] away = keelTerrain.awayFromLand(px, py);
             double w = (BOT_ISLAND_CLEARANCE - Math.max(-BOT_ISLAND_CLEARANCE, sdf)) / (2 * BOT_ISLAND_CLEARANCE)
                 * (1.0 - (ahead - BOT_AVOID_LOOKAHEAD / 4.0) / BOT_AVOID_LOOKAHEAD);
             vx += away[0] * w * BOT_ISLAND_PUSH_SCALE;
@@ -1105,6 +1879,67 @@ public class LakeWorld {
     }
 
     // Respawn next to a random harbour (fresh crews come out of port), else anywhere.
+    /**
+     * Boards launch like on a real spot: near a harbour, but out of its lee, in
+     * clean wind (a kite cannot be launched in a sheltered basin).
+     */
+    private double[] boardSpawn() {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        double windDir = weather.baseDirection();
+        if (!lagoons.isEmpty()) {
+            // The lagoon most open to today's wind (a kite needs clean wind).
+            double[] lagoon = lagoons.get(r.nextInt(lagoons.size()));
+            double bestExposure = -1;
+            for (double[] l : lagoons) {
+                double exposure = windFieldFactor(l[0], l[1], windDir) + r.nextDouble() * 0.05;
+                if (exposure > bestExposure) {
+                    bestExposure = exposure;
+                    lagoon = l;
+                }
+            }
+            // Launch where the longest stretch of water lies downwind, so the kite
+            // does not fly out over the spit and the board has room to get going.
+            double wx = Math.cos(Math.toRadians(windDir));
+            double wy = Math.sin(Math.toRadians(windDir));
+            double[] spot = null;
+            double bestRun = -1;
+            for (int i = 0; i < 60; i++) {
+                double a = r.nextDouble() * Math.PI * 2;
+                double d = Math.sqrt(r.nextDouble()) * lagoon[2] * 0.75;
+                double x = lagoon[0] + Math.cos(a) * d;
+                double y = lagoon[1] + Math.sin(a) * d;
+                if (terrain.inShoal(x, y) && terrain.sdfAt(x, y) >= 1.0) {
+                    double run = terrain.distanceToLand(x, y, wx, wy, lagoon[2] * 2) + r.nextDouble() * 0.2;
+                    if (run > bestRun) {
+                        bestRun = run;
+                        spot = new double[] {x, y};
+                    }
+                }
+            }
+            if (spot != null) {
+                return spot;
+            }
+        }
+        double[] best = null;
+        double bestScore = -1;
+        for (int i = 0; i < 80; i++) {
+            double[] base = docks.isEmpty() ? randomFreePosition() : docks.get(r.nextInt(docks.size()));
+            double a = r.nextDouble() * Math.PI * 2;
+            double d = 2 + r.nextDouble() * 8;
+            double x = base[0] + Math.cos(a) * d;
+            double y = base[1] + Math.sin(a) * d;
+            if (x <= 2 || y <= 2 || x >= worldWidth - 2 || y >= worldHeight - 2 || terrain.sdfAt(x, y) < 2.5) {
+                continue; // open water, away from the shore (no venturi gusts, no beaching)
+            }
+            double score = Math.min(1.0, windFieldFactor(x, y, windDir)) - 0.02 * d;
+            if (score > bestScore) {
+                bestScore = score;
+                best = new double[] {x, y};
+            }
+        }
+        return best != null ? best : harbourSpawn();
+    }
+
     private double[] harbourSpawn() {
         if (docks.isEmpty()) {
             return randomFreePosition();
@@ -1176,25 +2011,31 @@ public class LakeWorld {
         double wy = Math.sin(windRad);
         double factor = 1.0;
 
-        // Lee shadow: march upwind until the first land, if any.
+        // Lee shadow: an obstacle of height H shelters about 8-20 H downwind (kite
+        // book s. 50). Look upwind for the strongest shadow, so a low sand spit
+        // barely shades a lagoon while a wooded hill shelters a bay.
+        double shadow = 0;
         for (int k = 1; k <= SHADOW_SAMPLES; k++) {
-            double d = SHADOW_LENGTH * k / SHADOW_SAMPLES;
+            double d = SHADOW_SEARCH * k / SHADOW_SAMPLES;
             double h = terrain.heightAt(x - wx * d, y - wy * d);
             if (h > 0) {
-                double reach = SHADOW_LENGTH * (0.6 + 0.8 * Math.min(1.0, h * 2));
-                double strength = SHADOW_STRENGTH * Math.max(0, 1 - d / reach);
-                factor *= 1 - strength;
-                break;
+                double reach = Math.max(0.5, Math.min(SHADOW_SEARCH, SHADOW_PER_HEIGHT * h * TERRAIN_HEIGHT_UNITS));
+                shadow = Math.max(shadow, SHADOW_STRENGTH * Math.max(0, 1 - d / reach));
             }
         }
+        factor *= 1 - shadow;
 
-        // Venturi: land within range on both sides, across the wind.
+        // Venturi: wind squeezed between two high obstacles (kite book s. 49) - low
+        // sand banks do not funnel it.
         if (here < VENTURI_RANGE) {
             double left = terrain.distanceToLand(x, y, -wy, wx, VENTURI_RANGE);
             double right = terrain.distanceToLand(x, y, wy, -wx, VENTURI_RANGE);
             if (left < VENTURI_RANGE && right < VENTURI_RANGE) {
                 double closeness = Math.max(0, 1 - (left + right) / (2 * VENTURI_RANGE));
-                factor *= 1 + VENTURI_MAX * closeness;
+                double hl = terrain.heightAt(x - wy * (left + 0.5), y + wx * (left + 0.5));
+                double hr = terrain.heightAt(x + wy * (right + 0.5), y - wx * (right + 0.5));
+                double tall = Math.max(0, Math.min(1, Math.min(hl, hr) / VENTURI_TALL));
+                factor *= 1 + VENTURI_MAX * closeness * tall;
             }
         }
         return Math.max(0.05, Math.min(1.7, factor));
@@ -1207,7 +2048,7 @@ public class LakeWorld {
         for (int i = 0; i < 300; i++) {
             double x = 2 + r.nextDouble() * (worldWidth - 4);
             double y = 2 + r.nextDouble() * (worldHeight - 4);
-            if (terrain.sdfAt(x, y) >= SPAWN_CLEARANCE) {
+            if (keelTerrain.sdfAt(x, y) >= SPAWN_CLEARANCE) {
                 return new double[] {x, y};
             }
         }
@@ -1219,14 +2060,22 @@ public class LakeWorld {
     // field, kill most of its speed and grind the hull (throttled).
     private void resolveGrounding(long now) {
         for (BoatState boat : boats.values()) {
-            if (boat.isSunk()) {
-                continue;
+            if (boat.isSunk() || boat.getJumpZ() > 0.3) {
+                continue; // a board in the air may clear a sandbar
             }
-            double sdf = terrain.sdfAt(boat.getX(), boat.getY());
+            // Boards ride over lagoon bars; a keel runs aground on them.
+            TerrainGrid bottom = isBoard(boat) ? terrain : keelTerrain;
+            double sdf = bottom.sdfAt(boat.getX(), boat.getY());
             if (sdf >= 0) {
                 continue;
             }
-            double[] away = terrain.awayFromLand(boat.getX(), boat.getY());
+            if (isBoard(boat) && terrain.heightAt(boat.getX(), boat.getY()) < BEACH_WALK_HEIGHT) {
+                // Run up onto the sand: the rig drops there and the rider is on foot.
+                boat.setSpeed(boat.getSpeed() * 0.5);
+                continue;
+            }
+            boolean sand = terrain.sdfAt(boat.getX(), boat.getY()) >= 0;
+            double[] away = bottom.awayFromLand(boat.getX(), boat.getY());
             if (away[0] == 0 && away[1] == 0) {
                 double h = Math.toRadians(boat.getHeading());
                 away = new double[] {-Math.cos(h), -Math.sin(h)};
@@ -1239,7 +2088,13 @@ public class LakeWorld {
             boat.setSpeed(impact * 0.25);
             if (impact > 0.15 && now - boat.getLastGroundAt() >= GROUND_INTERVAL_MS) {
                 boat.setLastGroundAt(now);
-                applyDamage(boat, GROUND_DAMAGE, now, null);
+                // Boards just run up the beach; a light dinghy scrapes less than a keelboat.
+                double ground = switch (boat.getVessel()) {
+                    case WINDSURF, KITE -> 0.0;
+                    case OMEGA -> GROUND_DAMAGE * 0.5;
+                    default -> GROUND_DAMAGE;
+                } * (sand ? 0.5 : 1.0); // a sand bar scrapes less than a rocky shore
+                applyDamage(boat, ground, now, null);
             }
         }
     }
@@ -1292,25 +2147,4 @@ public class LakeWorld {
         return d;
     }
 
-    // Speed polar: terminal boat speed as a fraction of the true wind speed for a
-    // given angle off the wind. beta is 0 at head-to-wind and 180 dead downwind.
-    // Close-hauled and reaching values exceed 1.0 because the boat builds its own
-    // apparent wind and can outrun the true wind; dead downwind stays below 1.0
-    // since you can never sail faster than the wind that is pushing you.
-    private static final double[] POLAR_BETA = { 0, 28, 35, 45, 60, 90, 120, 150, 170, 180 };
-    private static final double[] POLAR_VALUE = { 0, 0, 0.55, 0.85, 1.05, 1.18, 1.12, 0.92, 0.80, 0.78 };
-
-    private static double speedPolar(double beta) {
-        double b = Math.abs(beta);
-        if (b <= POLAR_BETA[0]) {
-            return POLAR_VALUE[0];
-        }
-        for (int i = 1; i < POLAR_BETA.length; i++) {
-            if (b <= POLAR_BETA[i]) {
-                double t = (b - POLAR_BETA[i - 1]) / (POLAR_BETA[i] - POLAR_BETA[i - 1]);
-                return POLAR_VALUE[i - 1] + t * (POLAR_VALUE[i] - POLAR_VALUE[i - 1]);
-            }
-        }
-        return POLAR_VALUE[POLAR_VALUE.length - 1];
-    }
 }

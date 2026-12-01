@@ -53,6 +53,8 @@ public class SimulationEngine {
     private final Map<String, LakeWorld> worlds = new ConcurrentHashMap<>();
     private final Map<String, String> boatToLake = new ConcurrentHashMap<>();
     private final Map<String, String> boatNames = new ConcurrentHashMap<>();
+    // The vessel each player chose last: kept across lake changes and reconnects.
+    private final Map<String, com.sailboats.simulation.model.VesselClass> boatVessels = new ConcurrentHashMap<>();
     private final List<Consumer<TickResult>> listeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "simulation-tick");
@@ -195,6 +197,7 @@ public class SimulationEngine {
         synchronized (lock) {
             leaveCurrentLake(boatId);
             boatNames.remove(boatId);
+            boatVessels.remove(boatId);
         }
     }
 
@@ -202,6 +205,16 @@ public class SimulationEngine {
         LakeWorld world = worldOf(input.boatId());
         if (world != null) {
             world.updateControls(input);
+        }
+    }
+
+    public void chooseVessel(String boatId, com.sailboats.simulation.model.VesselClass vessel) {
+        if (vessel != null) {
+            boatVessels.put(boatId, vessel);
+        }
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.chooseVessel(boatId, vessel);
         }
     }
 
@@ -304,7 +317,8 @@ public class SimulationEngine {
     }
 
     private void joinLake(String boatId, LakeWorld lake) {
-        lake.addBoat(boatId, boatNames.getOrDefault(boatId, DEFAULT_BOAT_NAME));
+        lake.addBoat(boatId, boatNames.getOrDefault(boatId, DEFAULT_BOAT_NAME),
+            boatVessels.getOrDefault(boatId, com.sailboats.simulation.model.VesselClass.SLOOP));
         boatToLake.put(boatId, lake.getLakeId());
     }
 

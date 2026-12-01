@@ -1,13 +1,23 @@
 import { DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Store } from '@ngrx/store';
+import { distinctUntilChanged, map } from 'rxjs';
 import { Forecast, ForecastEntry, WeatherState } from '../../../../store/simulation/simulation.models';
+import { selectWorldMap } from '../../../../store/simulation/simulation.selectors';
+import { moonPhase } from '../../render/moon';
 import {
+  PressureTendency,
   REGIME_ICONS,
   REGIME_LABELS,
+  TENDENCY_ARROWS,
+  TENDENCY_LABELS,
   WARNING_LABELS,
   beaufort,
   clock,
   displayKnots,
+  moonPhaseText,
+  pressureTendency,
   windFromName,
 } from '../../weather/weather-format';
 
@@ -23,9 +33,9 @@ interface ForecastRow {
 }
 
 /**
- * Weather HUD: current conditions at the player's boat, barometer with trend
- * (a falling barometer warns of a front before the sky changes), warnings and
- * the latest issued forecast.
+ * Weather HUD: current conditions at the player's boat, the moon's phase,
+ * barometer with trend (a falling barometer warns of a front before the sky
+ * changes), warnings and the latest issued forecast.
  */
 @Component({
   selector: 'app-weather-panel',
@@ -40,6 +50,9 @@ interface ForecastRow {
           <div class="wx-title">
             <b>{{ label(w.regime) }}</b>
             <span class="wx-clock">{{ time(w.timeOfDay) }} · {{ w.temperature | number: '1.0-0' }}°C</span>
+            @if (moonText(w); as moon) {
+              <span class="wx-moon" title="Faza księżyca">{{ moon }}</span>
+            }
           </div>
         </header>
 
@@ -54,9 +67,15 @@ interface ForecastRow {
             <small>porywy {{ gustDisplay(w) | number: '1.0-0' }} kn</small>
           </dd>
           <dt>Ciśnienie</dt>
-          <dd [class.falling]="w.pressureTrend < -1.5">
+          <dd
+            [class.falling]="tendency(w.pressureTrend) === 'fast_fall'"
+            [attr.title]="tendency(w.pressureTrend) === 'fast_fall' ? 'Szybki spadek ciśnienia zapowiada front: szkwały, burzę albo sztorm' : null"
+          >
             {{ w.pressure | number: '1.0-0' }} hPa
-            <small>{{ trendArrow(w.pressureTrend) }} {{ w.pressureTrend | number: '1.1-1' }} hPa/h</small>
+            <small>
+              {{ trendArrow(w.pressureTrend) }} {{ tendencyLabel(w.pressureTrend) }}
+              ({{ w.pressureTrend | number: '1.0-0' }} hPa/h)
+            </small>
           </dd>
           <dt>Fala</dt>
           <dd>{{ w.waveHeight | number: '1.1-1' }} m · okres {{ w.wavePeriod | number: '1.0-0' }} s</dd>
@@ -128,6 +147,10 @@ interface ForecastRow {
       }
       .wx-clock {
         opacity: 0.75;
+      }
+      .wx-moon {
+        opacity: 0.75;
+        font-size: 0.75rem;
       }
       .wx-warning {
         margin: 0;
@@ -219,12 +242,40 @@ export class WeatherPanelComponent {
   /** True wind at the player's boat (game knots / blows-toward heading); falls back to the lake wind. */
   @Input() localWindKnots: number | null = null;
   @Input() localWindDir: number | null = null;
+  /**
+   * Lake seed for the moon phase (the same moon as the 2D/3D sky). Without it
+   * the panel reads the seed of the world map from the store, if there is one.
+   */
+  @Input() seed: number | null = null;
 
   showForecast = true;
   rows: ForecastRow[] = [];
   issuedAt = '';
   private forecastValue: Forecast | null = null;
   private weatherValue: WeatherState | null = null;
+  private mapSeed: number | null = null;
+
+  constructor() {
+    const store = inject(Store, { optional: true });
+    const cdr = inject(ChangeDetectorRef);
+    store
+      ?.select(selectWorldMap)
+      .pipe(
+        map((m) => m?.seed ?? null),
+        distinctUntilChanged(),
+        takeUntilDestroyed(),
+      )
+      .subscribe((seed) => {
+        this.mapSeed = seed;
+        cdr.markForCheck();
+      });
+  }
+
+  /** Moon phase line, e.g. "🌔 przybywający garb · pełnia za 1,5 dnia" ('' until the lake is known). */
+  moonText(w: WeatherState): string {
+    const seed = this.seed ?? this.mapSeed;
+    return seed === null ? '' : moonPhaseText(moonPhase(w.gameMinutes, seed));
+  }
 
   get windKnotsDisplay(): number {
     return displayKnots(this.localWindKnots ?? this.weather?.windKnots ?? 0);
@@ -258,11 +309,17 @@ export class WeatherPanelComponent {
     return WARNING_LABELS[warning] ?? warning;
   }
 
+  /** Barometer tendency on the game scale (fronts pass in minutes of game time). */
+  tendency(trend: number): PressureTendency {
+    return pressureTendency(trend);
+  }
+
   trendArrow(trend: number): string {
-    if (trend <= -1.5) return '⇊';
-    if (trend < -0.3) return '↘';
-    if (trend > 0.3) return '↗';
-    return '→';
+    return TENDENCY_ARROWS[pressureTendency(trend)];
+  }
+
+  tendencyLabel(trend: number): string {
+    return TENDENCY_LABELS[pressureTendency(trend)];
   }
 
   visibilityLabel(visibility: number): string {
