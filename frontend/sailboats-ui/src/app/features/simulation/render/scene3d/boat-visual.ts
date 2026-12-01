@@ -95,6 +95,8 @@ export interface RigParams {
   walking: boolean;
   ashore: boolean;
   speed: number;
+  /** On foot with only the board under the arm, the rig / kite packed away (walking to or from the beach). */
+  stowed: boolean;
   /** Kite: where the leading edge points on the window seen from behind the rider (deg: 0 up, +90 right, 180 down); null = not sent. */
   kiteHeading: number | null;
   /** Kite: bar tilt -1 (left end pulled) .. +1 (right end pulled). */
@@ -149,6 +151,7 @@ export function createRigParams(): RigParams {
     walking: false,
     ashore: false,
     speed: 0,
+    stowed: false,
     kiteHeading: null,
     kiteSteer: 0,
     engineDown: false,

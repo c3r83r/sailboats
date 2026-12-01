@@ -109,6 +109,8 @@ export interface VesselFrame2D {
   /** Board rider on foot (rig / kite down), wading or on the beach; `ashore` = on the sand. */
   walking: boolean;
   ashore: boolean;
+  /** On foot with only the board, the rig / kite packed away (walking to or from the beach). */
+  stowed: boolean;
   /**
    * Kite flight direction on the window seen from behind the rider (deg: 0 = up
    * to the zenith, +90 = rider's right, +-180 = down; NaN = not sent).
@@ -166,6 +168,7 @@ export function createVesselFrame2D(): VesselFrame2D {
     ramp: 0,
     walking: false,
     ashore: false,
+    stowed: false,
     kiteHeading: NaN,
     kiteSteer: 0,
     engineDown: false,
@@ -2267,8 +2270,11 @@ export class Vessels2D {
     );
 
     if (fallen) {
-      this.drawWindsurfSail(ctx, rig, f, 0, L, true);
-      this.drawWishbone(ctx, rig);
+      // Walking to or from the beach with the rig packed away: only the board is carried.
+      if (!(walking && f.stowed)) {
+        this.drawWindsurfSail(ctx, rig, f, 0, L, true);
+        this.drawWishbone(ctx, rig);
+      }
       if (f.sunk || f.capsized) {
         drawSwimmer(ctx, -WS_L * 0.15, -fallSide * (WS_B + 2.4), f.phase);
       } else if (walking) {
@@ -2489,6 +2495,8 @@ export class Vessels2D {
     const swimming = f.sunk || f.capsized;
     const walking = f.walking && !swimming;
     const carrying = walking && f.speed > 0.05;
+    // Walking to or from the beach with the kite packed away: no kite, no lines.
+    const packed = walking && f.stowed;
     // In the water / on the sand: sunk, capsized, rider on foot, kite crashed,
     // or the server's `rigDown` (older servers: sails down or dropped).
     const legacyDown = f.sailsDown || f.main.deploy < 0.05 || f.mainState === 'down';
@@ -2559,7 +2567,7 @@ export class Vessels2D {
     }
 
     // Shadow of the flying kite on the water, further off the higher it flies.
-    if (air > 0.05) {
+    if (air > 0.05 && !packed) {
       const off = placed ? (4 + 0.16 * lines * height) * air : (6 + 16 * air) * size;
       canopyPath(ctx, pts, f.shadowX * off, f.shadowY * off);
       ctx.fillStyle = 'rgba(3, 12, 22, 0.16)';
@@ -2641,7 +2649,7 @@ export class Vessels2D {
         line(ctx, bcx, bcy, pts[2 * i], pts[2 * i + 1]);
       }
     }
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < (packed ? 0 : 2); k++) {
       const right = k === 1;
       const x0 = right ? brx : blx;
       const y0 = right ? bry : bly;
@@ -2681,7 +2689,9 @@ export class Vessels2D {
       drawRider(ctx, rx, ry);
     }
 
-    this.drawLeiKite(ctx, pts, f.color.flag, size, placed ? height * air : 0, air, f.phase);
+    if (!packed) {
+      this.drawLeiKite(ctx, pts, f.color.flag, size, placed ? height * air : 0, air, f.phase);
+    }
   }
 
   /**
