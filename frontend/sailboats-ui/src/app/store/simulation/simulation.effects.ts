@@ -55,7 +55,9 @@ export class SimulationEffects {
     () =>
       this.actions$.pipe(
         ofType(SimulationActions.createLake),
-        tap(({ size, bots, windDirection, name }) => this.simulationWsService.sendCreateLake(size, bots, windDirection, name))
+        tap(({ size, bots, windDirection, name, weather }) =>
+          this.simulationWsService.sendCreateLake(size, bots, windDirection, name, weather),
+        )
       ),
     { dispatch: false }
   );

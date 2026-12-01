@@ -1,0 +1,279 @@
+import { DecimalPipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { Forecast, ForecastEntry, WeatherState } from '../../../../store/simulation/simulation.models';
+import {
+  REGIME_ICONS,
+  REGIME_LABELS,
+  WARNING_LABELS,
+  beaufort,
+  clock,
+  displayKnots,
+  windFromName,
+} from '../../weather/weather-format';
+
+interface ForecastRow {
+  time: string;
+  icon: string;
+  label: string;
+  wind: string;
+  windFrom: string;
+  rain: number;
+  storm: number;
+  confidence: number;
+}
+
+/**
+ * Weather HUD: current conditions at the player's boat, barometer with trend
+ * (a falling barometer warns of a front before the sky changes), warnings and
+ * the latest issued forecast.
+ */
+@Component({
+  selector: 'app-weather-panel',
+  standalone: true,
+  imports: [DecimalPipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (weather; as w) {
+      <section class="wx" [class.alert]="w.warnings.length > 0">
+        <header class="wx-head">
+          <span class="wx-icon">{{ icon(w.regime) }}</span>
+          <div class="wx-title">
+            <b>{{ label(w.regime) }}</b>
+            <span class="wx-clock">{{ time(w.timeOfDay) }} · {{ w.temperature | number: '1.0-0' }}°C</span>
+          </div>
+        </header>
+
+        @for (warning of w.warnings; track warning) {
+          <p class="wx-warning">⚠ {{ warningLabel(warning) }}</p>
+        }
+
+        <dl class="wx-grid">
+          <dt>Wiatr</dt>
+          <dd>
+            {{ windKnotsDisplay | number: '1.0-0' }} kn ({{ windBeaufort }}°B) z {{ windFrom }}
+            <small>porywy {{ gustDisplay(w) | number: '1.0-0' }} kn</small>
+          </dd>
+          <dt>Ciśnienie</dt>
+          <dd [class.falling]="w.pressureTrend < -1.5">
+            {{ w.pressure | number: '1.0-0' }} hPa
+            <small>{{ trendArrow(w.pressureTrend) }} {{ w.pressureTrend | number: '1.1-1' }} hPa/h</small>
+          </dd>
+          <dt>Fala</dt>
+          <dd>{{ w.waveHeight | number: '1.1-1' }} m · okres {{ w.wavePeriod | number: '1.0-0' }} s</dd>
+          @if (w.fog > 0.3 || w.rain > 0.3) {
+            <dt>Widoczność</dt>
+            <dd>{{ visibilityLabel(w.visibility) }}</dd>
+          }
+        </dl>
+
+        @if (rows.length) {
+          <button type="button" class="wx-toggle" (click)="showForecast = !showForecast">
+            {{ showForecast ? '▾' : '▸' }} Prognoza (wydana {{ issuedAt }})
+          </button>
+          @if (showForecast) {
+            <table class="wx-forecast">
+              <tbody>
+                @for (row of rows; track row.time) {
+                  <tr [title]="row.label + ', pewność ' + (row.confidence * 100 | number: '1.0-0') + '%'">
+                    <td class="t">{{ row.time }}</td>
+                    <td>{{ row.icon }}</td>
+                    <td>{{ row.wind }}</td>
+                    <td class="p" [class.hi]="row.rain >= 0.5">💧{{ row.rain * 100 | number: '1.0-0' }}%</td>
+                    <td class="p" [class.hi]="row.storm >= 0.3">⚡{{ row.storm * 100 | number: '1.0-0' }}%</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        }
+      </section>
+    } @else {
+      <section class="wx muted">Pogoda: brak danych z serwisu pogody</section>
+    }
+  `,
+  styles: [
+    `
+      .wx {
+        display: grid;
+        gap: 8px;
+        font-size: 0.8rem;
+        color: #d8f4ff;
+      }
+      .wx.muted {
+        opacity: 0.6;
+      }
+      .wx.alert {
+        border-left: 3px solid #ffb703;
+        padding-left: 8px;
+      }
+      .wx-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .wx-icon {
+        font-size: 1.7rem;
+        line-height: 1;
+      }
+      .wx-title {
+        display: grid;
+      }
+      .wx-title b {
+        font-size: 0.95rem;
+      }
+      .wx-clock {
+        opacity: 0.75;
+      }
+      .wx-warning {
+        margin: 0;
+        padding: 5px 8px;
+        border-radius: 8px;
+        background: rgba(255, 183, 3, 0.18);
+        color: #ffd166;
+        font-weight: 700;
+      }
+      .wx-grid {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 3px 8px;
+        margin: 0;
+      }
+      .wx-grid dt {
+        opacity: 0.65;
+      }
+      .wx-grid dd {
+        margin: 0;
+      }
+      .wx-grid small {
+        display: block;
+        opacity: 0.7;
+      }
+      .falling {
+        color: #ffb3a7;
+      }
+      .wx-toggle {
+        justify-self: start;
+        background: none;
+        border: none;
+        color: #8fe3ff;
+        cursor: pointer;
+        padding: 0;
+        font-size: 0.8rem;
+      }
+      .wx-forecast {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      .wx-forecast td {
+        padding: 2px 3px;
+        white-space: nowrap;
+      }
+      .wx-forecast .t {
+        opacity: 0.75;
+      }
+      .wx-forecast .p {
+        opacity: 0.7;
+      }
+      .wx-forecast .p.hi {
+        opacity: 1;
+        color: #ffd166;
+      }
+    `,
+  ],
+})
+export class WeatherPanelComponent {
+  @Input() set weather(value: WeatherState | null) {
+    const hadClock = !!this.weatherValue;
+    this.weatherValue = value;
+    if (!hadClock && value) {
+      this.rebuildRows(); // forecast times need the game clock
+    }
+  }
+  get weather(): WeatherState | null {
+    return this.weatherValue;
+  }
+  @Input() set forecast(value: Forecast | null) {
+    this.forecastValue = value;
+    this.rebuildRows();
+  }
+  /** True wind at the player's boat (game knots / blows-toward heading); falls back to the lake wind. */
+  @Input() localWindKnots: number | null = null;
+  @Input() localWindDir: number | null = null;
+
+  showForecast = true;
+  rows: ForecastRow[] = [];
+  issuedAt = '';
+  private forecastValue: Forecast | null = null;
+  private weatherValue: WeatherState | null = null;
+
+  get windKnotsDisplay(): number {
+    return displayKnots(this.localWindKnots ?? this.weather?.windKnots ?? 0);
+  }
+
+  get windBeaufort(): number {
+    return beaufort(this.windKnotsDisplay);
+  }
+
+  get windFrom(): string {
+    return windFromName(this.localWindDir ?? this.weather?.windDirection ?? 0);
+  }
+
+  gustDisplay(w: WeatherState): number {
+    return displayKnots(w.gustKnots);
+  }
+
+  icon(regime: WeatherState['regime']): string {
+    return REGIME_ICONS[regime] ?? '❔';
+  }
+
+  label(regime: WeatherState['regime']): string {
+    return REGIME_LABELS[regime] ?? regime;
+  }
+
+  time(hour: number): string {
+    return clock(hour);
+  }
+
+  warningLabel(warning: string): string {
+    return WARNING_LABELS[warning] ?? warning;
+  }
+
+  trendArrow(trend: number): string {
+    if (trend <= -1.5) return '⇊';
+    if (trend < -0.3) return '↘';
+    if (trend > 0.3) return '↗';
+    return '→';
+  }
+
+  visibilityLabel(visibility: number): string {
+    if (visibility < 8) return 'bardzo słaba';
+    if (visibility < 20) return 'ograniczona';
+    return 'dobra';
+  }
+
+  private rebuildRows(): void {
+    const f = this.forecastValue;
+    const w = this.weather;
+    if (!f || !f.entries?.length) {
+      this.rows = [];
+      return;
+    }
+    // Forecast blocks are in game minutes; map them onto the game clock.
+    const hourAt = (minutes: number) =>
+      w ? w.timeOfDay + (minutes - w.gameMinutes) / 60 : minutes / 60;
+    this.issuedAt = clock(hourAt(f.issuedAtMinutes));
+    this.rows = f.entries.map((e: ForecastEntry) => {
+      const knots = displayKnots(e.windKnots);
+      return {
+        time: clock(hourAt(e.fromMinutes)),
+        icon: REGIME_ICONS[e.regime] ?? '❔',
+        label: REGIME_LABELS[e.regime] ?? e.regime,
+        wind: `${Math.round(knots)}–${Math.round(displayKnots(e.gustKnots))} kn ${windFromName(e.windDirection)}`,
+        windFrom: windFromName(e.windDirection),
+        rain: e.precipProbability,
+        storm: e.stormProbability,
+        confidence: e.confidence,
+      };
+    });
+  }
+}

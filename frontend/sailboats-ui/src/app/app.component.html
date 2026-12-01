@@ -1,0 +1,268 @@
+<main class="layout">
+  <div class="welcome" *ngIf="!started">
+    <app-login [notice]="authNotice" (authenticated)="onAuthenticated()"></app-login>
+  </div>
+
+  <div class="lake-browser" *ngIf="showLakeBrowser">
+    <div class="browser-card" *ngIf="!showCreatePanel">
+      <div class="browser-head">
+        <h2>Wybierz akwen</h2>
+        <button type="button" class="browser-close" (click)="closeLakeBrowser()">✕</button>
+      </div>
+      <div class="browser-cols">
+        <div class="browser-col" *ngFor="let col of sizeColumns">
+          <h3>{{ col.label }}</h3>
+          <ul class="lake-list">
+            <li
+              *ngFor="let l of lakesOf(col.size); trackBy: trackByLakeId"
+              [class.current]="l.id === currentLakeId"
+              (click)="joinLake(l.id)">
+              <span class="ll-name">{{ l.name }}</span>
+              <span class="ll-meta">{{ l.boats }}/{{ l.capacity }} · {{ l.bots ? 'boty' : 'bez botów' }}</span>
+              <span class="ll-meta" *ngIf="lakeWeatherLabel(l) as wx">{{ wx }}</span>
+            </li>
+            <li class="ll-empty" *ngIf="lakesOf(col.size).length === 0">brak akwenów</li>
+          </ul>
+          <button type="button" class="new-btn" (click)="openCreatePanel(col.size)">+ Nowy</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="browser-card create" *ngIf="showCreatePanel">
+      <div class="browser-head">
+        <h2>Nowy akwen — {{ createSizeLabel }}</h2>
+        <button type="button" class="browser-close" (click)="backToBrowser()">✕</button>
+      </div>
+      <label class="create-row create-name">
+        <span>Nazwa</span>
+        <input
+          type="text"
+          name="createName"
+          [(ngModel)]="createName"
+          maxlength="30"
+          placeholder="Nazwa akwenu"
+          autocomplete="off" />
+      </label>
+      <label class="create-row">
+        <input type="checkbox" name="createBots" [(ngModel)]="createBots" />
+        <span>Boty na akwenie</span>
+      </label>
+      <label class="create-row create-wind">
+        <span>Kierunek wiatru</span>
+        <select name="createWind" [(ngModel)]="createWind">
+          <option *ngFor="let w of windOptions" [ngValue]="w.value">{{ w.label }}</option>
+        </select>
+      </label>
+      <fieldset class="create-row create-weather">
+        <legend>Pogoda</legend>
+        <label>
+          <input type="radio" name="createWeatherMode" value="dynamic" [(ngModel)]="createWeatherMode" />
+          <span>Zmienna</span>
+        </label>
+        <label>
+          <input type="radio" name="createWeatherMode" value="fixed" [(ngModel)]="createWeatherMode" />
+          <span>Stała</span>
+        </label>
+        @if (createWeatherMode === 'dynamic') {
+          <select name="createWeatherPace" [(ngModel)]="createWeatherPace" aria-label="Tempo zmian pogody">
+            <option *ngFor="let p of weatherPaceOptions" [ngValue]="p.value">Tempo zmian: {{ p.label }}</option>
+          </select>
+        } @else {
+          <select name="createWeatherRegime" [(ngModel)]="createWeatherRegime" aria-label="Stała pogoda">
+            <option *ngFor="let r of weatherRegimeOptions" [ngValue]="r.value">{{ r.label }}</option>
+          </select>
+        }
+      </fieldset>
+      <p class="create-hint">Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli.</p>
+      <div class="create-actions">
+        <button type="button" class="secondary" (click)="backToBrowser()">Wstecz</button>
+        <button type="button" class="primary" (click)="createLake()">Stwórz i wpłyń</button>
+      </div>
+    </div>
+  </div>
+
+  <header>
+    <div class="brand">
+      <h1>Sailboats</h1>
+      <p>Multiplayer real-time sailing simulator</p>
+    </div>
+    <a routerLink="/about" class="about-link">O projekcie</a>
+    <a routerLink="/privacy" class="about-link">Prywatność</a>
+    <select
+      class="quality-select"
+      aria-label="Jakość grafiki"
+      [ngModel]="graphicsQuality"
+      (ngModelChange)="setGraphicsQuality($event)">
+      <option *ngFor="let q of qualityOptions" [ngValue]="q.value">{{ q.label }}</option>
+    </select>
+    <div class="public-stats" *ngIf="publicStats$ | async as stats">
+      <div class="stat-pill">
+        <span class="stat-value">{{ stats.registeredUsers }}</span>
+        <span class="stat-label">zarejestrowanych</span>
+      </div>
+      <div class="stat-pill accent">
+        <span class="stat-value">{{ stats.activeUsers }}</span>
+        <span class="stat-label">aktywnych / {{ stats.activeWindowHours }}h</span>
+      </div>
+      <div class="stat-pill live">
+        <span class="stat-value">{{ stats.onlineUsers }}</span>
+        <span class="stat-label">online teraz</span>
+      </div>
+    </div>
+    <div class="lake" *ngIf="lake$ | async as lake">
+      <span class="lake-name">{{ lake.name ?? 'Akwen' }}</span>
+      <span class="lake-count">{{ lake.boats }}/{{ lake.capacity }} łódek</span>
+      <button type="button" class="lake-btn" (click)="openLakeBrowser()" [disabled]="(connected$ | async) !== true">
+        Zmień akwen
+      </button>
+    </div>
+    <span class="status" [class.online]="connectionState === 'live'" [class.connecting]="connectionState === 'connecting'">
+      {{ connectionState === 'live' ? 'LIVE' : connectionState === 'connecting' ? 'ŁĄCZENIE…' : 'OFFLINE' }}
+    </span>
+    <button type="button" class="logout-btn" *ngIf="started" (click)="logout()">Wyloguj</button>
+  </header>
+
+  <div class="kbd-help">
+    <span><b>A</b>/<b>D</b> ster</span>
+    <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
+    <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
+    <span><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
+  </div>
+
+  <section class="content" [class.fullscreen]="fullscreen">
+    <aside class="info-panel">
+      <div class="ip-section">
+        <h3 class="ip-lake">{{ (lake$ | async)?.name ?? 'Akwen' }}</h3>
+        <p class="ip-sub">{{ (lake$ | async)?.boats ?? 0 }} łódek graczy</p>
+      </div>
+
+      <div class="ip-section ip-compass">
+        <div class="compass">
+          <span class="c-card c-n">N</span>
+          <span class="c-card c-e">E</span>
+          <span class="c-card c-s">S</span>
+          <span class="c-card c-w">W</span>
+          <div class="needle" [style.transform]="'rotate(' + (windDirection + 90) + 'deg)'"></div>
+        </div>
+        <span class="ip-label">Wiatr</span>
+      </div>
+
+      <div class="ip-section">
+        <app-weather-panel
+          [weather]="weather$ | async"
+          [forecast]="forecast$ | async"
+          [localWindKnots]="playerWindKnots"
+          [localWindDir]="playerWindDir">
+        </app-weather-panel>
+      </div>
+
+      <div class="ip-section ip-scores">
+        <div class="ip-scores-head"><span>Gracz</span><span title="Zabójstwa">Z</span><span title="Śmierci">Ś</span></div>
+        <div class="ip-row" *ngFor="let p of players" [class.me]="p.boatId === playerBoatId">
+          <span class="ip-name">{{ p.name ?? p.boatId }}</span>
+          <span>{{ p.kills ?? 0 }}</span>
+          <span>{{ p.deaths ?? 0 }}</span>
+        </div>
+        <p class="ip-empty" *ngIf="!players.length">brak graczy</p>
+      </div>
+    </aside>
+
+    <div class="canvas-stage">
+      <app-water-canvas
+        *ngIf="viewMode === '2d'"
+        [boats]="(boats$ | async) ?? []"
+        [projectiles]="(projectiles$ | async) ?? []"
+        [buoys]="(buoys$ | async) ?? []"
+        [islands]="(islands$ | async) ?? []"
+        [map]="worldMap$ | async"
+        [weather]="weather$ | async"
+        [weatherReceivedAt]="(weatherReceivedAt$ | async) ?? 0"
+        [lightning]="(lightning$ | async) ?? []"
+        [quality]="graphicsQuality"
+        [worldWidth]="((world$ | async)?.width) ?? 28"
+        [worldHeight]="((world$ | async)?.height) ?? 15.75"
+        [windDirection]="windDirection"
+        [windStrength]="windStrength"
+        [fill]="fullscreen"
+        [controls]="controls"
+        [playerBoatId]="playerBoatId"
+        [mainState]="mainState"
+        [jibState]="jibState"
+        [heel]="heel"
+        [keyboardEnabled]="keyboardEnabled">
+      </app-water-canvas>
+      @if (viewMode === '3d') {
+        <!-- three.js is lazy-loaded: players who stay in 2D never download it. -->
+        @defer {
+          <app-scene-3d
+            [boats]="(boats$ | async) ?? []"
+            [projectiles]="(projectiles$ | async) ?? []"
+            [buoys]="(buoys$ | async) ?? []"
+            [islands]="(islands$ | async) ?? []"
+            [map]="worldMap$ | async"
+            [weather]="weather$ | async"
+            [weatherReceivedAt]="(weatherReceivedAt$ | async) ?? 0"
+            [lightning]="(lightning$ | async) ?? []"
+            [quality]="graphicsQuality"
+            [worldWidth]="((world$ | async)?.width) ?? 28"
+            [worldHeight]="((world$ | async)?.height) ?? 15.75"
+            [windDirection]="windDirection"
+            [windStrength]="windStrength"
+            [fill]="fullscreen"
+            [controls]="controls"
+            [playerBoatId]="playerBoatId"
+            [mainState]="mainState"
+            [jibState]="jibState"
+            [keyboardEnabled]="keyboardEnabled"
+            (webglUnavailable)="onWebglUnavailable()">
+          </app-scene-3d>
+        } @loading (minimum 200ms) {
+          <div class="view-loading">Ładowanie widoku 3D…</div>
+        } @error {
+          <div class="view-loading">Nie udało się wczytać widoku 3D.</div>
+        }
+      }
+      <p class="view-notice" *ngIf="viewNotice">{{ viewNotice }}</p>
+      <button
+        type="button"
+        class="view-toggle"
+        (click)="toggleViewMode()"
+        [title]="viewMode === '2d' ? 'Przełącz na widok 3D' : 'Przełącz na widok 2D'">
+        {{ viewMode === '2d' ? '3D' : '2D' }}
+      </button>
+      <button
+        type="button"
+        class="fs-btn"
+        (click)="toggleFullscreen()"
+        [title]="fullscreen ? 'Wyjdź z pełnego ekranu' : 'Pełny ekran'"
+        aria-label="Pełny ekran">
+        <svg *ngIf="!fullscreen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <svg *ngIf="fullscreen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8V6a1 1 0 0 1 1-1h2M19 8V6a1 1 0 0 0-1-1h-2M5 16v2a1 1 0 0 0 1 1h2M19 16v2a1 1 0 0 1-1 1h-2"/></svg>
+      </button>
+    </div>
+
+    <app-control-panel
+      [overlay]="fullscreen"
+      [controls]="controls"
+      [mainThrust]="mainThrust"
+      [jibThrust]="jibThrust"
+      [rudderWork]="rudderWork"
+      [rudderBraking]="rudderBraking"
+      [mainState]="mainState"
+      [jibState]="jibState"
+      [pointOfSail]="pointOfSail"
+      [boatSpeed]="speedKnots"
+      [autoTrim]="autoTrim"
+      [health]="playerHealth"
+      [repairing]="playerRepairing"
+      [cannonCharge]="cannonCharge"
+      [cannonCooldown]="cannonCooldown"
+      [armedSide]="chargingSide"
+      [windDirection]="helmWindDir"
+      [windStrength]="deckWindKnots"
+      [heel]="playerHeelDeg">
+    </app-control-panel>
+  </section>
+</main>

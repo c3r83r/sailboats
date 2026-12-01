@@ -1,0 +1,96 @@
+// Presentation helpers for weather: labels, icons, units. No Angular, no three.js.
+import { WeatherPace, WeatherRegime, WeatherSettings } from '../../../store/simulation/simulation.models';
+
+/**
+ * The physics runs on "game knots" (a fair breeze is ~6, a gale ~13). The HUD
+ * shows realistic knots so boat speed (up to ~10 kn) and wind read naturally.
+ */
+export const WIND_DISPLAY_SCALE = 2.5;
+
+export function displayKnots(gameKnots: number): number {
+  return gameKnots * WIND_DISPLAY_SCALE;
+}
+
+/** Beaufort number for a wind speed in (display) knots. */
+export function beaufort(knots: number): number {
+  const limits = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64];
+  const idx = limits.findIndex((limit) => knots < limit);
+  return idx === -1 ? 12 : idx;
+}
+
+export const REGIME_LABELS: Record<WeatherRegime, string> = {
+  calm: 'Bezwietrznie',
+  fair: 'Słonecznie',
+  breezy: 'Wietrznie',
+  overcast: 'Pochmurno',
+  showers: 'Przelotne opady',
+  thunderstorm: 'Burza',
+  gale: 'Sztorm',
+  fog: 'Mgła',
+};
+
+export const REGIME_ICONS: Record<WeatherRegime, string> = {
+  calm: '☀️',
+  fair: '🌤️',
+  breezy: '🌬️',
+  overcast: '☁️',
+  showers: '🌦️',
+  thunderstorm: '⛈️',
+  gale: '🌊',
+  fog: '🌫️',
+};
+
+export const PACE_LABELS: Record<WeatherPace, string> = {
+  slow: 'powolna',
+  dynamic: 'dynamiczna',
+  very_dynamic: 'bardzo dynamiczna',
+};
+
+export const WARNING_LABELS: Record<string, string> = {
+  thunderstorm: 'Ostrzeżenie: burza z wyładowaniami',
+  gale: 'Ostrzeżenie: sztorm — zrefuj żagle',
+  fog: 'Mgła — ograniczona widoczność',
+};
+
+/** Order used in the "fixed weather" picker. */
+export const REGIME_ORDER: WeatherRegime[] = [
+  'fair',
+  'calm',
+  'breezy',
+  'overcast',
+  'showers',
+  'thunderstorm',
+  'gale',
+  'fog',
+];
+
+export const PACE_ORDER: WeatherPace[] = ['slow', 'dynamic', 'very_dynamic'];
+
+/** Short label for the lake browser, e.g. "Pogoda zmienna (dynamiczna)" or "Stała: Burza". */
+export function settingsLabel(settings: WeatherSettings | undefined | null): string {
+  if (!settings) {
+    return '';
+  }
+  if (settings.mode === 'fixed' && settings.regime) {
+    return `${REGIME_ICONS[settings.regime]} stała: ${REGIME_LABELS[settings.regime].toLowerCase()}`;
+  }
+  return `🔄 zmienna (${PACE_LABELS[settings.pace ?? 'dynamic']})`;
+}
+
+/** "HH:MM" for a fractional hour of day. */
+export function clock(hourOfDay: number): string {
+  const h = ((hourOfDay % 24) + 24) % 24;
+  const hh = Math.floor(h);
+  const mm = Math.floor((h - hh) * 60);
+  return `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+}
+
+/** 16-point compass name for the direction the wind comes FROM (input: blows-toward heading). */
+export function windFromName(windDirection: number): string {
+  // Simulation headings: 0 = east (+x), 90 = south (+y, down the screen).
+  const from = (((windDirection + 180) % 360) + 360) % 360;
+  // Convert to a geographic bearing (0 = north, clockwise).
+  const bearing = (from + 90) % 360;
+  const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  return names[Math.round(bearing / 22.5) % 16];
+}

@@ -1,24 +1,41 @@
 import { Injectable } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { SimulationSnapshot } from '../../store/simulation/simulation.models';
+import { SimulationSnapshot, WeatherSettings } from '../../store/simulation/simulation.models';
 
+export type ConnectionStatus = 'connected' | 'disconnected';
+
+/**
+ * Thin wrapper around the simulation WebSocket. It does not reconnect on its
+ * own: the game shell decides (it must refresh the 15-minute access token
+ * first), see AppComponent.onConnectionStatus.
+ */
 @Injectable({ providedIn: 'root' })
 export class SimulationWsService {
   private socket?: WebSocket;
-  private snapshotSubject = new Subject<SimulationSnapshot>();
-  private statusSubject = new Subject<'connected' | 'disconnected'>();
+  private readonly snapshotSubject = new Subject<SimulationSnapshot>();
+  private readonly statusSubject = new Subject<ConnectionStatus>();
 
   connect(token: string): Observable<SimulationSnapshot> {
-    if (!this.socket || this.socket.readyState === WebSocket.CLOSED) {
+    if (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING) {
       const base = environment.simulationWsUrl || this.resolveWsUrl();
-      const url = `${base}?token=${encodeURIComponent(token)}`;
-      this.socket = new WebSocket(url);
+      const socket = new WebSocket(`${base}?token=${encodeURIComponent(token)}`);
+      this.socket = socket;
 
-      this.socket.onopen = () => this.statusSubject.next('connected');
-      this.socket.onclose = () => this.statusSubject.next('disconnected');
-      this.socket.onmessage = (event) => {
-        const data = JSON.parse(event.data) as SimulationSnapshot;
+      socket.onopen = () => this.statusSubject.next('connected');
+      socket.onclose = () => {
+        // Ignore late close events of a socket that was already replaced.
+        if (this.socket === socket || this.socket === undefined) {
+          this.statusSubject.next('disconnected');
+        }
+      };
+      socket.onmessage = (event) => {
+        let data: SimulationSnapshot;
+        try {
+          data = JSON.parse(event.data) as SimulationSnapshot;
+        } catch {
+          return; // never let one malformed frame kill the stream
+        }
         this.snapshotSubject.next(data);
       };
     }
@@ -26,15 +43,16 @@ export class SimulationWsService {
     return this.snapshotSubject.asObservable();
   }
 
-  /** Close the connection (e.g. when the player has been idle/away too long). */
+  /** Close the connection on purpose (idle/away or logout). */
   disconnect(): void {
     if (this.socket) {
-      this.socket.close();
+      const socket = this.socket;
       this.socket = undefined;
+      socket.close(1000, 'client disconnect');
     }
   }
 
-  status$(): Observable<'connected' | 'disconnected'> {
+  status$(): Observable<ConnectionStatus> {
     return this.statusSubject.asObservable();
   }
 
@@ -48,35 +66,24 @@ export class SimulationWsService {
   }
 
   sendControls(rudder: number, sailTrim: number, anchored: boolean, heelLoad = 0): void {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    // Backend simulation-service currently expects compact control payload.
-    this.socket.send(JSON.stringify({ rudder, sailTrim, anchored, heelLoad }));
+    this.send({ rudder, sailTrim, anchored, heelLoad });
   }
 
   sendFire(side: string, power: number): void {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    this.socket.send(JSON.stringify({ type: 'fire', side, power }));
+    this.send({ type: 'fire', side, power });
   }
 
   sendJoinLake(lakeId: string): void {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    this.socket.send(JSON.stringify({ type: 'joinLake', lakeId }));
+    this.send({ type: 'joinLake', lakeId });
   }
 
-  sendCreateLake(size: string, bots: boolean, windDirection: number | null, name: string): void {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      return;
-    }
+  sendCreateLake(size: string, bots: boolean, windDirection: number | null, name: string, weather: WeatherSettings): void {
+    this.send({ type: 'createLake', size, bots, windDirection, name, weather });
+  }
 
-    this.socket.send(JSON.stringify({ type: 'createLake', size, bots, windDirection, name }));
+  private send(payload: object): void {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify(payload));
+    }
   }
 }
