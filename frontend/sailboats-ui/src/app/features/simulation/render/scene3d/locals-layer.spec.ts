@@ -95,6 +95,7 @@ describe('LocalsLayer (3D)', () => {
     const ground = jest.fn((): number | null => 0.05);
     const layer = new LocalsLayer(scene, factory, ground, () => clock.now);
     const map = testMap(THREE_TOWN_LAKE, THREE_TOWN_PORTS);
+    beachLifeFor(map)?.planAll(); // (the app works the lake out over its first frames)
     const frame = frameAt(clock.now, 30, 20, 8);
     const before = scene.children.length;
     const create = jest.spyOn(factory, 'createBoat');
@@ -142,6 +143,7 @@ describe('LocalsLayer (3D)', () => {
     expect(layer.modelled).toBe(0);
     // Far away (the fog hides them): no models, though they are out.
     const map = testMap(OPEN_LAKE);
+    beachLifeFor(map)?.planAll();
     frame.focusX = 2000;
     frame.focusY = 2000;
     play(layer, clock, frame, map, 10);
@@ -176,6 +178,7 @@ describe('LocalsLayer (3D)', () => {
     const clock = { now: 0 };
     const layer = new LocalsLayer(scene, factory, () => null, () => clock.now, 3);
     const map = testMap(THREE_TOWN_LAKE, THREE_TOWN_PORTS);
+    beachLifeFor(map)?.planAll();
     const frame = frameAt(0, 30, 33, 8); // off the south town's beach
     play(layer, clock, frame, map, 3);
     expect(layer.modelled).toBe(3);
@@ -222,6 +225,7 @@ describe('LocalsLayer (3D)', () => {
     const clock = { now: 0 };
     const layer = new LocalsLayer(scene, factory, () => 0.04, () => clock.now);
     const map = testMap(OPEN_LAKE);
+    beachLifeFor(map)?.planAll(); // joining in a calm: everyone at home
     const frame = frameAt(0, 30, 26, 1);
     const posed = new Set<string>();
     play(layer, clock, frame, map, 2);

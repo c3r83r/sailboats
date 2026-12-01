@@ -75,6 +75,10 @@ export class LocalsLayer {
     cond.windStrength = frame.windStrength;
     cond.daylight = frame.env.daylight;
     cond.waveHeight = frame.weather?.waveHeight ?? 0.4;
+    // Nobody further than this ever gets a model: out of sight for the beach life.
+    cond.viewX = frame.focusX;
+    cond.viewY = frame.focusY;
+    cond.viewRadius = HIDE_RADIUS;
     life.update(this.clock(), cond, boats);
     this.pick(life.riders, frame.focusX, frame.focusY);
 

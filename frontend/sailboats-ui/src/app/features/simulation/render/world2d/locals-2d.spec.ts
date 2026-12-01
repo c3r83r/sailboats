@@ -81,6 +81,7 @@ describe('Locals2D', () => {
     expect(locals.drawnCount).toBe(0);
     expect(calls.n).toBe(0);
     const map = testMap(THREE_TOWN_LAKE, THREE_TOWN_PORTS);
+    beachLifeFor(map)?.planAll(); // (the app works the lake out over its first frames)
     for (let i = 0; i < 40; i++) {
       clock.now += 1 / 30;
       view.time = clock.now;
@@ -100,10 +101,12 @@ describe('Locals2D', () => {
     const clock = { now: 0 };
     const locals = new Locals2D(() => clock.now);
     const map = testMap(OPEN_LAKE);
+    beachLifeFor(map)?.planAll();
     // Zoomed in on the far corner of the lake, away from the town's riding area.
     const view: WorldView2D = { ...lakeView(), ox: -55 * 40, oy: -2 * 40, ppu: 40, width: 200, height: 120 };
     clock.now += 0.1;
     locals.draw(ctx, view, map, [], 30, 8, 1, 0.5);
+    expect(beachLifeFor(map)?.riders.length).toBeGreaterThan(0);
     expect(beachLifeFor(map)?.riders.every((r) => r.visible)).toBe(true);
     expect(locals.drawnCount).toBe(0);
     expect(calls.n).toBe(0);

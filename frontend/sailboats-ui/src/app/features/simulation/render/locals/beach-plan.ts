@@ -3,10 +3,21 @@
 // each rider's walk from their own front door to the beach. Pure and
 // deterministic (no three.js, no clock): built from the terrain, the town
 // layouts and the port seeds, so every player gets the same plan.
+//
+// Everything that costs here is a resumable job (a generator that yields after
+// every small slice of work), so the beach life works a big lake out a little
+// per frame and never stalls one; the plain functions run the same jobs to the end.
 
-import { Lagoon, WorldMap } from '../../../../store/simulation/simulation.models';
-import { TerrainField } from '../terrain-field';
+import { Lagoon, TerrainGrid, WorldMap } from '../../../../store/simulation/simulation.models';
+import { TerrainField, byteToHeight } from '../terrain-field';
 import { TownHouse, TownLayout, mulberry32, seedToUint32 } from '../town-layout';
+
+// The loops below run hot: Math is looked up once (in a sandboxed global, as under
+// the unit tests, every lookup of a global is a slow property access).
+const { abs, min, max, floor, ceil, round, sqrt, cos, sin, PI } = Math;
+const SQRT2 = Math.SQRT2;
+const INF = Number.POSITIVE_INFINITY;
+const isFiniteNumber = Number.isFinite;
 
 export type LocalVessel = 'windsurf' | 'kite';
 
@@ -18,6 +29,8 @@ export const SHORE_HEIGHT = -0.003;
 export const WALK_MIN_HEIGHT = 0.0008;
 /** Smallest radius (world units) of clear water worth riding. */
 export const MIN_AREA_RADIUS = 1.4;
+/** Nobody walks further than this (world units) to the beach, on any lake: they are home a minute or so after landing. */
+export const MAX_WALK = 20;
 /** Riders keep this far (world units) from the edge of the lake rectangle. */
 const LAKE_EDGE_MARGIN = 1.5;
 /** Riders per town by port size: [fewest, most] (never more than the town has houses). */
@@ -56,8 +69,41 @@ const CANDIDATE_TRIES = 8;
 const ROUTE_CELL = 0.5;
 const ROUTE_CLEARANCE = 0.25;
 const ROUTE_LOOKAHEAD = 4;
+/** A rider's straight line to a route node is checked for water this often (world units). */
+const WET_STEP = 0.3;
 /** Clear water is looked for straight off a beach and this much (rad) to either side. */
 const DISC_TURNS: readonly number[] = [0, 0.5, -0.5, 1, -1];
+/**
+ * A clearance (distance to the shore) changes at most this fast along a line
+ * (the chamfer distance read bilinearly, with a margin): marching through open
+ * water may step that much further than the clearance it has left.
+ */
+const CLEARANCE_SLOPE = 1.5;
+
+// Slices of the jobs: what is worked through between two yields.
+/** Characters of base64 decoded at once (a multiple of 4). */
+const DECODE_CHARS = 4096;
+/** Grid cells of the distance transform. */
+const SLICE_CELLS = 4096;
+/** Grid nodes sampled (walking and water route grids). */
+const SLICE_NODES = 512;
+/** Nodes settled by a path search. */
+const SLICE_POPS = 64;
+/** Straight walks checked while smoothing a path. */
+const SLICE_SEGMENTS = 2;
+
+/** A resumable piece of work: yields after every slice, returns its result at the end. */
+export type Job<T> = Generator<void, T, void>;
+
+/** Runs a job to its end. */
+export function finish<T>(job: Job<T>): T {
+  for (;;) {
+    const r = job.next();
+    if (r.done) {
+      return r.value;
+    }
+  }
+}
 
 /** A disc of clear water a group rides in (shared by towns that ride at the same lagoon). */
 export interface RideArea {
@@ -68,6 +114,8 @@ export interface RideArea {
   readonly lagoon: boolean;
   /** Riders it takes at once. */
   readonly capacity: number;
+  /** Port index of the town that opened it (towns sharing water are planned in port order). */
+  readonly owner: number;
   /** Riders already planned on it. */
   planned: number;
 }
@@ -105,6 +153,74 @@ export interface TownPlan {
   readonly riders: readonly RiderPlan[];
 }
 
+/** Bilinear height at world (x, y), exactly as `TerrainField.heightAt` (-1, open water, outside the grid). */
+export function sampleHeight(f: TerrainField, x: number, y: number): number {
+  const fx = x / f.cell;
+  const fy = y / f.cell;
+  const cols = f.cols;
+  if (!(fx >= 0 && fy >= 0 && fx <= cols - 1 && fy <= f.rows - 1)) {
+    return -1;
+  }
+  let i = fx | 0;
+  let j = fy | 0;
+  if (i > cols - 2) i = cols - 2;
+  if (j > f.rows - 2) j = f.rows - 2;
+  const tx = fx - i;
+  const ty = fy - j;
+  const h = f.heights;
+  const k = j * cols + i;
+  const a = h[k] + (h[k + 1] - h[k]) * tx;
+  const b = h[k + cols] + (h[k + cols + 1] - h[k + cols]) * tx;
+  return a + (b - a) * ty;
+}
+
+function dist(dx: number, dy: number): number {
+  return sqrt(dx * dx + dy * dy);
+}
+
+// ---- the lake's height map ---------------------------------------------------------
+
+/** The grid's shape is sound and its heights are as long as it needs (they are decoded later, a slice at a time). */
+export function gridShapeOk(grid: TerrainGrid | null | undefined): grid is TerrainGrid {
+  if (!grid) {
+    return false;
+  }
+  const { cols, rows, cell, heights } = grid;
+  if (!(Number.isInteger(cols) && Number.isInteger(rows) && cols >= 2 && rows >= 2 && cell > 0 && typeof heights === 'string')) {
+    return false;
+  }
+  const n = heights.length;
+  if (n % 4 === 1) {
+    return false;
+  }
+  const pad = heights.endsWith('==') ? 2 : heights.endsWith('=') ? 1 : 0;
+  return floor((n * 3) / 4) - pad === cols * rows;
+}
+
+/** Decodes a grid's heights a slice at a time; null when they are not valid base64 of the right length. */
+export function* decodeField(grid: TerrainGrid): Job<TerrainField | null> {
+  const n = grid.cols * grid.rows;
+  const heights = new Float32Array(n);
+  const b64 = grid.heights;
+  let k = 0;
+  for (let at = 0; at < b64.length; at += DECODE_CHARS) {
+    let bin: string;
+    try {
+      bin = atob(b64.slice(at, at + DECODE_CHARS));
+    } catch {
+      return null; // not valid base64
+    }
+    if (k + bin.length > n) {
+      return null;
+    }
+    for (let i = 0; i < bin.length; i++) {
+      heights[k++] = byteToHeight(bin.charCodeAt(i));
+    }
+    yield;
+  }
+  return k === n ? new TerrainField(grid.cols, grid.rows, grid.cell, heights) : null;
+}
+
 // ---- distance to the shore ---------------------------------------------------------
 
 const shoreCache = new WeakMap<TerrainField, ShoreDistance>();
@@ -116,9 +232,17 @@ const shoreCache = new WeakMap<TerrainField, ShoreDistance>();
  */
 export class ShoreDistance {
   private readonly d: Float32Array;
+  private job: Job<void> | null;
 
-  /** The field's distance map (cached per field). */
+  /** The field's distance map (cached per field), worked out in full. */
   static of(field: TerrainField): ShoreDistance {
+    const sd = ShoreDistance.lazy(field);
+    sd.finish();
+    return sd;
+  }
+
+  /** The field's distance map (cached per field), perhaps still to be worked out: see {@link step}. */
+  static lazy(field: TerrainField): ShoreDistance {
     let sd = shoreCache.get(field);
     if (!sd) {
       sd = new ShoreDistance(field);
@@ -127,48 +251,80 @@ export class ShoreDistance {
     return sd;
   }
 
-  constructor(private readonly field: TerrainField) {
-    const { cols, rows, cell, heights } = field;
-    const far = 1e6;
-    const d = new Float32Array(cols * rows);
-    for (let k = 0; k < d.length; k++) {
-      d[k] = heights[k] > SHORE_HEIGHT ? 0 : far;
+  private constructor(private readonly field: TerrainField) {
+    this.d = new Float32Array(field.cols * field.rows);
+    this.job = this.passes();
+  }
+
+  get ready(): boolean {
+    return this.job === null;
+  }
+
+  /** Works out one more slice of the map; true once it is ready. */
+  step(): boolean {
+    if (this.job && this.job.next().done) {
+      this.job = null;
     }
+    return this.job === null;
+  }
+
+  finish(): void {
+    while (!this.step()) {
+      // next slice
+    }
+  }
+
+  private *passes(): Job<void> {
+    const { cols, rows, cell, heights } = this.field;
+    const d = this.d;
+    const far = 1e6;
     const a = cell;
-    const b = cell * Math.SQRT2;
+    const b = cell * SQRT2;
+    const rowsPerSlice = max(1, floor(SLICE_CELLS / cols));
+    let c = 0;
     for (let j = 0; j < rows; j++) {
+      const row = j * cols;
       for (let i = 0; i < cols; i++) {
-        const k = j * cols + i;
+        d[row + i] = heights[row + i] > SHORE_HEIGHT ? 0 : far;
+      }
+      for (let i = 0; i < cols; i++) {
+        const k = row + i;
         let v = d[k];
         if (v === 0) {
           continue;
         }
-        if (i > 0) v = Math.min(v, d[k - 1] + a);
+        if (i > 0 && (c = d[k - 1] + a) < v) v = c;
         if (j > 0) {
-          v = Math.min(v, d[k - cols] + a);
-          if (i > 0) v = Math.min(v, d[k - cols - 1] + b);
-          if (i < cols - 1) v = Math.min(v, d[k - cols + 1] + b);
+          if ((c = d[k - cols] + a) < v) v = c;
+          if (i > 0 && (c = d[k - cols - 1] + b) < v) v = c;
+          if (i < cols - 1 && (c = d[k - cols + 1] + b) < v) v = c;
         }
         d[k] = v;
+      }
+      if ((j + 1) % rowsPerSlice === 0) {
+        yield;
       }
     }
     for (let j = rows - 1; j >= 0; j--) {
+      const row = j * cols;
       for (let i = cols - 1; i >= 0; i--) {
-        const k = j * cols + i;
+        const k = row + i;
         let v = d[k];
         if (v === 0) {
           continue;
         }
-        if (i < cols - 1) v = Math.min(v, d[k + 1] + a);
+        if (i < cols - 1 && (c = d[k + 1] + a) < v) v = c;
         if (j < rows - 1) {
-          v = Math.min(v, d[k + cols] + a);
-          if (i < cols - 1) v = Math.min(v, d[k + cols + 1] + b);
-          if (i > 0) v = Math.min(v, d[k + cols - 1] + b);
+          if ((c = d[k + cols] + a) < v) v = c;
+          if (i < cols - 1 && (c = d[k + cols + 1] + b) < v) v = c;
+          if (i > 0 && (c = d[k + cols - 1] + b) < v) v = c;
         }
         d[k] = v;
       }
+      if ((rows - j) % rowsPerSlice === 0) {
+        yield;
+      }
     }
-    this.d = d;
   }
 
   /** Distance to the nearest shore node at world (x, y) (bilinear; 0 on land and outside the grid). */
@@ -176,17 +332,20 @@ export class ShoreDistance {
     const f = this.field;
     const fx = x / f.cell;
     const fy = y / f.cell;
-    if (!(fx >= 0 && fy >= 0 && fx <= f.cols - 1 && fy <= f.rows - 1)) {
+    const cols = f.cols;
+    if (!(fx >= 0 && fy >= 0 && fx <= cols - 1 && fy <= f.rows - 1)) {
       return 0;
     }
-    const i = Math.min(fx | 0, f.cols - 2);
-    const j = Math.min(fy | 0, f.rows - 2);
+    let i = fx | 0;
+    let j = fy | 0;
+    if (i > cols - 2) i = cols - 2;
+    if (j > f.rows - 2) j = f.rows - 2;
     const tx = fx - i;
     const ty = fy - j;
     const d = this.d;
-    const k = j * f.cols + i;
+    const k = j * cols + i;
     const top = d[k] + (d[k + 1] - d[k]) * tx;
-    const bottom = d[k + f.cols] + (d[k + f.cols + 1] - d[k + f.cols]) * tx;
+    const bottom = d[k + cols] + (d[k + cols + 1] - d[k + cols]) * tx;
     return top + (bottom - top) * ty;
   }
 
@@ -196,8 +355,14 @@ export class ShoreDistance {
    */
   clearance(x: number, y: number): number {
     const f = this.field;
-    const edge = Math.min(x, y, f.width - x, f.height - y) - LAKE_EDGE_MARGIN;
-    return Math.min(edge, this.at(x, y) * 0.92 - f.cell);
+    let edge = x < y ? x : y;
+    const ex = f.width - x;
+    const ey = f.height - y;
+    if (ex < edge) edge = ex;
+    if (ey < edge) edge = ey;
+    edge -= LAKE_EDGE_MARGIN;
+    const c = this.at(x, y) * 0.92 - f.cell;
+    return edge < c ? edge : c;
   }
 }
 
@@ -207,7 +372,8 @@ export class ShoreDistance {
  * The way through the water to an area's centre (or to its beach) from
  * anywhere near it: a flow field, the sailing distance over a grid of water
  * from the targets outward, so a rider pushed round a headland finds his way
- * back instead of sailing straight into the land between.
+ * back instead of sailing straight into the land between. Worked out a slice
+ * at a time ({@link step}); no way is known until it is {@link ready}.
  */
 export class WaterRoute {
   private readonly x0: number;
@@ -216,60 +382,104 @@ export class WaterRoute {
   private readonly w: number;
   private readonly h: number;
   private readonly dist: Float32Array;
+  private job: Job<void> | null;
 
   /** `targets`: x, y pairs the routes lead to; the field covers `reach` round (cx, cy). */
-  constructor(field: TerrainField, shore: ShoreDistance, cx: number, cy: number, reach: number, targets: readonly number[]) {
-    const cw = Math.max(ROUTE_CELL, field.cell);
+  constructor(
+    private readonly field: TerrainField,
+    shore: ShoreDistance,
+    cx: number,
+    cy: number,
+    reach: number,
+    targets: readonly number[],
+  ) {
+    const cw = max(ROUTE_CELL, field.cell);
     this.cw = cw;
-    this.x0 = Math.max(0, cx - reach);
-    this.y0 = Math.max(0, cy - reach);
-    this.w = Math.max(2, Math.floor((Math.min(field.width, cx + reach) - this.x0) / cw) + 1);
-    this.h = Math.max(2, Math.floor((Math.min(field.height, cy + reach) - this.y0) / cw) + 1);
-    const n = this.w * this.h;
+    this.x0 = max(0, cx - reach);
+    this.y0 = max(0, cy - reach);
+    this.w = max(2, floor((min(field.width, cx + reach) - this.x0) / cw) + 1);
+    this.h = max(2, floor((min(field.height, cy + reach) - this.y0) / cw) + 1);
+    this.dist = new Float32Array(this.w * this.h).fill(INF);
+    this.job = this.build(field, shore, targets.slice());
+  }
+
+  get ready(): boolean {
+    return this.job === null;
+  }
+
+  /** Works out one more slice; true once the way is known. */
+  step(): boolean {
+    if (this.job && this.job.next().done) {
+      this.job = null;
+    }
+    return this.job === null;
+  }
+
+  finish(): void {
+    while (!this.step()) {
+      // next slice
+    }
+  }
+
+  private *build(field: TerrainField, shore: ShoreDistance, targets: readonly number[]): Job<void> {
+    const { w, h, cw, x0, y0 } = this;
+    const n = w * h;
     const open = new Uint8Array(n);
-    for (let j = 0; j < this.h; j++) {
-      for (let i = 0; i < this.w; i++) {
-        const x = this.x0 + i * cw;
-        const y = this.y0 + j * cw;
-        open[j * this.w + i] = shore.at(x, y) >= ROUTE_CLEARANCE && field.heightAt(x, y) < SHORE_HEIGHT ? 1 : 0;
+    let count = 0;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const x = x0 + i * cw;
+        const y = y0 + j * cw;
+        open[j * w + i] = shore.at(x, y) >= ROUTE_CLEARANCE && sampleHeight(field, x, y) < SHORE_HEIGHT ? 1 : 0;
+      }
+      if ((count += w) >= SLICE_NODES) {
+        count = 0;
+        yield;
       }
     }
-    this.dist = new Float32Array(n).fill(Infinity);
+    const distance = this.dist;
     const heap = new NodeHeap();
     for (let t = 0; t < targets.length; t += 2) {
-      const ti = Math.round((targets[t] - this.x0) / cw);
-      const tj = Math.round((targets[t + 1] - this.y0) / cw);
-      if (ti >= 0 && tj >= 0 && ti < this.w && tj < this.h) {
-        const start = tj * this.w + ti;
+      const ti = round((targets[t] - x0) / cw);
+      const tj = round((targets[t + 1] - y0) / cw);
+      if (ti >= 0 && tj >= 0 && ti < w && tj < h) {
+        const start = tj * w + ti;
         open[start] = 1;
-        this.dist[start] = 0;
+        distance[start] = 0;
         heap.push(start, 0);
       }
     }
     const done = new Uint8Array(n);
+    const diagonal = cw * SQRT2;
+    let pops = 0;
     while (heap.size > 0) {
       const k = heap.pop();
       if (done[k]) {
         continue;
       }
       done[k] = 1;
-      const i = k % this.w;
-      const j = (k - i) / this.w;
-      for (const [di, dj] of NEIGHBOURS) {
-        const ii = i + di;
-        const jj = j + dj;
-        if (ii < 0 || jj < 0 || ii >= this.w || jj >= this.h) {
+      const i = k % w;
+      const j = (k - i) / w;
+      const dk = distance[k];
+      for (let q = 0; q < 8; q++) {
+        const ii = i + DI[q];
+        const jj = j + DJ[q];
+        if (ii < 0 || jj < 0 || ii >= w || jj >= h) {
           continue;
         }
-        const m = jj * this.w + ii;
-        if (!open[m] || done[m]) {
-          continue;
+        const m = jj * w + ii;
+        if (!open[m] || done[m] || (q >= 4 && (!open[j * w + ii] || !open[jj * w + i]))) {
+          continue; // (never across the corner of the land)
         }
-        const c = this.dist[k] + (di !== 0 && dj !== 0 ? cw * Math.SQRT2 : cw);
-        if (c < this.dist[m]) {
-          this.dist[m] = c;
+        const c = dk + (q >= 4 ? diagonal : cw);
+        if (c < distance[m]) {
+          distance[m] = c;
           heap.push(m, c);
         }
+      }
+      if (++pops >= SLICE_POPS) {
+        pops = 0;
+        yield;
       }
     }
   }
@@ -277,58 +487,86 @@ export class WaterRoute {
   /**
    * Writes into `out` the unit direction from (x, y) along the water toward
    * the centre (aiming a few cells down the field, so the course is smooth).
-   * False when (x, y) is not on the field (then nothing is written).
+   * False when (x, y) is not on the field or the way is not worked out yet
+   * (then nothing is written).
    */
   toward(x: number, y: number, out: { x: number; y: number }): boolean {
-    let k = -1;
-    let best = Infinity;
-    // The nearest node with a way to the centre (the rider may sit just off the clear water).
-    const ci = Math.round((x - this.x0) / this.cw);
-    const cj = Math.round((y - this.y0) / this.cw);
-    for (let dj = -2; dj <= 2; dj++) {
-      for (let di = -2; di <= 2; di++) {
-        const i = ci + di;
-        const j = cj + dj;
-        if (i < 0 || j < 0 || i >= this.w || j >= this.h) {
-          continue;
-        }
-        const m = j * this.w + i;
-        const d = this.dist[m] + Math.hypot(di, dj) * this.cw;
-        if (d < best) {
-          best = d;
-          k = m;
-        }
-      }
-    }
-    if (k < 0 || !Number.isFinite(best)) {
+    if (this.job) {
       return false;
     }
-    // Follow the steepest way down for a few cells and aim there.
+    const { w, h, cw } = this;
+    const distance = this.dist;
+    // The nearest node with a way to the targets that the rider reaches straight through the
+    // water (the rider may sit just off the clear water; never one past a spit of land).
+    const ci = round((x - this.x0) / cw);
+    const cj = round((y - this.y0) / cw);
+    let k = -1;
+    for (let o = 0; o < NEAR_DI.length && k < 0; o++) {
+      const i = ci + NEAR_DI[o];
+      const j = cj + NEAR_DJ[o];
+      if (i >= 0 && j >= 0 && i < w && j < h && distance[j * w + i] < INF && this.wet(x, y, this.x0 + i * cw, this.y0 + j * cw)) {
+        k = j * w + i;
+      }
+    }
+    if (k < 0) {
+      return false;
+    }
+    // Follow the steepest way down for a few cells while the water stays open straight ahead, and aim there.
     for (let step = 0; step < ROUTE_LOOKAHEAD; step++) {
-      const i = k % this.w;
-      const j = (k - i) / this.w;
+      const i = k % w;
+      const j = (k - i) / w;
       let next = k;
-      for (const [di, dj] of NEIGHBOURS) {
-        const ii = i + di;
-        const jj = j + dj;
-        if (ii >= 0 && jj >= 0 && ii < this.w && jj < this.h && this.dist[jj * this.w + ii] < this.dist[next]) {
-          next = jj * this.w + ii;
+      for (let q = 0; q < 8; q++) {
+        const ii = i + DI[q];
+        const jj = j + DJ[q];
+        if (ii >= 0 && jj >= 0 && ii < w && jj < h && distance[jj * w + ii] < distance[next]) {
+          next = jj * w + ii;
         }
       }
-      if (next === k) {
+      if (next === k || !this.wet(x, y, this.x0 + (next % w) * cw, this.y0 + floor(next / w) * cw)) {
         break;
       }
       k = next;
     }
-    const tx = this.x0 + (k % this.w) * this.cw - x;
-    const ty = this.y0 + Math.floor(k / this.w) * this.cw - y;
-    const len = Math.hypot(tx, ty);
+    const tx = this.x0 + (k % w) * cw - x;
+    const ty = this.y0 + floor(k / w) * cw - y;
+    const len = dist(tx, ty);
     if (len < 1e-6) {
       return false;
     }
     out.x = tx / len;
     out.y = ty / len;
     return true;
+  }
+
+  /** The straight line from (ax, ay) to (bx, by) runs through water deep enough to ride. */
+  private wet(ax: number, ay: number, bx: number, by: number): boolean {
+    const len = dist(bx - ax, by - ay);
+    const n = ceil(len / WET_STEP);
+    for (let s = 1; s <= n; s++) {
+      const t = s / n;
+      if (!(sampleHeight(this.field, ax + (bx - ax) * t, ay + (by - ay) * t) < SHORE_HEIGHT)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/** Offsets of the nodes round a point, nearest first (for {@link WaterRoute.toward}). */
+const NEAR_DI: number[] = [];
+const NEAR_DJ: number[] = [];
+{
+  const near: [number, number][] = [];
+  for (let dj = -2; dj <= 2; dj++) {
+    for (let di = -2; di <= 2; di++) {
+      near.push([di, dj]);
+    }
+  }
+  near.sort((a, b) => a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]));
+  for (const [di, dj] of near) {
+    NEAR_DI.push(di);
+    NEAR_DJ.push(dj);
   }
 }
 
@@ -348,6 +586,15 @@ export class WalkGrid {
   readonly nearHouse: Uint8Array;
   /** The houses on the grid. */
   private readonly houses: TownHouse[] = [];
+  private readonly x1: number;
+  private readonly y1: number;
+
+  /** A grid worked out a slice at a time (the constructor works it out at once). */
+  static *create(field: TerrainField, cx: number, cy: number, half: number, houses: readonly TownHouse[]): Job<WalkGrid> {
+    const grid = new WalkGrid(field, cx, cy, half, houses, false);
+    yield* grid.fill(houses);
+    return grid;
+  }
 
   constructor(
     readonly field: TerrainField,
@@ -355,29 +602,43 @@ export class WalkGrid {
     cy: number,
     half: number,
     houses: readonly TownHouse[],
+    /** Internal: false leaves the grid to {@link create}. */
+    now = true,
   ) {
-    const cw = Math.min(WALK_CELL_MAX, Math.max(WALK_CELL_MIN, field.cell));
+    const cw = min(WALK_CELL_MAX, max(WALK_CELL_MIN, field.cell));
     this.cw = cw;
-    this.x0 = Math.max(0, cx - half);
-    this.y0 = Math.max(0, cy - half);
-    const x1 = Math.min(field.width, cx + half);
-    const y1 = Math.min(field.height, cy + half);
-    this.w = Math.max(2, Math.floor((x1 - this.x0) / cw) + 1);
-    this.h = Math.max(2, Math.floor((y1 - this.y0) / cw) + 1);
+    this.x0 = max(0, cx - half);
+    this.y0 = max(0, cy - half);
+    this.x1 = min(field.width, cx + half);
+    this.y1 = min(field.height, cy + half);
+    this.w = max(2, floor((this.x1 - this.x0) / cw) + 1);
+    this.h = max(2, floor((this.y1 - this.y0) / cw) + 1);
     const n = this.w * this.h;
     this.height = new Float32Array(n);
     this.open = new Uint8Array(n);
     this.nearHouse = new Uint8Array(n);
-    for (let j = 0; j < this.h; j++) {
-      for (let i = 0; i < this.w; i++) {
-        const k = j * this.w + i;
-        const z = field.heightAt(this.x0 + i * cw, this.y0 + j * cw);
+    if (now) {
+      finish(this.fill(houses));
+    }
+  }
+
+  private *fill(houses: readonly TownHouse[]): Job<void> {
+    const { w, h, cw, x0, y0, field } = this;
+    let count = 0;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const k = j * w + i;
+        const z = sampleHeight(field, x0 + i * cw, y0 + j * cw);
         this.height[k] = z;
         this.open[k] = z > WALK_MIN_HEIGHT ? 1 : 0;
       }
+      if ((count += w) >= SLICE_NODES) {
+        count = 0;
+        yield;
+      }
     }
     for (const house of houses) {
-      if (house.x > this.x0 - 2 && house.y > this.y0 - 2 && house.x < x1 + 2 && house.y < y1 + 2) {
+      if (house.x > x0 - 2 && house.y > y0 - 2 && house.x < this.x1 + 2 && house.y < this.y1 + 2) {
         this.houses.push(house);
         this.blockHouse(house);
       }
@@ -393,9 +654,9 @@ export class WalkGrid {
     for (const hs of this.houses) {
       const dx = x - hs.x;
       const dy = y - hs.y;
-      const ux = Math.cos(hs.angle);
-      const uy = Math.sin(hs.angle);
-      if (Math.abs(dx * ux + dy * uy) <= hs.length / 2 + HOUSE_EXACT && Math.abs(-dx * uy + dy * ux) <= hs.width / 2 + HOUSE_EXACT) {
+      const ux = cos(hs.angle);
+      const uy = sin(hs.angle);
+      if (abs(dx * ux + dy * uy) <= hs.length / 2 + HOUSE_EXACT && abs(-dx * uy + dy * ux) <= hs.width / 2 + HOUSE_EXACT) {
         return true;
       }
     }
@@ -407,13 +668,13 @@ export class WalkGrid {
   }
 
   yOf(k: number): number {
-    return this.y0 + Math.floor(k / this.w) * this.cw;
+    return this.y0 + floor(k / this.w) * this.cw;
   }
 
   /** Nearest node to a world point, or -1 outside the grid. */
   nodeAt(x: number, y: number): number {
-    const i = Math.round((x - this.x0) / this.cw);
-    const j = Math.round((y - this.y0) / this.cw);
+    const i = round((x - this.x0) / this.cw);
+    const j = round((y - this.y0) / this.cw);
     if (i < 0 || j < 0 || i >= this.w || j >= this.h) {
       return -1;
     }
@@ -423,16 +684,16 @@ export class WalkGrid {
   /** Dry ground clear of the houses at a world point. */
   walkableAt(x: number, y: number): boolean {
     const k = this.nodeAt(x, y);
-    return k >= 0 && this.open[k] === 1 && this.field.heightAt(x, y) > WALK_MIN_HEIGHT && !this.inHouse(x, y);
+    return k >= 0 && this.open[k] === 1 && sampleHeight(this.field, x, y) > WALK_MIN_HEIGHT && !this.inHouse(x, y);
   }
 
   /** The walkable node nearest to (x, y) within `reach` (world units), or -1. */
   nearestOpen(x: number, y: number, reach: number): number {
-    const ci = Math.round((x - this.x0) / this.cw);
-    const cj = Math.round((y - this.y0) / this.cw);
-    const steps = Math.ceil(reach / this.cw);
+    const ci = round((x - this.x0) / this.cw);
+    const cj = round((y - this.y0) / this.cw);
+    const steps = ceil(reach / this.cw);
     let best = -1;
-    let bestD = Infinity;
+    let bestD = INF;
     for (let dj = -steps; dj <= steps; dj++) {
       for (let di = -steps; di <= steps; di++) {
         const i = ci + di;
@@ -444,7 +705,7 @@ export class WalkGrid {
         if (!this.open[k]) {
           continue;
         }
-        const d = Math.hypot(this.x0 + i * this.cw - x, this.y0 + j * this.cw - y);
+        const d = dist(this.x0 + i * this.cw - x, this.y0 + j * this.cw - y);
         if (d <= reach && d < bestD) {
           bestD = d;
           best = k;
@@ -455,23 +716,23 @@ export class WalkGrid {
   }
 
   private blockHouse(hs: TownHouse): void {
-    const ux = Math.cos(hs.angle);
-    const uy = Math.sin(hs.angle);
+    const ux = cos(hs.angle);
+    const uy = sin(hs.angle);
     const hl = hs.length / 2 + HOUSE_MARGIN;
     const hw = hs.width / 2 + HOUSE_MARGIN;
     // Nodes this close may take a step (up to a cell diagonal) that clips the walls.
-    const reach = Math.hypot(hl, hw) + this.cw * 1.5;
-    const i0 = Math.max(0, Math.floor((hs.x - reach - this.x0) / this.cw));
-    const i1 = Math.min(this.w - 1, Math.ceil((hs.x + reach - this.x0) / this.cw));
-    const j0 = Math.max(0, Math.floor((hs.y - reach - this.y0) / this.cw));
-    const j1 = Math.min(this.h - 1, Math.ceil((hs.y + reach - this.y0) / this.cw));
+    const reach = dist(hl, hw) + this.cw * 1.5;
+    const i0 = max(0, floor((hs.x - reach - this.x0) / this.cw));
+    const i1 = min(this.w - 1, ceil((hs.x + reach - this.x0) / this.cw));
+    const j0 = max(0, floor((hs.y - reach - this.y0) / this.cw));
+    const j1 = min(this.h - 1, ceil((hs.y + reach - this.y0) / this.cw));
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         const k = j * this.w + i;
         const dx = this.x0 + i * this.cw - hs.x;
         const dy = this.y0 + j * this.cw - hs.y;
         this.nearHouse[k] = 1;
-        if (Math.abs(dx * ux + dy * uy) <= hl && Math.abs(-dx * uy + dy * ux) <= hw) {
+        if (abs(dx * ux + dy * uy) <= hl && abs(-dx * uy + dy * ux) <= hw) {
           this.open[k] = 0;
         }
       }
@@ -486,6 +747,11 @@ class NodeHeap {
 
   get size(): number {
     return this.nodes.length;
+  }
+
+  clear(): void {
+    this.nodes.length = 0;
+    this.keys.length = 0;
   }
 
   push(node: number, key: number): void {
@@ -537,9 +803,11 @@ class NodeHeap {
   }
 }
 
-const NEIGHBOURS: readonly (readonly [number, number])[] = [
-  [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
-];
+/** The eight neighbours of a grid node (straight ones first). */
+const DI: readonly number[] = [1, -1, 0, 0, 1, 1, -1, -1];
+const DJ: readonly number[] = [0, 0, 1, -1, 1, -1, 1, -1];
+/** Where a step between two nodes is checked for a house in the way. */
+const STEP_CHECKS: readonly number[] = [0.25, 0.5, 0.75];
 
 /**
  * Walking cost from `source` to every node it reaches (Dijkstra): distance on
@@ -548,11 +816,40 @@ const NEIGHBOURS: readonly (readonly [number, number])[] = [
  * target is settled or past `maxCost`.
  */
 export function walkCosts(grid: WalkGrid, source: number, maxCost: number, targets: readonly number[]): { cost: Float32Array; prev: Int32Array } {
-  const n = grid.w * grid.h;
-  const cost = new Float32Array(n).fill(Infinity);
-  const prev = new Int32Array(n).fill(-1);
-  const done = new Uint8Array(n);
-  const wanted = new Uint8Array(n);
+  return finish(walkCostsJob(grid, source, maxCost, targets));
+}
+
+/** The arrays of one grid's path searches, used again search after search (no garbage to collect while planning). */
+export class WalkSearch {
+  readonly cost: Float32Array;
+  readonly prev: Int32Array;
+  readonly done: Uint8Array;
+  readonly wanted: Uint8Array;
+  readonly heap = new NodeHeap();
+
+  constructor(grid: WalkGrid) {
+    const n = grid.w * grid.h;
+    this.cost = new Float32Array(n);
+    this.prev = new Int32Array(n);
+    this.done = new Uint8Array(n);
+    this.wanted = new Uint8Array(n);
+  }
+}
+
+/** {@link walkCosts} a slice at a time (the result lives in `search` until its next search). */
+export function* walkCostsJob(
+  grid: WalkGrid,
+  source: number,
+  maxCost: number,
+  targets: readonly number[],
+  search = new WalkSearch(grid),
+): Job<{ cost: Float32Array; prev: Int32Array }> {
+  const { cost, prev, done, wanted, heap } = search;
+  cost.fill(INF);
+  prev.fill(-1);
+  done.fill(0);
+  wanted.fill(0);
+  heap.clear();
   let remaining = 0;
   for (const t of targets) {
     if (t >= 0 && !wanted[t]) {
@@ -560,10 +857,11 @@ export function walkCosts(grid: WalkGrid, source: number, maxCost: number, targe
       remaining++;
     }
   }
-  const heap = new NodeHeap();
   cost[source] = 0;
   heap.push(source, 0);
-  const { w, h, cw, open, height } = grid;
+  const { w, h, cw, open, height, nearHouse, field, x0, y0 } = grid;
+  const diagonalLen = cw * SQRT2;
+  let pops = 0;
   while (heap.size > 0) {
     const k = heap.pop();
     if (done[k]) {
@@ -582,7 +880,10 @@ export function walkCosts(grid: WalkGrid, source: number, maxCost: number, targe
     }
     const i = k % w;
     const j = (k - i) / w;
-    for (const [di, dj] of NEIGHBOURS) {
+    const hk = height[k];
+    for (let q = 0; q < 8; q++) {
+      const di = DI[q];
+      const dj = DJ[q];
       const ii = i + di;
       const jj = j + dj;
       if (ii < 0 || jj < 0 || ii >= w || jj >= h) {
@@ -592,24 +893,23 @@ export function walkCosts(grid: WalkGrid, source: number, maxCost: number, targe
       if (!open[m] || done[m]) {
         continue;
       }
-      const diagonal = di !== 0 && dj !== 0;
+      const diagonal = q >= 4;
       if (diagonal && (!open[j * w + ii] || !open[jj * w + i])) {
         continue; // never cut the corner of a house or the waterline
       }
-      const len = diagonal ? cw * Math.SQRT2 : cw;
-      const rise = Math.abs(height[m] - height[k]) * RELIEF;
+      const len = diagonal ? diagonalLen : cw;
+      const hm = height[m];
+      const rise = (hm > hk ? hm - hk : hk - hm) * RELIEF;
       if (rise > MAX_GRADE * len) {
         continue;
       }
-      if (Math.min(height[m], height[k]) < 0.02) {
+      if ((hm < hk ? hm : hk) < 0.02) {
         // Near the waterline: the ground between two dry nodes may still dip under water.
-        const mx = grid.x0 + (i + di / 2) * cw;
-        const my = grid.y0 + (j + dj / 2) * cw;
-        if (!(grid.field.heightAt(mx, my) > WALK_MIN_HEIGHT)) {
+        if (!(sampleHeight(field, x0 + (i + di / 2) * cw, y0 + (j + dj / 2) * cw) > WALK_MIN_HEIGHT)) {
           continue;
         }
       }
-      if ((grid.nearHouse[k] || grid.nearHouse[m]) && stepClipsHouse(grid, i, j, di, dj)) {
+      if ((nearHouse[k] || nearHouse[m]) && stepClipsHouse(grid, i, j, di, dj)) {
         continue; // the step would cut the corner of a house
       }
       const c = ck + len + CLIMB_COST * rise;
@@ -619,13 +919,17 @@ export function walkCosts(grid: WalkGrid, source: number, maxCost: number, targe
         heap.push(m, c);
       }
     }
+    if (++pops >= SLICE_POPS) {
+      pops = 0;
+      yield;
+    }
   }
   return { cost, prev };
 }
 
 /** A step from node (i, j) to its neighbour (i + di, j + dj) passes through a house (checked at its quarters). */
 function stepClipsHouse(grid: WalkGrid, i: number, j: number, di: number, dj: number): boolean {
-  for (const f of [0.25, 0.5, 0.75]) {
+  for (const f of STEP_CHECKS) {
     if (grid.inHouse(grid.x0 + (i + di * f) * grid.cw, grid.y0 + (j + dj * f) * grid.cw)) {
       return true;
     }
@@ -636,15 +940,17 @@ function stepClipsHouse(grid: WalkGrid, i: number, j: number, di: number, dj: nu
 /** A straight walk from a to b stays on dry ground, clear of houses, without climbing over a rise. */
 export function segmentWalkable(grid: WalkGrid, ax: number, ay: number, bx: number, by: number): boolean {
   const field = grid.field;
-  const top = Math.max(field.heightAt(ax, ay), field.heightAt(bx, by)) + HILL_TOLERANCE;
-  const len = Math.hypot(bx - ax, by - ay);
-  const step = Math.min(grid.cw, field.cell) * 0.5;
-  const steps = Math.ceil(len / step);
+  const za = sampleHeight(field, ax, ay);
+  const zb = sampleHeight(field, bx, by);
+  const top = (za > zb ? za : zb) + HILL_TOLERANCE;
+  const len = dist(bx - ax, by - ay);
+  const step = min(grid.cw, field.cell) * 0.5;
+  const steps = ceil(len / step);
   for (let s = 1; s < steps; s++) {
     const t = s / steps;
     const x = ax + (bx - ax) * t;
     const y = ay + (by - ay) * t;
-    if (!grid.walkableAt(x, y) || field.heightAt(x, y) > top) {
+    if (!grid.walkableAt(x, y) || sampleHeight(field, x, y) > top) {
       return false;
     }
   }
@@ -653,16 +959,27 @@ export function segmentWalkable(grid: WalkGrid, ax: number, ay: number, bx: numb
 
 /** Shortcuts a grid path (x, y pairs) wherever a straight walk is clear. */
 export function smoothPath(grid: WalkGrid, pts: readonly number[]): number[] {
+  return finish(smoothPathJob(grid, pts));
+}
+
+/** {@link smoothPath} a slice at a time. */
+export function* smoothPathJob(grid: WalkGrid, pts: readonly number[]): Job<number[]> {
   const m = pts.length / 2;
   if (m <= 2) {
     return pts.slice();
   }
   const out = [pts[0], pts[1]];
   let i = 0;
+  let checks = 0;
   while (i < m - 1) {
-    let j = Math.min(m - 1, i + MAX_SKIP);
+    let j = min(m - 1, i + MAX_SKIP);
     for (; j > i + 1; j--) {
-      if (segmentWalkable(grid, pts[2 * i], pts[2 * i + 1], pts[2 * j], pts[2 * j + 1])) {
+      const clear = segmentWalkable(grid, pts[2 * i], pts[2 * i + 1], pts[2 * j], pts[2 * j + 1]);
+      if (++checks >= SLICE_SEGMENTS) {
+        checks = 0;
+        yield;
+      }
+      if (clear) {
         break;
       }
     }
@@ -695,32 +1012,39 @@ export interface PlanContext {
   readonly field: TerrainField;
   readonly shore: ShoreDistance;
   readonly towns: readonly TownLayout[];
+  /** Every house of the map (they all block the walking grids). */
+  readonly houses: readonly TownHouse[];
   /** Areas planned so far (towns sharing a lagoon share its area). */
   readonly areas: RideArea[];
 }
 
-export function createPlanContext(map: WorldMap, field: TerrainField, towns: readonly TownLayout[]): PlanContext {
-  return { map, field, shore: ShoreDistance.of(field), towns, areas: [] };
+/** The plan of a lake; `shore` must be worked out (by default it is, here and now). */
+export function createPlanContext(map: WorldMap, field: TerrainField, towns: readonly TownLayout[], shore = ShoreDistance.of(field)): PlanContext {
+  const houses: TownHouse[] = [];
+  for (const t of towns) {
+    houses.push(...t.houses);
+  }
+  return { map, field, shore, towns, houses, areas: [] };
 }
 
 /** Lake size relative to the small lake (28 units across). */
 export function lakeScale(field: TerrainField): number {
-  return Math.max(1, field.width / 28);
+  return max(1, field.width / 28);
 }
 
-/** How far riders walk from their house to the beach at most (world units). */
+/** How far riders walk from their house to the beach at most (world units, straight from the town centre). */
 export function maxWalk(field: TerrainField): number {
-  return 9 + 5 * Math.sqrt(lakeScale(field));
+  return min(MAX_WALK, 9 + 5 * sqrt(lakeScale(field)));
 }
 
 /** Largest riding area (world units): a few hundred metres across on a big lake. */
 export function maxAreaRadius(field: TerrainField): number {
-  return 2.5 + 2.2 * Math.sqrt(lakeScale(field));
+  return 2.5 + 2.2 * sqrt(lakeScale(field));
 }
 
 /** Riders an area of radius r takes at once. */
 export function areaCapacity(r: number): number {
-  return Math.max(3, Math.min(10, Math.round(0.6 * r * r)));
+  return max(3, min(10, round(0.6 * r * r)));
 }
 
 /** Folds the lake and port seeds into one 32-bit seed. */
@@ -729,32 +1053,67 @@ export function townSeed(mapSeed: number, portSeed: number): number {
 }
 
 /**
+ * How far from its centre a town's riding area may lie (world units): the
+ * furthest beach it walks to and the furthest clear water off it, or the
+ * middle of a lagoon within its walk.
+ */
+export function planReach(ctx: PlanContext, town: TownLayout): number {
+  const walkMax = maxWalk(ctx.field);
+  let reach = walkMax + maxAreaRadius(ctx.field) + 3;
+  for (const lagoon of ctx.map.lagoons ?? []) {
+    const d = dist(lagoon.x - town.plazaX, lagoon.y - town.plazaY);
+    if (d - lagoon.radius <= walkMax) {
+      reach = max(reach, d + lagoon.radius * 0.45 + 0.5);
+    }
+  }
+  return reach;
+}
+
+/**
+ * Two towns (with their {@link planReach}es) might ride the same water, so
+ * the one planned second depends on the first (how full the area is): they
+ * are planned in port order. Towns further apart plan in any order.
+ */
+export function plansMayShare(ctx: PlanContext, a: TownLayout, reachA: number, b: TownLayout, reachB: number): boolean {
+  // An area is shared within 0.75 (r1 + r2) of its centre, and its riders come from as far again.
+  return dist(a.plazaX - b.plazaX, a.plazaY - b.plazaY) < reachA + reachB + 3 * maxAreaRadius(ctx.field) + 1;
+}
+
+/**
  * Plans one town: the best reachable riding spot (a lagoon counts its walk
  * at LAGOON_PREFERENCE) and, for a group sized by the town, each rider's own
  * house, walk to the beach and way into the water. Null when the town has no
- * house or no beach within walking reach.
+ * house or no beach within walking reach. Towns that may share water
+ * ({@link plansMayShare}) must be planned in port order.
  */
 export function planTown(ctx: PlanContext, town: TownLayout, seed: number): TownPlan | null {
+  return finish(planTownJob(ctx, town, seed));
+}
+
+/** {@link planTown} a slice at a time. */
+export function* planTownJob(ctx: PlanContext, town: TownLayout, seed: number): Job<TownPlan | null> {
   if (!town.houses.length) {
     return null;
   }
   const { field, shore } = ctx;
+  const owner = ctx.towns.indexOf(town);
   const rand = mulberry32(seed);
   const walkMax = maxWalk(field);
-  const candidates = findCandidates(ctx, town, walkMax);
+  const candidates = yield* candidatesJob(ctx, town, walkMax);
   if (!candidates.length) {
     return null;
   }
-  const grid = new WalkGrid(field, town.plazaX, town.plazaY, walkMax + 2, allHouses(ctx.towns));
+  const grid = yield* WalkGrid.create(field, town.plazaX, town.plazaY, walkMax + 2, ctx.houses);
   const [lo, hi] = GROUP_BY_SIZE[town.size] ?? GROUP_BY_SIZE[2];
-  const wantedGroup = lo + Math.floor(rand() * (hi - lo + 1));
+  const wantedGroup = lo + floor(rand() * (hi - lo + 1));
   const kiteShare = 0.35 + 0.3 * rand();
   const order = shuffled(town.houses.length, rand);
 
   // Doors: the walk starts at the front door (on the +normal wall) and steps out.
-  const doors = town.houses.map((h) => {
-    const nx = -Math.sin(h.angle);
-    const ny = Math.cos(h.angle);
+  const doors: { dx: number; dy: number; ox: number; oy: number; node: number }[] = [];
+  for (const h of town.houses) {
+    const nx = -sin(h.angle);
+    const ny = cos(h.angle);
     const dx = h.x + nx * (h.width / 2 + 0.06);
     const dy = h.y + ny * (h.width / 2 + 0.06);
     const ox = h.x + nx * (h.width / 2 + 0.4);
@@ -763,19 +1122,24 @@ export function planTown(ctx: PlanContext, town: TownLayout, seed: number): Town
     if (node >= 0 && !(grid.walkableAt(ox, oy) && segmentWalkable(grid, ox, oy, grid.xOf(node), grid.yOf(node)))) {
       node = -1; // the door opens onto a wall or a slope: nobody comes out of this one
     }
-    return { dx, dy, ox, oy, node };
-  });
+    doors.push({ dx, dy, ox, oy, node });
+    if (doors.length % 3 === 0) {
+      yield;
+    }
+  }
 
   // A few of the cheapest spots are worked out in full and the best kept: more riders
   // first, then the real walk (hills cost extra) and the room to ride.
   let best: { area: RideArea; beach: TownBeach; walks: Walk[]; score: number } | null = null;
   let workable = 0;
+  const search = new WalkSearch(grid);
+  const doorNodes = doors.map((d) => d.node);
   for (const cand of candidates.slice(0, CANDIDATE_TRIES)) {
     if (workable >= SPOTS_COMPARED) {
       break;
     }
-    const area = areaFor(ctx, cand);
-    const group = Math.min(wantedGroup, area.capacity - area.planned, town.houses.length);
+    const area = areaFor(ctx, cand, owner);
+    const group = min(wantedGroup, area.capacity - area.planned, town.houses.length);
     if (group < 1) {
       continue; // that spot is full: try another one
     }
@@ -785,7 +1149,7 @@ export function planTown(ctx: PlanContext, town: TownLayout, seed: number): Town
       continue;
     }
     const beach: TownBeach = { x: grid.xOf(beachNode), y: grid.yOf(beachNode), nx: cand.nx, ny: cand.ny };
-    const { cost, prev } = walkCosts(grid, beachNode, walkMax * 1.6, doors.map((d) => d.node));
+    const { cost, prev } = yield* walkCostsJob(grid, beachNode, walkMax * 1.6, doorNodes, search);
     // Riders: houses in seed order whose door reaches the beach, each with a rigging spot of his own.
     const walks: Walk[] = [];
     const spots: number[] = [];
@@ -795,7 +1159,7 @@ export function planTown(ctx: PlanContext, town: TownLayout, seed: number): Town
         break;
       }
       const door = doors[hIdx];
-      if (door.node < 0 || !Number.isFinite(cost[door.node])) {
+      if (door.node < 0 || !isFiniteNumber(cost[door.node])) {
         continue;
       }
       const raw: number[] = [door.ox, door.oy];
@@ -805,13 +1169,14 @@ export function planTown(ctx: PlanContext, town: TownLayout, seed: number): Town
           break;
         }
       }
-      const path = [door.dx, door.dy, ...smoothPath(grid, raw)];
+      const path = [door.dx, door.dy, ...(yield* smoothPathJob(grid, raw))];
       const spot = rigSpot(grid, beach, walks.length, group, spots);
       if (spot.x !== beach.x || spot.y !== beach.y) {
         path.push(spot.x, spot.y);
       }
       const entry = entryPoint(field, shore, spot.x, spot.y, beach, area);
-      if (!Number.isFinite(entry.x)) {
+      yield;
+      if (!isFiniteNumber(entry.x)) {
         continue;
       }
       spots.push(spot.x, spot.y);
@@ -832,7 +1197,7 @@ export function planTown(ctx: PlanContext, town: TownLayout, seed: number): Town
   }
   const { area, beach, walks } = best;
   const n = walks.length;
-  const kites = n < 2 ? (rand() < kiteShare ? 1 : 0) : Math.max(1, Math.min(n - 1, Math.round(n * kiteShare)));
+  const kites = n < 2 ? (rand() < kiteShare ? 1 : 0) : max(1, min(n - 1, round(n * kiteShare)));
   const vesselOrder = shuffled(n, rand);
   const riders: RiderPlan[] = walks.map((w, k) => ({
     id: `local:${town.portId}:${k}`,
@@ -859,28 +1224,19 @@ interface Walk {
   entryY: number;
 }
 
-/** Every house of the map (they all block the walking grid). */
-function allHouses(towns: readonly TownLayout[]): TownHouse[] {
-  const out: TownHouse[] = [];
-  for (const t of towns) {
-    out.push(...t.houses);
-  }
-  return out;
-}
-
 /**
  * Beaches within walking reach, cheapest first: lagoon shores (with the
  * lagoon's clear water as the area) and the open shore all round the town
  * (with the best disc of clear water just off it).
  */
-function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Candidate[] {
+function* candidatesJob(ctx: PlanContext, town: TownLayout, walkMax: number): Job<Candidate[]> {
   const { field, shore } = ctx;
   const out: Candidate[] = [];
   const rMax = maxAreaRadius(field);
-  const good = Math.min(rMax, 3.5);
+  const good = min(rMax, 3.5);
   const px = town.plazaX;
   const py = town.plazaY;
-  const step = Math.min(0.2, field.cell * 0.5);
+  const step = min(0.2, field.cell * 0.5);
   // Room to ride, measured once per area centre (shared by the beaches round a lagoon).
   const rooms = new Map<string, number>();
   const roomOf = (cx: number, cy: number, r: number): number => {
@@ -893,10 +1249,10 @@ function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Ca
     return room;
   };
   const restOf = (r: number, room: number, lagoon: boolean): number =>
-    (lagoon ? 0.5 : 1.5) * (good - Math.min(r, good)) - ROOM_WORTH * Math.min(room, ROOM_CAP) - (lagoon ? LAGOON_BONUS : 0);
+    (lagoon ? 0.5 : 1.5) * (good - min(r, good)) - ROOM_WORTH * min(room, ROOM_CAP) - (lagoon ? LAGOON_BONUS : 0);
 
   for (const lagoon of ctx.map.lagoons ?? []) {
-    if (Math.hypot(lagoon.x - px, lagoon.y - py) - lagoon.radius > walkMax) {
+    if (dist(lagoon.x - px, lagoon.y - py) - lagoon.radius > walkMax) {
       continue;
     }
     const disc = lagoonDisc(shore, lagoon, rMax);
@@ -906,15 +1262,15 @@ function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Ca
     const rest = restOf(disc.r, roomOf(disc.cx, disc.cy, disc.r), true);
     // Shore points round the lagoon: march out from its clear centre to the first land.
     for (let k = 0; k < 24; k++) {
-      const a = (k * Math.PI) / 12;
-      const dx = Math.cos(a);
-      const dy = Math.sin(a);
+      const a = (k * PI) / 12;
+      const dx = cos(a);
+      const dy = sin(a);
       for (let d = disc.r; d < lagoon.radius * 2.2; d += step) {
         const x = disc.cx + dx * d;
         const y = disc.cy + dy * d;
-        if (field.heightAt(x, y) > 0) {
+        if (sampleHeight(field, x, y) > 0) {
           if (isSandy(field, x, y, dx, dy)) {
-            const walk = Math.hypot(x - px, y - py);
+            const walk = dist(x - px, y - py);
             if (walk <= walkMax) {
               out.push({ sx: x, sy: y, nx: -dx, ny: -dy, cx: disc.cx, cy: disc.cy, r: disc.r, lagoon: true, rest, cost: rest + walk * LAGOON_PREFERENCE });
             }
@@ -922,25 +1278,28 @@ function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Ca
           break;
         }
       }
+      if (k % 2 === 1) {
+        yield;
+      }
     }
   }
 
   // The open shore: from the town centre outward to the first water in every direction.
   for (let k = 0; k < 32; k++) {
-    const a = (k * Math.PI) / 16;
-    const dx = Math.cos(a);
-    const dy = Math.sin(a);
+    const a = (k * PI) / 16;
+    const dx = cos(a);
+    const dy = sin(a);
     let lx = px;
     let ly = py;
     for (let d = step; d <= walkMax; d += step) {
       const x = px + dx * d;
       const y = py + dy * d;
-      if (!(field.heightAt(x, y) > 0)) {
+      if (!(sampleHeight(field, x, y) > 0)) {
         if (isSandy(field, lx, ly, -dx, -dy)) {
           const c = discOffBeach(field, shore, lx, ly, dx, dy, rMax);
           if (c) {
             const rest = restOf(c.r, roomOf(c.cx, c.cy, c.r), false);
-            out.push({ sx: lx, sy: ly, nx: c.nx, ny: c.ny, cx: c.cx, cy: c.cy, r: c.r, lagoon: false, rest, cost: rest + Math.hypot(lx - px, ly - py) });
+            out.push({ sx: lx, sy: ly, nx: c.nx, ny: c.ny, cx: c.cx, cy: c.cy, r: c.r, lagoon: false, rest, cost: rest + dist(lx - px, ly - py) });
           }
         }
         break;
@@ -948,6 +1307,7 @@ function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Ca
       lx = x;
       ly = y;
     }
+    yield;
   }
   return out.sort((a, b) => a.cost - b.cost);
 }
@@ -958,18 +1318,23 @@ function findCandidates(ctx: PlanContext, town: TownLayout, walkMax: number): Ca
  * directions, with clear water for the reach and the gybes.
  */
 function roomAround(shore: ShoreDistance, cx: number, cy: number, r: number): number {
-  const zone = Math.min(2.4 * r + 3, 3 * r + 6);
+  const zone = min(2.4 * r + 3, 3 * r + 6);
   let total = 0;
   for (let k = 0; k < 8; k++) {
-    const a = (k * Math.PI) / 8;
-    for (const dir of [1, -1]) {
-      const dx = Math.cos(a) * dir;
-      const dy = Math.sin(a) * dir;
+    const a = (k * PI) / 8;
+    for (let dir = 1; dir >= -1; dir -= 2) {
+      const dx = cos(a) * dir;
+      const dy = sin(a) * dir;
+      // March out in half-unit steps while the water is clear (skipping ahead where it is wide open).
       let s = 0;
-      while (s + 0.5 <= zone && shore.clearance(cx + dx * (s + 0.5), cy + dy * (s + 0.5)) >= 1) {
-        s += 0.5;
+      while (s + 0.5 <= zone) {
+        const spare = shore.clearance(cx + dx * (s + 0.5), cy + dy * (s + 0.5)) - 1;
+        if (spare < 0) {
+          break;
+        }
+        s += 0.5 * max(1, floor(spare / CLEARANCE_SLOPE / 0.5));
       }
-      total += s;
+      total += min(s, floor(zone / 0.5) * 0.5);
     }
   }
   return total / 8;
@@ -980,20 +1345,20 @@ function roomAround(shore: ShoreDistance, cx: number, cy: number, r: number): nu
  * inland (`inX`, `inY` points away from the water), not a cliff.
  */
 function isSandy(field: TerrainField, x: number, y: number, inX: number, inY: number): boolean {
-  return field.heightAt(x, y) <= BEACH_MAX_HEIGHT && field.heightAt(x + inX * 0.4, y + inY * 0.4) <= BEACH_MAX_HEIGHT * 1.6;
+  return sampleHeight(field, x, y) <= BEACH_MAX_HEIGHT && sampleHeight(field, x + inX * 0.4, y + inY * 0.4) <= BEACH_MAX_HEIGHT * 1.6;
 }
 
 /** The clearest disc of water in a lagoon (its centre tried and nudged round it). */
 function lagoonDisc(shore: ShoreDistance, lagoon: Lagoon, rMax: number): { cx: number; cy: number; r: number } | null {
   let best: { cx: number; cy: number; r: number } | null = null;
-  const cap = Math.min(rMax, lagoon.radius * 0.9);
+  const cap = min(rMax, lagoon.radius * 0.9);
   for (const f of [0, 0.25, 0.45]) {
     const n = f === 0 ? 1 : 8;
     for (let k = 0; k < n; k++) {
-      const a = (k * Math.PI * 2) / n;
-      const x = lagoon.x + Math.cos(a) * lagoon.radius * f;
-      const y = lagoon.y + Math.sin(a) * lagoon.radius * f;
-      const r = Math.min(cap, shore.clearance(x, y));
+      const a = (k * PI * 2) / n;
+      const x = lagoon.x + cos(a) * lagoon.radius * f;
+      const y = lagoon.y + sin(a) * lagoon.radius * f;
+      const r = min(cap, shore.clearance(x, y));
       if (!best || r > best.r + 0.05) {
         best = { cx: x, cy: y, r };
       }
@@ -1018,9 +1383,9 @@ function discOffBeach(
 ): { cx: number; cy: number; r: number; nx: number; ny: number } | null {
   // Seaward normal from the slope of the beach (falls back to the march direction).
   const g = 0.3;
-  let nx = field.heightAt(x - g, y) - field.heightAt(x + g, y);
-  let ny = field.heightAt(x, y - g) - field.heightAt(x, y + g);
-  const len = Math.hypot(nx, ny);
+  let nx = sampleHeight(field, x - g, y) - sampleHeight(field, x + g, y);
+  let ny = sampleHeight(field, x, y - g) - sampleHeight(field, x, y + g);
+  const len = dist(nx, ny);
   if (len > 1e-6 && (nx * dx + ny * dy) / len > 0.2) {
     nx /= len;
     ny /= len;
@@ -1029,19 +1394,19 @@ function discOffBeach(
     ny = dy;
   }
   let best: { cx: number; cy: number; r: number } | null = null;
-  let bestScore = -Infinity;
+  let bestScore = -INF;
   for (const turn of DISC_TURNS) {
-    const ox = nx * Math.cos(turn) - ny * Math.sin(turn);
-    const oy = nx * Math.sin(turn) + ny * Math.cos(turn);
+    const ox = nx * cos(turn) - ny * sin(turn);
+    const oy = nx * sin(turn) + ny * cos(turn);
     for (let d = 1; d <= rMax + 2.5; d += 0.4) {
       const cx = x + ox * d;
       const cy = y + oy * d;
-      const r = Math.min(rMax, shore.clearance(cx, cy));
+      const r = min(rMax, shore.clearance(cx, cy));
       if (r < MIN_AREA_RADIUS) {
         continue;
       }
       // Bigger is better, then nearer the beach and straighter out from it.
-      const score = r - 0.35 * Math.max(0, d - r - 0.8) - 0.6 * Math.abs(turn);
+      const score = r - 0.35 * max(0, d - r - 0.8) - 0.6 * abs(turn);
       if (score > bestScore && waterOut(field, x, y, ox, oy, d)) {
         bestScore = score;
         best = { cx, cy, r };
@@ -1054,7 +1419,7 @@ function discOffBeach(
 /** From just off the beach (x, y) out along (ox, oy) for `reach`: water all the way, deep enough past the shallows. */
 function waterOut(field: TerrainField, x: number, y: number, ox: number, oy: number, reach: number): boolean {
   for (let d = 0.6; d < reach; d += 0.2) {
-    const z = field.heightAt(x + ox * d, y + oy * d);
+    const z = sampleHeight(field, x + ox * d, y + oy * d);
     if (z >= 0 || (d > 1.4 && z > SHORE_HEIGHT)) {
       return false;
     }
@@ -1062,14 +1427,18 @@ function waterOut(field: TerrainField, x: number, y: number, ox: number, oy: num
   return true;
 }
 
-/** The area for a candidate: an overlapping area already planned is shared, else a new one (registered once used). */
-function areaFor(ctx: PlanContext, cand: Candidate): RideArea {
+/**
+ * The area for a candidate: an overlapping area already planned is shared
+ * (the one opened first in port order), else a new one (registered once used).
+ */
+function areaFor(ctx: PlanContext, cand: Candidate, owner: number): RideArea {
+  let shared: RideArea | null = null;
   for (const a of ctx.areas) {
-    if (Math.hypot(a.cx - cand.cx, a.cy - cand.cy) < (a.r + cand.r) * 0.75) {
-      return a;
+    if (dist(a.cx - cand.cx, a.cy - cand.cy) < (a.r + cand.r) * 0.75 && (!shared || a.owner < shared.owner)) {
+      shared = a;
     }
   }
-  return { cx: cand.cx, cy: cand.cy, r: cand.r, lagoon: cand.lagoon, capacity: areaCapacity(cand.r), planned: 0 };
+  return shared ?? { cx: cand.cx, cy: cand.cy, r: cand.r, lagoon: cand.lagoon, capacity: areaCapacity(cand.r), owner, planned: 0 };
 }
 
 /**
@@ -1084,7 +1453,7 @@ function rigSpot(grid: WalkGrid, beach: TownBeach, k: number, n: number, taken: 
   const own = (k - (n - 1) / 2) * RIG_SPACING;
   const free = (x: number, y: number): boolean => {
     for (let i = 0; i < taken.length; i += 2) {
-      if (Math.hypot(taken[i] - x, taken[i + 1] - y) < RIG_SPACING * 0.8) {
+      if (dist(taken[i] - x, taken[i + 1] - y) < RIG_SPACING * 0.8) {
         return false;
       }
     }
@@ -1092,10 +1461,10 @@ function rigSpot(grid: WalkGrid, beach: TownBeach, k: number, n: number, taken: 
   };
   for (let m = 0; m <= 2 * RIG_SLOTS; m++) {
     // own, own - step, own + step, own - 2 step, ...
-    const off = own + (m % 2 === 0 ? 1 : -1) * Math.ceil(m / 2) * RIG_SPACING;
+    const off = own + (m % 2 === 0 ? 1 : -1) * ceil(m / 2) * RIG_SPACING;
     const x = beach.x + tx * off;
     const y = beach.y + ty * off;
-    const z = grid.field.heightAt(x, y);
+    const z = sampleHeight(grid.field, x, y);
     if (
       free(x, y) &&
       (off === 0 || (z <= BEACH_MAX_HEIGHT * 1.5 && grid.walkableAt(x, y) && segmentWalkable(grid, beach.x, beach.y, x, y)))
@@ -1111,7 +1480,7 @@ function rigSpot(grid: WalkGrid, beach: TownBeach, k: number, n: number, taken: 
  * normal (or toward the area) to water deep and clear enough to ride.
  */
 function entryPoint(field: TerrainField, shore: ShoreDistance, x: number, y: number, beach: TownBeach, area: RideArea): { x: number; y: number } {
-  const toArea = Math.hypot(area.cx - x, area.cy - y) || 1;
+  const toArea = dist(area.cx - x, area.cy - y) || 1;
   const dirs: [number, number][] = [
     [beach.nx, beach.ny],
     [(area.cx - x) / toArea, (area.cy - y) / toArea],
@@ -1120,12 +1489,12 @@ function entryPoint(field: TerrainField, shore: ShoreDistance, x: number, y: num
     for (let d = 0.1; d <= 3; d += 0.1) {
       const ex = x + dx * d;
       const ey = y + dy * d;
-      if (field.heightAt(ex, ey) < ENTRY_DEPTH && shore.at(ex, ey) >= ENTRY_CLEARANCE) {
+      if (sampleHeight(field, ex, ey) < ENTRY_DEPTH && shore.at(ex, ey) >= ENTRY_CLEARANCE) {
         return { x: ex, y: ey };
       }
     }
   }
-  return { x: NaN, y: NaN };
+  return { x: Number.NaN, y: Number.NaN };
 }
 
 /** Distance walked at every point of a polyline (x, y pairs). */
@@ -1133,7 +1502,7 @@ function cumulative(path: readonly number[]): Float32Array {
   const n = path.length / 2;
   const out = new Float32Array(n);
   for (let k = 1; k < n; k++) {
-    out[k] = out[k - 1] + Math.hypot(path[2 * k] - path[2 * k - 2], path[2 * k + 1] - path[2 * k - 1]);
+    out[k] = out[k - 1] + dist(path[2 * k] - path[2 * k - 2], path[2 * k + 1] - path[2 * k - 1]);
   }
   return out;
 }
@@ -1142,7 +1511,7 @@ function cumulative(path: readonly number[]): Float32Array {
 function shuffled(n: number, rand: () => number): number[] {
   const out = Array.from({ length: n }, (_, k) => k);
   for (let k = n - 1; k > 0; k--) {
-    const j = Math.floor(rand() * (k + 1));
+    const j = floor(rand() * (k + 1));
     const t = out[k];
     out[k] = out[j];
     out[j] = t;

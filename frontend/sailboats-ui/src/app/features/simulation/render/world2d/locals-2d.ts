@@ -89,6 +89,10 @@ export class Locals2D {
     cond.windStrength = windStrength;
     cond.daylight = daylight;
     cond.waveHeight = waveHeight ?? 0.4;
+    // What the canvas shows (a kite's lines past its edge included): out of it is out of sight for the beach life.
+    cond.viewX = (view.width / 2 - view.ox) / view.ppu;
+    cond.viewY = (view.height / 2 - view.oy) / view.ppu;
+    cond.viewRadius = Math.hypot(view.width, view.height) / 2 / view.ppu + KITE_LINE_LENGTH + 1.2;
     life.update(now, cond, boats);
 
     const scale = view.ppu / SU;

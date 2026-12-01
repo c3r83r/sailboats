@@ -111,6 +111,9 @@ wiatru, robią zwroty przez rufę na końcach halsów i od czasu do czasu skacz�
 od ok. 10 kn, kiterzy od ok. 15 kn; gdy wiatr słabnie, schodzą z wody po kolei i wracają do swoich
 domów, a po zmroku nikt nie pływa. To tylko tło liczone w przeglądarce (bez serwera i bez ruchu
 w sieci): nie da się w nich trafić ani w nie wpłynąć, a oni sami schodzą z drogi łodziom graczy.
+Nawet na jeziorach mega i giga nie przycinają obrazu: plaże i ścieżki miasteczek liczą się w tle,
+po kawałku w każdej klatce (najpierw te najbliżej gracza), a kto po flaucie wciąż jest daleko
+poza zasięgiem wzroku, ten po dwóch minutach jest już po prostu w domu.
 
 ## Stack
 

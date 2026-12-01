@@ -78,6 +78,11 @@ export class TerrainField {
     return field;
   }
 
+  /** The grid's field if {@link fromGrid} has decoded it already (null: malformed), else undefined. Never decodes. */
+  static decoded(grid: TerrainGrid | null | undefined): TerrainField | null | undefined {
+    return grid ? cache.get(grid) : undefined;
+  }
+
   node(i: number, j: number): number {
     return this.heights[j * this.cols + i];
   }
