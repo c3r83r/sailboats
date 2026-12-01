@@ -1,8 +1,9 @@
--- Extra databases created on a fresh Postgres data directory.
--- POSTGRES_DB (sailboats_fleet) is created automatically by the image;
--- the simulation-service keeps its lake/room registry in its own database.
-SELECT 'CREATE DATABASE sailboats_simulation'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'sailboats_simulation')\gexec
-
+-- Databases created on a fresh Postgres data directory (runs once, on an empty volume).
+-- POSTGRES_DB itself is created by the image; the statements below are no-ops for it.
+--   sailboats_auth   users + refresh tokens (auth-service) - production
+--   sailboats_fleet  development-only fleet-service
 SELECT 'CREATE DATABASE sailboats_auth'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'sailboats_auth')\gexec
+
+SELECT 'CREATE DATABASE sailboats_fleet'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'sailboats_fleet')\gexec

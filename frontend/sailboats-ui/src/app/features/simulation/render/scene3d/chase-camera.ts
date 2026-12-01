@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import { clamp, signedRadDelta, smoothingFactor } from '../../shared/sim-math';
+import { VIEW_RADIUS } from './scene-types';
+
+const FOV = 52;
+const NEAR = 0.2; // a little more room before the near plane cuts into nearby roofs and rocks
+const FAR = 400;
+const ORBIT_SPEED = 1.8; // rad/s while an orbit key is held
+const PITCH_SPEED = 1.1; // rad/s while up/down is held
+const DEFAULT_ELEVATION = 0.42; // rad above the boat (low enough to see the sky)
+const MIN_ELEVATION = 0.12;
+const MAX_ELEVATION = 1.4;
+const DEFAULT_RADIUS = 5.83;
+const MIN_RADIUS = 2.6;
+const MAX_RADIUS = 24;
+const ZOOM_STEP = 1.12;
+const LOOK_HEIGHT = 1.45; // look above the boat: horizon mid-frame, room for the clouds
+const YAW_RATE = 3.5; // 1/s — trails the turn with a gentle lag
+const POSITION_RATE = 6;
+const LOOK_RATE = 8;
+const GROUND_CLEARANCE = 0.6; // keep the camera this far above the water / beach
+/** Over land the camera also clears rooftops (3D houses are < ~0.6 units tall). */
+const LAND_CLEARANCE = 1.1;
+/** Ground above this scene height counts as dry land (not beach or water). */
+const LAND_Y = 0.05;
+
+/**
+ * Third-person chase camera locked astern of the player and turning WITH the
+ * boat's heading (so steering swings the world, the boat stays centred). Keys
+ * orbit/tilt it, the wheel zooms, and everything is eased frame-rate
+ * independently so the view never snaps (which read as jitter).
+ */
+export class ChaseCamera {
+  readonly camera = new THREE.PerspectiveCamera(FOV, 16 / 9, NEAR, FAR);
+  /** -1 / 0 / +1 while an orbit key is held. */
+  orbitDir = 0;
+  /** -1 / 0 / +1 while a pitch key is held. */
+  pitchDir = 0;
+  private orbit = 0; // azimuth offset (rad) added to the astern view
+  private elevation = DEFAULT_ELEVATION;
+  private radius = DEFAULT_RADIUS;
+  private yaw: number | null = null;
+  private ready = false;
+  private readonly look = new THREE.Vector3();
+  private readonly desired = new THREE.Vector3();
+  private readonly lookTarget = new THREE.Vector3();
+
+  constructor() {
+    this.camera.position.set(0, 24, 20);
+  }
+
+  setAspect(aspect: number): void {
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Mouse wheel: negative delta zooms in. */
+  zoom(deltaY: number): void {
+    const factor = deltaY < 0 ? 1 / ZOOM_STEP : ZOOM_STEP;
+    this.radius = clamp(this.radius * factor, MIN_RADIUS, MAX_RADIUS);
+  }
+
+  /** Back to the default astern view (orbit and tilt), keeping the zoom. */
+  resetView(): void {
+    this.orbit = 0;
+    this.elevation = DEFAULT_ELEVATION;
+  }
+
+  /** Let the camera jump (not fly) to the boat on the next frame (teleport). */
+  snapNextFrame(): void {
+    this.ready = false;
+  }
+
+  stopInput(): void {
+    this.orbitDir = 0;
+    this.pitchDir = 0;
+  }
+
+  /**
+   * `groundAt` (optional) gives the terrain height under a point; the camera is
+   * kept above it so it never ends up inside a hill behind the boat.
+   */
+  update(
+    dt: number,
+    boatX: number,
+    boatY: number,
+    boatZ: number,
+    headRad: number,
+    groundAt?: (x: number, z: number) => number | null,
+  ): void {
+    this.elevation = clamp(this.elevation + this.pitchDir * PITCH_SPEED * dt, MIN_ELEVATION, MAX_ELEVATION);
+    this.orbit += this.orbitDir * ORBIT_SPEED * dt;
+    const camDist = this.radius * Math.cos(this.elevation);
+    const camHeight = this.radius * Math.sin(this.elevation);
+
+    // Ease the azimuth toward the heading, the shortest way round the circle.
+    const targetYaw = headRad + this.orbit;
+    if (this.yaw === null || !this.ready) {
+      this.yaw = targetYaw;
+    } else {
+      this.yaw += signedRadDelta(this.yaw, targetYaw) * smoothingFactor(YAW_RATE, dt);
+    }
+
+    const viewAng = this.yaw + Math.PI; // astern of the smoothed heading
+    this.desired.set(boatX + Math.cos(viewAng) * camDist, boatY + camHeight, boatZ + Math.sin(viewAng) * camDist);
+    const ground = groundAt?.(this.desired.x, this.desired.z);
+    if (ground !== null && ground !== undefined) {
+      const clearance = ground > LAND_Y ? LAND_CLEARANCE : GROUND_CLEARANCE;
+      if (this.desired.y < ground + clearance) {
+        this.desired.y = ground + clearance;
+      }
+    }
+    this.lookTarget.set(boatX, boatY + LOOK_HEIGHT, boatZ);
+    if (!this.ready) {
+      this.camera.position.copy(this.desired);
+      this.look.copy(this.lookTarget);
+      this.ready = true;
+    } else {
+      this.camera.position.lerp(this.desired, smoothingFactor(POSITION_RATE, dt));
+      this.look.lerp(this.lookTarget, smoothingFactor(LOOK_RATE, dt));
+    }
+    this.camera.lookAt(this.look);
+  }
+}
+
+/** Boats further than this from the player can't be seen through the fog. */
+export const CULL_DISTANCE = VIEW_RADIUS + MAX_RADIUS;

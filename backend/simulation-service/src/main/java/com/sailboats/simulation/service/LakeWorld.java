@@ -2,18 +2,29 @@ package com.sailboats.simulation.service;
 
 import com.sailboats.common.dto.BoatStateDto;
 import com.sailboats.common.dto.BuoyDto;
+import com.sailboats.common.dto.ForecastDto;
 import com.sailboats.common.dto.IslandDto;
+import com.sailboats.common.dto.LakeWeatherDto;
+import com.sailboats.common.dto.LakeWeatherRequest;
+import com.sailboats.common.dto.LightningDto;
 import com.sailboats.common.dto.PointDto;
 import com.sailboats.common.dto.ProjectileDto;
 import com.sailboats.common.dto.SimulationSnapshotDto;
+import com.sailboats.common.dto.WeatherSettingsDto;
+import com.sailboats.common.dto.WorldMapDto;
 import com.sailboats.simulation.model.BoatState;
 import com.sailboats.simulation.model.ControlInput;
+import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.model.Projectile;
+import com.sailboats.simulation.weather.LocalWeather;
+import com.sailboats.simulation.weather.LocalWeather.WindSample;
+import com.sailboats.simulation.world.TerrainGrid;
+import com.sailboats.simulation.world.WorldMap;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
-import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ThreadLocalRandom;
@@ -26,7 +37,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * worlds and ticks them all.
  *
  * <p>The island layout is generated deterministically from the lake's seed, so
- * the same lake row always rebuilds to the same geography.
+ * the same seed always rebuilds to the same geography.
+ *
+ * <p>Threading: all boat state is mutated only on the simulation tick thread.
+ * Player input arriving on WebSocket threads ({@link #updateControls},
+ * {@link #fire}) is queued and applied at the start of the next tick; joining and
+ * leaving go through thread-safe maps.
  */
 public class LakeWorld {
 
@@ -63,17 +79,24 @@ public class LakeWorld {
     private static final double CAPSIZE_HEALTH_PENALTY = 8.0; // hull damage from a knockdown
 
     // Dynamic wind: a global gust factor that breathes over time with occasional
-    // squalls, and a venturi ("nozzle") boost where the wind funnels through the
-    // gap between two nearby islands.
-    private static final double GUST_MIN = 0.65;
-    private static final double GUST_MAX = 1.7;
-    // Venturi (nozzle): boost between two close islands whose connecting line is
-    // within 45 deg of perpendicular to the wind.
+    // squalls, plus terrain effects read from the signed distance field:
+    // wind is blocked over land, slowed in the lee of land (taller land casts a
+    // longer shadow) and funnelled (venturi) through gaps with land on both sides.
+    // Bots reef to keep heel below this, so a gale does not capsize them all.
+    private static final double BOT_MAX_HEEL_DEG = 32.0;
+    // Waves slow boats down (fraction of speed lost per metre of wave height).
+    private static final double WAVE_DRAG_PER_METRE = 0.05;
+    // Lightning: radius around a strike that damages boats, and the damage.
+    private static final double LIGHTNING_RADIUS = 1.2;
+    private static final double LIGHTNING_DAMAGE = 20.0;
+    private static final long FORECAST_RESEND_MS = 5000;
+    // Harbours: anchoring this close to a quay repairs the hull; boats respawn there.
+    private static final double HARBOUR_RADIUS = 2.5;
+    private static final double REPAIR_PER_SECOND = 4.0;
     private static final double VENTURI_RANGE = 6.0;
     private static final double VENTURI_MAX = 0.6;
-    private static final double PERP_COS_45 = 0.70710678;
-    // Lee shadow: wind slows downwind of an island; wind is blocked over islands.
     private static final double SHADOW_LENGTH = 9.0;
+    private static final int SHADOW_SAMPLES = 9;
     private static final double SHADOW_STRENGTH = 0.6;
     private static final double WIND_BLOCK_FACTOR = 0.12;
 
@@ -130,15 +153,19 @@ public class LakeWorld {
     private static final double BUOY_PICKUP_RADIUS = 0.75;
     private static final double BUOY_HEAL = 30.0;
 
-    // Islands: irregular no-go landmasses covering ~11% of the lake, max 4 of them.
-    private static final double ISLAND_AREA_FRACTION = 0.11;
-    private static final int ISLAND_MAX_COUNT = 4;
-    private static final double ISLAND_SHORE_MARGIN = 0.35;
-    private static final double ISLAND_GROUND_DAMAGE = 6.0;
-    private static final long ISLAND_GROUND_INTERVAL_MS = 900;
+    // Land: running aground pushes the boat back out and grinds the hull.
+    private static final double SHORE_MARGIN = 0.35;
+    private static final double GROUND_DAMAGE = 6.0;
+    private static final long GROUND_INTERVAL_MS = 900;
+    // Spawns and pickups keep this much open water around them.
+    private static final double SPAWN_CLEARANCE = 1.0;
+    // Bots on patrol follow the marked waterways between harbours this often.
+    private static final double BOT_ROUTE_CHANCE = 0.6;
+    private static final double BOT_ROUTE_REACHED = 1.6;
 
     private final String lakeId;
     private final String lakeName;
+    private final LakeSize size;
     private final int capacity;
 
     private final Map<String, BoatState> boats = new ConcurrentHashMap<>();
@@ -148,31 +175,62 @@ public class LakeWorld {
     private final AtomicLong botSeq = new AtomicLong();
 
     private final List<Projectile> projectiles = new ArrayList<>();
-    private final Queue<Projectile> incoming = new ConcurrentLinkedQueue<>();
     private final AtomicLong projectileSeq = new AtomicLong();
 
-    private final List<Island> islands;
+    // Player input from WebSocket threads, applied on the tick thread. Controls
+    // are "latest wins" per boat; fire orders queue up in arrival order.
+    private final Map<String, ControlInput> pendingControls = new ConcurrentHashMap<>();
+    private final Queue<FireOrder> pendingFire = new ConcurrentLinkedQueue<>();
+
+    private record FireOrder(String boatId, String side, double power) {
+    }
+
+    private final WorldMap map;
+    private final TerrainGrid terrain;
     private final List<IslandDto> islandDtos;
+    private final WorldMapDto mapDto;
+    private final List<double[]> docks;
     private List<BuoyDto> buoys = new ArrayList<>();
     private final AtomicLong buoySeq = new AtomicLong();
     private long lastBuoySpawnAt;
 
+    // Prevailing wind chosen at creation; the weather swings around it.
     private final double windDirection;
-    private final double windStrength = 5.0;
-    // Current global gust multiplier, refreshed once per tick.
-    private double currentGust = 1.0;
+    private final long seed;
+    private final long createdAtMs;
+    private final WeatherSettingsDto weatherSettings;
+    private final LocalWeather weather;
+    // Weather relay to clients: only new states / forecasts / strikes are sent.
+    private long lastWeatherSent = Long.MIN_VALUE;
+    private double lastForecastIssued = Double.NaN;
+    private long lastForecastSentAt;
+    private List<LightningDto> strikesThisTick = List.of();
 
-    public LakeWorld(String lakeId, String lakeName, int capacity, long seed,
-                     double worldWidth, double worldHeight, double windDirection, boolean botsEnabled) {
+    public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed,
+                     double windDirection, boolean botsEnabled) {
+        this(lakeId, lakeName, size, seed, windDirection, botsEnabled, WeatherSettingsDto.DEFAULT,
+            System.currentTimeMillis());
+    }
+
+    public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed, double windDirection,
+                     boolean botsEnabled, WeatherSettingsDto weatherSettings, long createdAtMs) {
         this.lakeId = lakeId;
         this.lakeName = lakeName;
-        this.capacity = capacity;
-        this.worldWidth = worldWidth;
-        this.worldHeight = worldHeight;
+        this.size = size;
+        this.capacity = size.getCapacity();
+        this.worldWidth = size.getWorldWidth();
+        this.worldHeight = size.getWorldHeight();
         this.windDirection = windDirection;
         this.botsEnabled = botsEnabled;
-        this.islands = generateIslands(new Random(seed));
-        this.islandDtos = this.islands.stream().map(i -> i.dto).toList();
+        this.map = WorldMap.generate(seed, size);
+        this.terrain = map.terrain();
+        this.islandDtos = map.islands();
+        this.mapDto = map.dto();
+        this.docks = map.docks();
+        this.seed = seed;
+        this.createdAtMs = createdAtMs;
+        this.weatherSettings = WeatherSettingsDto.normalize(weatherSettings);
+        this.weather = new LocalWeather(windDirection, worldWidth);
         // Spawn the first buoy on the first tick, then one every BUOY_SPAWN_MS.
         this.lastBuoySpawnAt = System.currentTimeMillis() - BUOY_SPAWN_MS;
     }
@@ -181,24 +239,30 @@ public class LakeWorld {
         return lakeId;
     }
 
+    public String getLakeName() {
+        return lakeName;
+    }
+
+    public LakeSize getSize() {
+        return size;
+    }
+
     public int getCapacity() {
         return capacity;
     }
 
-    public double getWorldWidth() {
-        return worldWidth;
+    public WeatherSettingsDto getWeatherSettings() {
+        return weatherSettings;
     }
 
-    public double getWorldHeight() {
-        return worldHeight;
+    /** Lease of this lake's weather at weather-service (renewed every poll). */
+    public LakeWeatherRequest weatherRequest() {
+        return new LakeWeatherRequest(lakeId, seed, worldWidth, worldHeight, windDirection, createdAtMs,
+            weatherSettings);
     }
 
-    public int boatCount() {
-        return boats.size();
-    }
-
-    public boolean isEmpty() {
-        return boats.isEmpty();
+    public boolean isBotsEnabled() {
+        return botsEnabled;
     }
 
     /** Number of human (non-bot) boats currently on this lake. */
@@ -236,22 +300,63 @@ public class LakeWorld {
         });
     }
 
+    /** Direct access for tests in this package. */
+    BoatState boatForTest(String boatId) {
+        return boats.get(boatId);
+    }
+
+    List<double[]> docksForTest() {
+        return docks;
+    }
+
     public void removeBoat(String boatId) {
         boats.remove(boatId);
+        pendingControls.remove(boatId);
     }
 
+    /** Queue the latest helm input for a boat (applied on the next tick). */
     public void updateControls(ControlInput input) {
-        BoatState boat = boats.get(input.boatId());
-        if (boat == null || boat.isSunk()) {
-            return;
+        if (boats.containsKey(input.boatId())) {
+            pendingControls.put(input.boatId(), input);
         }
-        boat.setRudder(Math.max(-1, Math.min(1, input.rudder())));
-        boat.setSailTrim(Math.max(0, Math.min(1, input.sailTrim())));
-        boat.setHeelLoad(Math.max(0, Math.min(1, input.heelLoad())));
-        boat.setAnchored(input.anchored());
     }
 
+    /** Queue a broadside (applied on the next tick, subject to the cooldown). */
     public void fire(String boatId, String side, double power) {
+        if (side != null && boats.containsKey(boatId)) {
+            pendingFire.add(new FireOrder(boatId, side, power));
+        }
+    }
+
+    private void applyPendingInput() {
+        Iterator<Map.Entry<String, ControlInput>> it = pendingControls.entrySet().iterator();
+        while (it.hasNext()) {
+            ControlInput input = it.next().getValue();
+            it.remove();
+            BoatState boat = boats.get(input.boatId());
+            if (boat == null || boat.isSunk()) {
+                continue;
+            }
+            boat.setRudder(clampFinite(input.rudder(), -1, 1));
+            boat.setSailTrim(clampFinite(input.sailTrim(), 0, 1));
+            boat.setHeelLoad(clampFinite(input.heelLoad(), 0, 1));
+            boat.setAnchored(input.anchored());
+        }
+        FireOrder order;
+        while ((order = pendingFire.poll()) != null) {
+            fireNow(order.boatId(), order.side(), order.power());
+        }
+    }
+
+    private static double clampFinite(double value, double min, double max) {
+        if (!Double.isFinite(value)) {
+            return min;
+        }
+        return Math.max(min, Math.min(max, value));
+    }
+
+    // Must run on the tick thread (player orders are drained in applyPendingInput).
+    private void fireNow(String boatId, String side, double power) {
         BoatState boat = boats.get(boatId);
         if (boat == null || boat.isSunk() || side == null) {
             return;
@@ -262,7 +367,7 @@ public class LakeWorld {
         }
         boat.setLastFireAt(now);
 
-        double p = Math.max(0, Math.min(1, power));
+        double p = clampFinite(power, 0, 1);
         double speed = PROJECTILE_SPEED * (0.45 + 0.55 * p);
         double ttl = PROJECTILE_TTL * (0.5 + 0.5 * p);
 
@@ -290,13 +395,24 @@ public class LakeWorld {
 
     private void spawn(BoatState owner, double x, double y, double dirX, double dirY, double speed, double ttl) {
         String id = owner.getBoatId() + "-" + projectileSeq.incrementAndGet();
-        incoming.add(new Projectile(id, owner.getBoatId(), x, y, dirX * speed, dirY * speed, ttl));
+        projectiles.add(new Projectile(id, owner.getBoatId(), x, y, dirX * speed, dirY * speed, ttl));
     }
 
     /** Advance the world one tick and return a snapshot (without lakeTotal, set by the manager). */
     public SimulationSnapshotDto tick(long now) {
+        return tick(now, null);
+    }
+
+    /**
+     * Advance the world one tick using the latest weather from weather-service
+     * (null = fair-weather fallback) and return a snapshot.
+     */
+    public SimulationSnapshotDto tick(long now, LakeWeatherDto latestWeather) {
+        applyPendingInput();
         maintainBots(now);
-        currentGust = gustFactor(now);
+        strikesThisTick = weather.beginTick(now, latestWeather);
+        applyLightning(now);
+        double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight());
         for (BoatState boat : boats.values()) {
             if (boat.isSunk()) {
                 boat.setSpeed(0);
@@ -307,7 +423,14 @@ public class LakeWorld {
                 continue;
             }
 
-            double windRad = Math.toRadians(windDirection);
+            // True wind at the boat: weather (gusts, storm outflow) x terrain shelter.
+            WindSample wind = weather.windAt(boat.getX(), boat.getY());
+            double localDir = wind.dirDeg();
+            double localKnots = wind.knots() * windFieldFactor(boat.getX(), boat.getY(), localDir);
+            boat.setWindDir(localDir);
+            boat.setWindKnots(localKnots);
+            double windRad = Math.toRadians(localDir);
+            double windFrom = localDir + 180.0;
 
             // Capsized (knocked down): the boat lies flat, dead in the water, and
             // slowly drifts to leeward until it rights itself after the recovery
@@ -332,11 +455,10 @@ public class LakeWorld {
 
             if (boat.isBot()) {
                 // AI helm: steer, trim and fire before the shared physics runs.
-                botThink(boat, now);
+                botThink(boat, now, localDir, localKnots / KNOTS_PER_UNIT);
             }
 
             if (boat.isAnchored()) {
-                double windFrom = windDirection + 180.0;
                 double delta = signedDelta(windFrom, boat.getHeading());
                 double turnRate = ANCHOR_TURN_RATE * Math.signum(delta) * Math.min(1.0, Math.abs(delta) / 30.0);
                 boat.setHeading(normalizeHeading(boat.getHeading() + turnRate * DELTA_SECONDS));
@@ -345,12 +467,10 @@ public class LakeWorld {
                 continue;
             }
 
-            double windUnits = windStrength * currentGust
-                * windFieldFactor(boat.getX(), boat.getY()) / KNOTS_PER_UNIT;
-            double windFrom = windDirection + 180.0;
+            double windUnits = localKnots / KNOTS_PER_UNIT;
             double beta = Math.abs(signedDelta(windFrom, boat.getHeading()));
 
-            double targetSpeed = windUnits * speedPolar(beta) * boat.getSailTrim();
+            double targetSpeed = windUnits * speedPolar(beta) * boat.getSailTrim() * waveDrag;
 
             double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * SPEED_RESPONSE;
             nextSpeed = Math.max(0, Math.min(MAX_SPEED, nextSpeed));
@@ -429,15 +549,16 @@ public class LakeWorld {
             }
         }
 
+        repairInHarbours();
         detectCollisions(now);
-        resolveIslandCollisions(now);
+        resolveGrounding(now);
         handleBuoys(now);
         updateProjectiles(now);
         return buildSnapshot(now);
     }
 
     private void respawn(BoatState boat) {
-        double[] spot = randomFreePosition();
+        double[] spot = harbourSpawn();
         boat.setX(spot[0]);
         boat.setY(spot[1]);
         boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
@@ -530,11 +651,6 @@ public class LakeWorld {
     }
 
     private void updateProjectiles(long now) {
-        Projectile drained;
-        while ((drained = incoming.poll()) != null) {
-            projectiles.add(drained);
-        }
-
         var survivors = new ArrayList<Projectile>();
         for (Projectile p : projectiles) {
             p.x += p.vx * DELTA_SECONDS;
@@ -543,7 +659,7 @@ public class LakeWorld {
             if (p.ttl <= 0 || p.x < 0 || p.x > worldWidth || p.y < 0 || p.y > worldHeight) {
                 continue;
             }
-            if (isInIsland(p.x, p.y)) {
+            if (terrain.isLand(p.x, p.y)) {
                 continue;
             }
             boolean hit = false;
@@ -601,41 +717,53 @@ public class LakeWorld {
     private SimulationSnapshotDto buildSnapshot(long now) {
         return SimulationSnapshotDto.builder()
             .serverTime(now)
-            .windDirection(windDirection)
-            .windStrength(windStrength * currentGust)
+            .windDirection(round3(weather.baseDirection()))
+            .windStrength(round3(weather.headlineKnots()))
             .boats(boats.values().stream().map(boat -> BoatStateDto.builder()
                 .boatId(boat.getBoatId())
                 .name(boat.getName())
-                .x(boat.getX())
-                .y(boat.getY())
-                .heading(boat.getHeading())
-                .speed(boat.getSpeed())
-                .rudder(boat.getRudder())
-                .sailTrim(boat.getSailTrim())
+                .x(round3(boat.getX()))
+                .y(round3(boat.getY()))
+                .heading(round3(boat.getHeading()))
+                .speed(round3(boat.getSpeed()))
+                .rudder(round3(boat.getRudder()))
+                .sailTrim(round3(boat.getSailTrim()))
                 .anchored(boat.isAnchored())
-                .health(boat.getHealth())
+                .health(round3(boat.getHealth()))
                 .sunk(boat.isSunk())
                 .kills(boat.getKills())
                 .deaths(boat.getDeaths())
                 .bot(boat.isBot())
-                .heel(boat.getHeel())
+                .heel(round3(boat.getHeel()))
                 .capsized(boat.isCapsized())
+                .windDir(Math.round(boat.getWindDir() * 10.0) / 10.0)
+                .windKnots(Math.round(boat.getWindKnots() * 10.0) / 10.0)
+                .repairing(boat.isRepairing())
                 .build()).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
                 .id(p.id)
                 .ownerId(p.ownerId)
-                .x(p.x)
-                .y(p.y)
+                .x(round3(p.x))
+                .y(round3(p.y))
                 .build()).toList())
             .buoys(List.copyOf(buoys))
             .islands(islandDtos)
+            .map(mapDto)
             .lakeId(lakeId)
             .lakeName(lakeName)
             .worldWidth(worldWidth)
             .worldHeight(worldHeight)
             .lakeBoats(humanCount())
             .lakeCapacity(capacity)
+            .weather(weatherToSend())
+            .forecast(forecastToSend(now))
+            .lightning(strikesThisTick.isEmpty() ? null : strikesThisTick)
             .build();
+    }
+
+    // Three decimals is far below one pixel at any zoom and trims the JSON a lot.
+    private static double round3(double value) {
+        return Math.round(value * 1000.0) / 1000.0;
     }
 
     private double normalizeHeading(double heading) {
@@ -709,9 +837,9 @@ public class LakeWorld {
 
     // One AI step: pick a heading (hunt the nearest human or wander), steer the
     // rudder toward it, keep the sails drawing and loose a broadside when in range.
-    private void botThink(BoatState bot, long now) {
+    private void botThink(BoatState bot, long now, double windDir, double windUnits) {
         bot.setAnchored(false);
-        double windFrom = windDirection + 180.0;
+        double windFrom = windDir + 180.0;
         BotBrain brain = botBrains.computeIfAbsent(bot.getBoatId(), id -> new BotBrain());
 
         double signedOff = signedDelta(bot.getHeading(), windFrom);
@@ -779,8 +907,11 @@ public class LakeWorld {
         bot.setRudder(Math.max(-1.0, Math.min(1.0, err / 45.0)));
         // Autotrim: keep the sheets perfectly set so the bot always sails the full
         // speed polar for its point of sail (the polar already shapes drive by
-        // angle, so optimal trim is full draught).
-        bot.setSailTrim(1.0);
+        // angle, so optimal trim is full draught) - but reef in strong wind so the
+        // heel stays below BOT_MAX_HEEL_DEG instead of capsizing.
+        double lateral = Math.abs(Math.sin(Math.toRadians(signedDelta(windFrom, bot.getHeading()))));
+        double fullHeel = HEEL_GAIN * windUnits * lateral;
+        bot.setSailTrim(fullHeel > BOT_MAX_HEEL_DEG ? Math.max(0.25, BOT_MAX_HEEL_DEG / fullHeel) : 1.0);
     }
 
     private BoatState nearestEnemy(BoatState bot) {
@@ -803,13 +934,43 @@ public class LakeWorld {
 
     private double botWanderHeading(BoatState bot, long now) {
         BotBrain brain = botBrains.computeIfAbsent(bot.getBoatId(), id -> new BotBrain());
+        if (brain.route != null) {
+            double[] wp = brain.route.get(brain.routeIndex);
+            if (Math.hypot(wp[0] - bot.getX(), wp[1] - bot.getY()) < BOT_ROUTE_REACHED) {
+                brain.routeIndex += brain.routeStep;
+                if (brain.routeIndex < 0 || brain.routeIndex >= brain.route.size()) {
+                    brain.route = null; // arrived: pick a new plan below
+                }
+            }
+            if (brain.route != null && now < brain.repathAt) {
+                double[] next = brain.route.get(brain.routeIndex);
+                return Math.toDegrees(Math.atan2(next[1] - bot.getY(), next[0] - bot.getX()));
+            }
+            brain.route = null;
+        }
         double dx = brain.wpX - bot.getX();
         double dy = brain.wpY - bot.getY();
         if (now >= brain.repathAt || dx * dx + dy * dy < 2.0) {
+            ThreadLocalRandom rnd = ThreadLocalRandom.current();
+            List<List<double[]>> routes = map.routes();
+            if (!routes.isEmpty() && rnd.nextDouble() < BOT_ROUTE_CHANCE) {
+                // Patrol a marked channel between two harbours, from its nearer end.
+                List<double[]> route = routes.get(rnd.nextInt(routes.size()));
+                double[] first = route.get(0);
+                double[] last = route.get(route.size() - 1);
+                boolean forward = Math.hypot(first[0] - bot.getX(), first[1] - bot.getY())
+                    <= Math.hypot(last[0] - bot.getX(), last[1] - bot.getY());
+                brain.route = route;
+                brain.routeStep = forward ? 1 : -1;
+                brain.routeIndex = forward ? 0 : route.size() - 1;
+                brain.repathAt = now + 90_000;
+                double[] wp = route.get(brain.routeIndex);
+                return Math.toDegrees(Math.atan2(wp[1] - bot.getY(), wp[0] - bot.getX()));
+            }
             double[] spot = randomFreePosition();
             brain.wpX = spot[0];
             brain.wpY = spot[1];
-            brain.repathAt = now + 6000 + (long) (ThreadLocalRandom.current().nextDouble() * 6000);
+            brain.repathAt = now + 6000 + (long) (rnd.nextDouble() * 6000);
             dx = brain.wpX - bot.getX();
             dy = brain.wpY - bot.getY();
         }
@@ -862,23 +1023,28 @@ public class LakeWorld {
             vy -= (y - (worldHeight - BOT_EDGE_MARGIN)) / BOT_EDGE_MARGIN * BOT_EDGE_PUSH_SCALE;
         }
 
-        // Island repulsion: bear away from landmasses that lie ahead within reach.
-        for (Island island : islands) {
-            double ox = x - island.cx;
-            double oy = y - island.cy;
-            double d = Math.hypot(ox, oy);
-            double influence = island.maxRadius + BOT_ISLAND_CLEARANCE + BOT_AVOID_LOOKAHEAD;
-            if (d >= influence || d < 1e-6) {
+        // Land repulsion: probe the course ahead on the distance field and bear
+        // away from any shore closer than the clearance (stronger when nearer).
+        double here = terrain.sdfAt(x, y);
+        if (here < BOT_ISLAND_CLEARANCE) {
+            double[] away = terrain.awayFromLand(x, y);
+            double w = (BOT_ISLAND_CLEARANCE - here) / BOT_ISLAND_CLEARANCE;
+            vx += away[0] * w * BOT_ISLAND_PUSH_SCALE;
+            vy += away[1] * w * BOT_ISLAND_PUSH_SCALE;
+        }
+        for (int k = 1; k <= 4; k++) {
+            double ahead = BOT_AVOID_LOOKAHEAD * k / 4.0;
+            double px = x + dirX * ahead;
+            double py = y + dirY * ahead;
+            double sdf = terrain.sdfAt(px, py);
+            if (sdf >= BOT_ISLAND_CLEARANCE) {
                 continue;
             }
-            boolean ahead = (island.cx - x) * dirX + (island.cy - y) * dirY > 0;
-            boolean imminent = d < island.maxRadius + BOT_ISLAND_CLEARANCE;
-            if (!ahead && !imminent) {
-                continue; // island is behind us and not an immediate hazard
-            }
-            double strength = (influence - d) / influence;
-            vx += (ox / d) * strength * BOT_ISLAND_PUSH_SCALE;
-            vy += (oy / d) * strength * BOT_ISLAND_PUSH_SCALE;
+            double[] away = terrain.awayFromLand(px, py);
+            double w = (BOT_ISLAND_CLEARANCE - Math.max(-BOT_ISLAND_CLEARANCE, sdf)) / (2 * BOT_ISLAND_CLEARANCE)
+                * (1.0 - (ahead - BOT_AVOID_LOOKAHEAD / 4.0) / BOT_AVOID_LOOKAHEAD);
+            vx += away[0] * w * BOT_ISLAND_PUSH_SCALE;
+            vy += away[1] * w * BOT_ISLAND_PUSH_SCALE;
         }
 
         if (vx == 0 && vy == 0) {
@@ -900,7 +1066,7 @@ public class LakeWorld {
         double rel = signedDelta(bearing, bot.getHeading());
         // Only broadside guns remain, so fire whichever side the target is on.
         String side = rel > 0 ? "starboard" : "port";
-        fire(bot.getBoatId(), side, 0.6 + ThreadLocalRandom.current().nextDouble() * 0.4);
+        fireNow(bot.getBoatId(), side, 0.6 + ThreadLocalRandom.current().nextDouble() * 0.4);
     }
 
     // Per-bot navigation memory.
@@ -908,6 +1074,10 @@ public class LakeWorld {
         double wpX;
         double wpY;
         long repathAt;
+        // Waterway being followed (null = free wandering) and progress along it.
+        List<double[]> route;
+        int routeIndex;
+        int routeStep;
         boolean recovering;
         double recoverSide;
         double tackSide;
@@ -915,217 +1085,161 @@ public class LakeWorld {
 
     // ---- Dynamic wind ------------------------------------------------------
 
-    // A global gust factor that breathes over time, with occasional squalls.
-    private double gustFactor(long now) {
-        double t = now / 1000.0;
-        double base = 1.0
-            + 0.16 * Math.sin(t * 0.37)
-            + 0.11 * Math.sin(t * 0.83 + 1.7)
-            + 0.07 * Math.sin(t * 1.9 + 0.5);
-        // Squall: a slow wave that, near its peak, adds a sharp stronger gust.
-        double squall = Math.sin(t * 0.11 + 2.0);
-        if (squall > 0.72) {
-            base += (squall - 0.72) / 0.28 * 0.5;
+    // ---- Harbours -------------------------------------------------------------
+
+    // A boat anchored at a quay gets its hull patched up a little every tick.
+    private void repairInHarbours() {
+        for (BoatState boat : boats.values()) {
+            boolean repairing = false;
+            if (!boat.isSunk() && !boat.isCapsized() && boat.isAnchored() && boat.getHealth() < 100) {
+                for (double[] dock : docks) {
+                    if (Math.hypot(boat.getX() - dock[0], boat.getY() - dock[1]) <= HARBOUR_RADIUS) {
+                        boat.setHealth(Math.min(100, boat.getHealth() + REPAIR_PER_SECOND * DELTA_SECONDS));
+                        repairing = true;
+                        break;
+                    }
+                }
+            }
+            boat.setRepairing(repairing);
         }
-        return Math.max(GUST_MIN, Math.min(GUST_MAX, base));
     }
 
-    // Local wind multiplier: blocked over islands, slowed in their lee shadow,
-    // and funnelled (venturi) through a gap between two close islands whose
-    // connecting line is within 45 deg of perpendicular to the wind.
-    private double windFieldFactor(double x, double y) {
-        double windRad = Math.toRadians(windDirection);
+    // Respawn next to a random harbour (fresh crews come out of port), else anywhere.
+    private double[] harbourSpawn() {
+        if (docks.isEmpty()) {
+            return randomFreePosition();
+        }
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        double[] dock = docks.get(r.nextInt(docks.size()));
+        for (int i = 0; i < 40; i++) {
+            double a = r.nextDouble() * Math.PI * 2;
+            double d = 0.5 + r.nextDouble() * 1.5;
+            double x = dock[0] + Math.cos(a) * d;
+            double y = dock[1] + Math.sin(a) * d;
+            if (x > 1 && y > 1 && x < worldWidth - 1 && y < worldHeight - 1 && terrain.sdfAt(x, y) >= 0.6) {
+                return new double[] {x, y};
+            }
+        }
+        return randomFreePosition();
+    }
+
+    // ---- Weather relay -------------------------------------------------------
+
+    // Lightning strikes damage boats close to the bolt (a mast is a lightning rod).
+    private void applyLightning(long now) {
+        for (LightningDto strike : strikesThisTick) {
+            for (BoatState boat : boats.values()) {
+                if (!boat.isSunk()
+                    && Math.hypot(boat.getX() - strike.x(), boat.getY() - strike.y()) <= LIGHTNING_RADIUS) {
+                    applyDamage(boat, LIGHTNING_DAMAGE * strike.strength(), now, null);
+                }
+            }
+        }
+    }
+
+    // The weather state is relayed once per new weather-service update (~1 Hz).
+    private com.sailboats.common.dto.WeatherStateDto weatherToSend() {
+        LakeWeatherDto feed = weather.feed();
+        if (feed == null || feed.serverTime() == lastWeatherSent) {
+            return null;
+        }
+        lastWeatherSent = feed.serverTime();
+        return feed.state();
+    }
+
+    // The forecast goes out when a new one is issued and every few seconds for
+    // clients that joined since.
+    private ForecastDto forecastToSend(long now) {
+        LakeWeatherDto feed = weather.feed();
+        if (feed == null || feed.forecast() == null) {
+            return null;
+        }
+        boolean fresh = feed.forecast().issuedAtMinutes() != lastForecastIssued;
+        if (!fresh && now - lastForecastSentAt < FORECAST_RESEND_MS) {
+            return null;
+        }
+        lastForecastIssued = feed.forecast().issuedAtMinutes();
+        lastForecastSentAt = now;
+        return feed.forecast();
+    }
+
+    // Local wind multiplier from the terrain: blocked over land, slowed in the
+    // lee of land upwind (taller land shades further), boosted in a gap with
+    // land close on both sides across the wind (venturi).
+    private double windFieldFactor(double x, double y, double windDir) {
+        double here = terrain.sdfAt(x, y);
+        if (here < 0) {
+            return WIND_BLOCK_FACTOR;
+        }
+        double windRad = Math.toRadians(windDir);
         double wx = Math.cos(windRad);
         double wy = Math.sin(windRad);
         double factor = 1.0;
 
-        Island nearA = null;
-        Island nearB = null;
-        double bestE = Double.MAX_VALUE;
-        double secondE = Double.MAX_VALUE;
-        double toAx = 0;
-        double toAy = 0;
-        double toBx = 0;
-        double toBy = 0;
-
-        for (Island island : islands) {
-            double dx = x - island.cx;
-            double dy = y - island.cy;
-            double centre = Math.hypot(dx, dy);
-            double edge = centre - island.maxRadius;
-
-            // Over the island silhouette (not the circumscribing circle): wind blocked.
-            if (edge < 0 && island.contains(x, y)) {
-                factor = Math.min(factor, WIND_BLOCK_FACTOR);
-            }
-
-            // Lee shadow: downwind of the island, within its cross-wind width.
-            if (edge >= 0 && edge < SHADOW_LENGTH) {
-                double along = dx * wx + dy * wy; // >0 = downwind of the centre
-                double across = Math.abs(-dx * wy + dy * wx);
-                double halfWidth = island.maxRadius * 1.1;
-                if (along > 0 && across < halfWidth) {
-                    double a = 1.0 - Math.min(1.0, along / (SHADOW_LENGTH + island.maxRadius));
-                    double c = 1.0 - Math.min(1.0, across / halfWidth);
-                    factor *= 1.0 - SHADOW_STRENGTH * a * c;
-                }
-            }
-
-            // Track the two nearest islands for the venturi test.
-            if (edge < VENTURI_RANGE) {
-                double ux = centre > 1e-6 ? dx / centre : 0;
-                double uy = centre > 1e-6 ? dy / centre : 0;
-                if (edge < bestE) {
-                    secondE = bestE;
-                    nearB = nearA;
-                    toBx = toAx;
-                    toBy = toAy;
-                    bestE = edge;
-                    nearA = island;
-                    toAx = ux;
-                    toAy = uy;
-                } else if (edge < secondE) {
-                    secondE = edge;
-                    nearB = island;
-                    toBx = ux;
-                    toBy = uy;
-                }
+        // Lee shadow: march upwind until the first land, if any.
+        for (int k = 1; k <= SHADOW_SAMPLES; k++) {
+            double d = SHADOW_LENGTH * k / SHADOW_SAMPLES;
+            double h = terrain.heightAt(x - wx * d, y - wy * d);
+            if (h > 0) {
+                double reach = SHADOW_LENGTH * (0.6 + 0.8 * Math.min(1.0, h * 2));
+                double strength = SHADOW_STRENGTH * Math.max(0, 1 - d / reach);
+                factor *= 1 - strength;
+                break;
             }
         }
 
-        if (nearA != null && nearB != null && secondE < VENTURI_RANGE) {
-            double between = -(toAx * toBx + toAy * toBy); // 1 => boat between them
-            if (between > 0) {
-                double lx = nearB.cx - nearA.cx;
-                double ly = nearB.cy - nearA.cy;
-                double ll = Math.hypot(lx, ly);
-                if (ll > 1e-6) {
-                    double align = Math.abs((lx / ll) * wx + (ly / ll) * wy); // 0=perp, 1=parallel
-                    if (align <= PERP_COS_45) {
-                        double perp = 1.0 - align / PERP_COS_45; // 1 at perfect perpendicular
-                        double closeness = Math.max(0, Math.min(1, 1.0 - (bestE + secondE) / (2 * VENTURI_RANGE)));
-                        factor *= 1.0 + VENTURI_MAX * perp * closeness * between;
-                    }
-                }
+        // Venturi: land within range on both sides, across the wind.
+        if (here < VENTURI_RANGE) {
+            double left = terrain.distanceToLand(x, y, -wy, wx, VENTURI_RANGE);
+            double right = terrain.distanceToLand(x, y, wy, -wx, VENTURI_RANGE);
+            if (left < VENTURI_RANGE && right < VENTURI_RANGE) {
+                double closeness = Math.max(0, 1 - (left + right) / (2 * VENTURI_RANGE));
+                factor *= 1 + VENTURI_MAX * closeness;
             }
         }
-
         return Math.max(0.05, Math.min(1.7, factor));
     }
 
-    // ---- Islands ----------------------------------------------------------
-
-    private List<Island> generateIslands(Random rng) {
-        // Fewer, sparser islands on bigger lakes: the count grows with the linear
-        // size (not the area), so a huge lake is open water dotted with islands.
-        double linearRatio = worldWidth / 28.0;
-        int maxCount = Math.max(1, (int) Math.round(ISLAND_MAX_COUNT * linearRatio));
-        int maxAttempts = Math.max(4000, maxCount * 300);
-        double target = ISLAND_AREA_FRACTION * worldWidth * worldHeight;
-        List<Island> result = new ArrayList<>();
-        double accumulated = 0;
-        int attempts = 0;
-        int seq = 0;
-        while (accumulated < target && result.size() < maxCount && attempts < maxAttempts) {
-            attempts++;
-            double baseR = 1.3 + rng.nextDouble() * 1.8;
-            double margin = baseR * 1.1 + 0.7;
-            double cx = margin + rng.nextDouble() * (worldWidth - 2 * margin);
-            double cy = margin + rng.nextDouble() * (worldHeight - 2 * margin);
-            Island island = buildIsland("island-" + (++seq), cx, cy, baseR, rng);
-
-            boolean overlaps = false;
-            for (Island other : result) {
-                double d = Math.hypot(cx - other.cx, cy - other.cy);
-                if (d < island.maxRadius + other.maxRadius + 0.6) {
-                    overlaps = true;
-                    break;
-                }
-            }
-            if (overlaps) {
-                continue;
-            }
-            result.add(island);
-            accumulated += island.area;
-        }
-        return result;
-    }
-
-    private Island buildIsland(String id, double cx, double cy, double baseR, Random rng) {
-        int n = 8 + rng.nextInt(4);
-        double[] angles = new double[n];
-        double[] radii = new double[n];
-        double step = TWO_PI / n;
-        for (int i = 0; i < n; i++) {
-            angles[i] = i * step + rng.nextDouble() * step * 0.5;
-            radii[i] = baseR * (0.62 + rng.nextDouble() * 0.7);
-        }
-        return new Island(id, cx, cy, angles, radii);
-    }
-
-    private boolean isInIsland(double x, double y) {
-        for (Island island : islands) {
-            if (island.contains(x, y)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean blockedForSpawn(double x, double y, double pad) {
-        for (Island island : islands) {
-            double dx = x - island.cx;
-            double dy = y - island.cy;
-            double d = Math.hypot(dx, dy);
-            if (d > island.maxRadius + pad) {
-                continue;
-            }
-            if (d < island.radiusAt(Math.atan2(dy, dx)) + pad) {
-                return true;
-            }
-        }
-        return false;
-    }
+    // ---- Terrain ------------------------------------------------------------
 
     private double[] randomFreePosition() {
         ThreadLocalRandom r = ThreadLocalRandom.current();
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < 300; i++) {
             double x = 2 + r.nextDouble() * (worldWidth - 4);
             double y = 2 + r.nextDouble() * (worldHeight - 4);
-            if (!blockedForSpawn(x, y, 1.0)) {
+            if (terrain.sdfAt(x, y) >= SPAWN_CLEARANCE) {
                 return new double[] {x, y};
             }
         }
-        return new double[] {worldWidth / 2, worldHeight / 2};
+        // The lake edge is always open water (see TerrainGenerator).
+        return new double[] {2.0, 2.0};
     }
 
-    private void resolveIslandCollisions(long now) {
+    // Running aground: push the boat back off the shore along the distance
+    // field, kill most of its speed and grind the hull (throttled).
+    private void resolveGrounding(long now) {
         for (BoatState boat : boats.values()) {
             if (boat.isSunk()) {
                 continue;
             }
-            for (Island island : islands) {
-                double dx = boat.getX() - island.cx;
-                double dy = boat.getY() - island.cy;
-                double d = Math.hypot(dx, dy);
-                if (d > island.maxRadius) {
-                    continue;
-                }
-                double theta = d < 1e-6 ? Math.toRadians(boat.getHeading()) : Math.atan2(dy, dx);
-                double boundary = island.radiusAt(theta);
-                if (d >= boundary) {
-                    continue;
-                }
-                double push = boundary + ISLAND_SHORE_MARGIN;
-                boat.setX(island.cx + Math.cos(theta) * push);
-                boat.setY(island.cy + Math.sin(theta) * push);
+            double sdf = terrain.sdfAt(boat.getX(), boat.getY());
+            if (sdf >= 0) {
+                continue;
+            }
+            double[] away = terrain.awayFromLand(boat.getX(), boat.getY());
+            if (away[0] == 0 && away[1] == 0) {
+                double h = Math.toRadians(boat.getHeading());
+                away = new double[] {-Math.cos(h), -Math.sin(h)};
+            }
+            double push = -sdf + SHORE_MARGIN;
+            boat.setX(clampAxis(boat.getX() + away[0] * push, worldWidth));
+            boat.setY(clampAxis(boat.getY() + away[1] * push, worldHeight));
 
-                double impact = boat.getSpeed();
-                boat.setSpeed(impact * 0.25);
-                if (impact > 0.15 && now - boat.getLastGroundAt() >= ISLAND_GROUND_INTERVAL_MS) {
-                    boat.setLastGroundAt(now);
-                    applyDamage(boat, ISLAND_GROUND_DAMAGE, now, null);
-                }
+            double impact = boat.getSpeed();
+            boat.setSpeed(impact * 0.25);
+            if (impact > 0.15 && now - boat.getLastGroundAt() >= GROUND_INTERVAL_MS) {
+                boat.setLastGroundAt(now);
+                applyDamage(boat, GROUND_DAMAGE, now, null);
             }
         }
     }
@@ -1198,73 +1312,5 @@ public class LakeWorld {
             }
         }
         return POLAR_VALUE[POLAR_VALUE.length - 1];
-    }
-
-    // Irregular star-shaped landmass.
-    private static final class Island {
-        final double cx;
-        final double cy;
-        final double[] angles;
-        final double[] radii;
-        final double maxRadius;
-        final double area;
-        final IslandDto dto;
-
-        Island(String id, double cx, double cy, double[] angles, double[] radii) {
-            this.cx = cx;
-            this.cy = cy;
-            this.angles = angles;
-            this.radii = radii;
-
-            int n = angles.length;
-            double[] xs = new double[n];
-            double[] ys = new double[n];
-            double maxR = 0;
-            List<PointDto> points = new ArrayList<>(n);
-            for (int i = 0; i < n; i++) {
-                double px = cx + Math.cos(angles[i]) * radii[i];
-                double py = cy + Math.sin(angles[i]) * radii[i];
-                xs[i] = px;
-                ys[i] = py;
-                points.add(PointDto.builder().x(px).y(py).build());
-                maxR = Math.max(maxR, radii[i]);
-            }
-            double shoelace = 0;
-            for (int i = 0; i < n; i++) {
-                int j = (i + 1) % n;
-                shoelace += xs[i] * ys[j] - xs[j] * ys[i];
-            }
-            this.area = Math.abs(shoelace) / 2.0;
-            this.maxRadius = maxR;
-            this.dto = IslandDto.builder().id(id).points(points).build();
-        }
-
-        double radiusAt(double theta) {
-            double t = ((theta % TWO_PI) + TWO_PI) % TWO_PI;
-            int n = angles.length;
-            for (int i = 0; i < n; i++) {
-                double a0 = angles[i];
-                double a1 = (i + 1 < n) ? angles[i + 1] : angles[0] + TWO_PI;
-                double q = (i == n - 1 && t < angles[0]) ? t + TWO_PI : t;
-                if (q >= a0 && q <= a1) {
-                    double span = a1 - a0;
-                    double f = span < 1e-9 ? 0 : (q - a0) / span;
-                    double r0 = radii[i];
-                    double r1 = (i + 1 < n) ? radii[i + 1] : radii[0];
-                    return r0 + (r1 - r0) * f;
-                }
-            }
-            return maxRadius;
-        }
-
-        boolean contains(double x, double y) {
-            double dx = x - cx;
-            double dy = y - cy;
-            double d = Math.hypot(dx, dy);
-            if (d > maxRadius) {
-                return false;
-            }
-            return d < radiusAt(Math.atan2(dy, dx));
-        }
     }
 }

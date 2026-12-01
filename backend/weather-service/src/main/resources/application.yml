@@ -1,0 +1,17 @@
+server:
+  port: 8085
+  # Trust X-Forwarded-* from the Caddy edge (the only way in; Caddy replaces the
+  # headers of untrusted clients). "framework" also honours X-Forwarded-Host
+  # with its port, so same-origin CORS/WebSocket checks work on any port; with
+  # "native" Tomcat assumed port 80 for http and rejected same-origin requests.
+  forward-headers-strategy: framework
+  shutdown: graceful
+
+spring:
+  application:
+    name: weather-service
+
+app:
+  weather:
+    # A lake not reported by simulation-service for this long is dropped.
+    lease-ms: 60000

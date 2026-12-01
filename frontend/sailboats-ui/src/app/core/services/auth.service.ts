@@ -1,6 +1,6 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Observable, map, tap } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, finalize, map, shareReplay, tap, throwError, timer, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 export interface AuthUser {
@@ -21,6 +21,9 @@ export class AuthService {
   private accessToken: string | null = null;
   private readonly userSubject = new BehaviorSubject<AuthUser | null>(null);
   readonly user$ = this.userSubject.asObservable();
+  // At most one refresh in flight: refresh tokens rotate, so two parallel
+  // calls would race and one of them would be rejected.
+  private refreshInFlight: Observable<AuthUser> | null = null;
 
   constructor(private readonly http: HttpClient) {}
 
@@ -46,20 +49,33 @@ export class AuthService {
 
   /** Exchanges the HttpOnly refresh cookie for a fresh access token (auto-login). */
   refresh(): Observable<AuthUser> {
-    return this.http
-      .post<AuthResponse>(`${this.base}/api/auth/refresh`, {}, { withCredentials: true })
-      .pipe(map((res) => this.apply(res)));
+    if (!this.refreshInFlight) {
+      this.refreshInFlight = this.postRefresh().pipe(
+        // Another tab may have rotated the cookie a moment before our request
+        // left; its response already stored the new cookie, so retry once.
+        catchError((err: HttpErrorResponse) =>
+          err.status === 401 ? timer(300).pipe(switchMap(() => this.postRefresh())) : throwError(() => err),
+        ),
+        finalize(() => (this.refreshInFlight = null)),
+        shareReplay({ bufferSize: 1, refCount: false }),
+      );
+    }
+    return this.refreshInFlight;
   }
 
   logout(): Observable<void> {
+    return this.http.post<void>(`${this.base}/api/auth/logout`, {}, { withCredentials: true }).pipe(
+      tap(() => {
+        this.accessToken = null;
+        this.userSubject.next(null);
+      }),
+    );
+  }
+
+  private postRefresh(): Observable<AuthUser> {
     return this.http
-      .post<void>(`${this.base}/api/auth/logout`, {}, { withCredentials: true })
-      .pipe(
-        tap(() => {
-          this.accessToken = null;
-          this.userSubject.next(null);
-        })
-      );
+      .post<AuthResponse>(`${this.base}/api/auth/refresh`, {}, { withCredentials: true })
+      .pipe(map((res) => this.apply(res)));
   }
 
   private apply(res: AuthResponse): AuthUser {

@@ -1,17 +1,26 @@
+# Local development databases. Ports are bound to 127.0.0.1 only, so running
+# this file on a server never exposes the databases to the internet.
+#   docker compose up -d postgres          # auth (+ fleet) database
+#   docker compose up -d mssql mssql-init  # only for telemetry-service
 services:
   postgres:
     image: postgres:16
     container_name: sailboats-postgres
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-sailboats_fleet}
+      POSTGRES_DB: ${POSTGRES_DB:-sailboats_auth}
       POSTGRES_USER: ${POSTGRES_USER:-sailboats}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sailboats}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # Creates the extra sailboats_simulation database on a fresh data dir.
+      # Creates sailboats_auth / sailboats_fleet on a fresh data dir.
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sailboats}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   mssql:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -20,7 +29,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Sailboats!2026}
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     volumes:
       - mssql-data:/var/opt/mssql
 
@@ -29,17 +38,15 @@ services:
     container_name: sailboats-mssql-init
     depends_on:
       - mssql
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Sailboats!2026}
+    # Retry until SQL Server accepts connections instead of a fixed sleep.
     entrypoint: >
-      /bin/bash -c "
-      sleep 25;
-      /opt/mssql-tools/bin/sqlcmd -S mssql -U sa -P ${MSSQL_SA_PASSWORD:-Sailboats!2026} -Q \"IF DB_ID('sailboats_telemetry') IS NULL CREATE DATABASE sailboats_telemetry;\";
-      "
-
-  redis:
-    image: redis:7
-    container_name: sailboats-redis
-    ports:
-      - "6379:6379"
+      /bin/bash -c '
+      for i in $$(seq 1 60); do
+        /opt/mssql-tools/bin/sqlcmd -S mssql -U sa -P "$$MSSQL_SA_PASSWORD" -Q "IF DB_ID(N''sailboats_telemetry'') IS NULL CREATE DATABASE sailboats_telemetry;" && exit 0;
+        sleep 2;
+      done; exit 1'
 
 volumes:
   postgres-data:

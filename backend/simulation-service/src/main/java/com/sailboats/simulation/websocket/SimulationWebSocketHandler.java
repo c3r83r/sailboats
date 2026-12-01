@@ -1,12 +1,16 @@
 package com.sailboats.simulation.websocket;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sailboats.common.dto.SimulationSnapshotDto;
-import com.sailboats.simulation.domain.LakeSize;
+import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
+import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.service.SimulationEngine;
-import java.io.IOException;
+import com.sailboats.simulation.service.SimulationEngine.LakeSummary;
+import com.sailboats.simulation.service.SimulationEngine.TickResult;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,106 +18,162 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+/**
+ * Routes player input to the {@link SimulationEngine} and streams each lake's
+ * snapshot to the sessions on that lake.
+ *
+ * <p>Connection lifecycle (connect, disconnect, delayed removal after the
+ * reconnect grace window) is serialized by {@code lifecycleLock}, so a reconnect
+ * can never race the removal of the same boat.
+ */
 @Component
 public class SimulationWebSocketHandler extends TextWebSocketHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(SimulationWebSocketHandler.class);
 
     // Keep a disconnected player's boat alive briefly so a tab refresh/switch resumes it.
     private static final long RECONNECT_GRACE_SECONDS = 45;
 
     private final ObjectMapper objectMapper;
     private final SimulationEngine simulationEngine;
-    private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+    private final int maxSessionsPerUser;
+    private final long sendStallTimeoutMs;
+
+    private final Object lifecycleLock = new Object();
+    private final Map<String, ClientConnection> connections = new ConcurrentHashMap<>();
     private final Map<String, ScheduledFuture<?>> pendingRemovals = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "ws-reconnect-grace");
         t.setDaemon(true);
         return t;
     });
-    private volatile List<SimulationEngine.LakeSummary> cachedLakes = List.of();
-    private volatile long cachedLakesAt = 0;
 
-    public SimulationWebSocketHandler(ObjectMapper objectMapper, SimulationEngine simulationEngine) {
+
+    public SimulationWebSocketHandler(ObjectMapper objectMapper,
+                                      SimulationEngine simulationEngine,
+                                      @Value("${app.ws.max-sessions-per-user:3}") int maxSessionsPerUser,
+                                      @Value("${app.ws.send-stall-timeout-ms:5000}") long sendStallTimeoutMs) {
         this.objectMapper = objectMapper;
         this.simulationEngine = simulationEngine;
-        this.simulationEngine.addSnapshotListener(this::broadcastSnapshots);
+        this.maxSessionsPerUser = maxSessionsPerUser;
+        this.sendStallTimeoutMs = sendStallTimeoutMs;
+        this.simulationEngine.addTickListener(this::broadcast);
     }
 
     public long countOnlineUsers() {
-        return sessions.values().stream()
-            .filter(WebSocketSession::isOpen)
-            .map(session -> session.getAttributes().get("userId"))
-            .filter(java.util.Objects::nonNull)
-            .map(Object::toString)
+        return connections.values().stream()
+            .filter(ClientConnection::isOpen)
+            .map(c -> c.userId)
             .distinct()
             .count();
     }
 
     @Override
-    public void afterConnectionEstablished(WebSocketSession session) {
+    public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         // userId/userName are set by AuthHandshakeInterceptor after validating the token.
         String userId = (String) session.getAttributes().get("userId");
         String name = (String) session.getAttributes().get("userName");
+        if (userId == null || userId.isBlank()) {
+            session.close(CloseStatus.POLICY_VIOLATION.withReason("Unauthenticated"));
+            return;
+        }
         String boatId = "user-" + userId;
-        session.getAttributes().put("boatId", boatId);
-        sessions.put(session.getId(), session);
-
-        // A reconnect within the grace window resumes the same boat instead of spawning a new one.
-        cancelPendingRemoval(boatId);
-        String lakeId = simulationEngine.isAssigned(boatId)
-            ? simulationEngine.lakeOf(boatId)
-            : simulationEngine.assignBoat(boatId, name);
-        session.getAttributes().put("lakeId", lakeId);
+        synchronized (lifecycleLock) {
+            long open = connections.values().stream()
+                .filter(c -> c.boatId.equals(boatId) && c.isOpen())
+                .count();
+            if (open >= maxSessionsPerUser) {
+                session.close(CloseStatus.POLICY_VIOLATION.withReason("Too many connections"));
+                return;
+            }
+            connections.put(session.getId(), new ClientConnection(
+                session, boatId, userId, objectMapper.writeValueAsString(boatId), sendStallTimeoutMs));
+            // A reconnect within the grace window resumes the same boat instead of spawning a new one.
+            cancelPendingRemoval(boatId);
+            if (!simulationEngine.isAssigned(boatId)) {
+                simulationEngine.assignBoat(boatId, name);
+            }
+        }
     }
 
     @Override
-    protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
-        String boatId = (String) session.getAttributes().get("boatId");
-        if (boatId == null) {
+    protected void handleTextMessage(WebSocketSession session, TextMessage message) {
+        ClientConnection connection = connections.get(session.getId());
+        if (connection == null) {
+            return;
+        }
+        if (!connection.messages.tryConsume()) {
+            connection.recordDroppedMessage();
             return;
         }
 
-        ControlPayload payload = objectMapper.readValue(message.getPayload(), ControlPayload.class);
-        if ("fire".equals(payload.type())) {
-            simulationEngine.fire(boatId, payload.side(), payload.power());
-        } else if ("joinLake".equals(payload.type())) {
-            String lakeId = simulationEngine.joinExistingLake(boatId, payload.lakeId());
-            session.getAttributes().put("lakeId", lakeId);
-        } else if ("createLake".equals(payload.type())) {
-            LakeSize size = LakeSize.fromString(payload.size(), LakeSize.SMALL);
-            String lakeId = simulationEngine.createAndJoinLake(
-                boatId, size, payload.bots(), payload.windDirection(), payload.name());
-            session.getAttributes().put("lakeId", lakeId);
-        } else {
-            simulationEngine.updateControls(
+        ControlPayload payload;
+        try {
+            payload = objectMapper.readValue(message.getPayload(), ControlPayload.class);
+        } catch (JsonProcessingException ex) {
+            connection.recordDroppedMessage();
+            return;
+        }
+
+        String boatId = connection.boatId;
+        String type = payload.type() == null ? "controls" : payload.type();
+        switch (type) {
+            case "fire" -> simulationEngine.fire(boatId, payload.side(), payload.power());
+            case "joinLake" -> {
+                if (connection.lakeOps.tryConsume()) {
+                    simulationEngine.joinExistingLake(boatId, payload.lakeId());
+                }
+            }
+            case "createLake" -> {
+                if (connection.lakeOps.tryConsume()) {
+                    LakeSize size = LakeSize.fromString(payload.size(), LakeSize.SMALL);
+                    simulationEngine.createAndJoinLake(
+                        boatId, size, payload.bots(), payload.windDirection(), payload.name(), payload.weather());
+                }
+            }
+            case "controls" -> simulationEngine.updateControls(
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored()));
+            default -> connection.recordDroppedMessage();
         }
     }
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        sessions.remove(session.getId());
-        String boatId = (String) session.getAttributes().get("boatId");
-        if (boatId == null) {
-            return;
+        synchronized (lifecycleLock) {
+            ClientConnection connection = connections.remove(session.getId());
+            if (connection == null) {
+                return;
+            }
+            // If the player still has another open tab, keep the boat as-is.
+            if (!hasOpenConnection(connection.boatId)) {
+                scheduleRemoval(connection.boatId);
+            }
         }
-        // If the player still has another open tab, keep the boat as-is.
-        if (hasOpenSession(boatId)) {
-            return;
-        }
-        scheduleRemoval(boatId);
     }
+
+    @Override
+    public void handleTransportError(WebSocketSession session, Throwable exception) {
+        log.debug("WebSocket transport error on {}: {}", session.getId(), exception.toString());
+    }
+
+    // ---- Reconnect grace ------------------------------------------------------
 
     private void scheduleRemoval(String boatId) {
         ScheduledFuture<?> future = scheduler.schedule(() -> {
-            pendingRemovals.remove(boatId);
-            if (!hasOpenSession(boatId)) {
-                simulationEngine.removeBoat(boatId);
+            synchronized (lifecycleLock) {
+                pendingRemovals.remove(boatId);
+                if (!hasOpenConnection(boatId)) {
+                    simulationEngine.removeBoat(boatId);
+                }
             }
         }, RECONNECT_GRACE_SECONDS, TimeUnit.SECONDS);
         ScheduledFuture<?> previous = pendingRemovals.put(boatId, future);
@@ -129,66 +189,118 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    private boolean hasOpenSession(String boatId) {
-        return sessions.values().stream()
-            .anyMatch(s -> s.isOpen() && boatId.equals(s.getAttributes().get("boatId")));
+    private boolean hasOpenConnection(String boatId) {
+        for (ClientConnection c : connections.values()) {
+            if (c.isOpen() && boatId.equals(c.boatId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private void broadcastSnapshots(Map<String, SimulationSnapshotDto> snapshotsByLake) {
-        try {
-            // The lake list changes slowly; refresh it at most once a second instead
-            // of hitting the DB on every 20 fps broadcast.
-            long now = System.currentTimeMillis();
-            if (now - cachedLakesAt > 1000) {
-                cachedLakes = simulationEngine.listLakeSummaries();
-                cachedLakesAt = now;
-            }
-            List<SimulationEngine.LakeSummary> lakeList = cachedLakes;
-            for (WebSocketSession session : sessions.values()) {
-                if (!session.isOpen()) {
+    // ---- Broadcast (simulation tick thread; must never block) -----------------
+
+    private void broadcast(TickResult tick) {
+        List<LakeSummary> lakes = tick.lakes();
+        Map<String, String> baseByLake = new HashMap<>();
+        Map<String, String> staticByLake = new HashMap<>();
+        for (ClientConnection connection : connections.values()) {
+            try {
+                if (!connection.isOpen()) {
                     continue;
                 }
-                String lakeId = (String) session.getAttributes().get("lakeId");
-                if (lakeId == null) {
-                    continue;
-                }
-                SimulationSnapshotDto snapshot = snapshotsByLake.get(lakeId);
+                // Always route by the engine's current assignment so every tab of a
+                // player follows a lake change made in any of them.
+                String lakeId = simulationEngine.lakeOf(connection.boatId);
+                SimulationSnapshotDto snapshot = lakeId == null ? null : tick.snapshots().get(lakeId);
                 if (snapshot == null) {
                     continue;
                 }
-                String boatId = (String) session.getAttributes().get("boatId");
-                Map<String, Object> envelope = new HashMap<>();
-                envelope.put("serverTime", snapshot.serverTime());
-                envelope.put("windDirection", snapshot.windDirection());
-                envelope.put("windStrength", snapshot.windStrength());
-                envelope.put("boats", snapshot.boats());
-                envelope.put("projectiles", snapshot.projectiles());
-                envelope.put("buoys", snapshot.buoys());
-                // Islands are static and can be large on big lakes: send them once
-                // per lake, then let the client keep the last set it received.
-                String islandsSentFor = (String) session.getAttributes().get("islandsLakeSent");
-                if (!lakeId.equals(islandsSentFor)) {
-                    envelope.put("islands", snapshot.islands());
-                    session.getAttributes().put("islandsLakeSent", lakeId);
+                String base = baseByLake.computeIfAbsent(lakeId,
+                    id -> toJson(baseEnvelope(snapshot, lakes)));
+                // Geography (coastlines + terrain, ports, waterways) is static and
+                // large: send it once per lake; the client keeps the last set.
+                boolean needsIslands = !lakeId.equals(connection.islandsSentFor);
+                String geography = needsIslands
+                    ? staticByLake.computeIfAbsent(lakeId, id -> geographyFragment(snapshot))
+                    : null;
+                if (connection.offer(compose(connection.quotedBoatId, geography, base)) && needsIslands) {
+                    connection.islandsSentFor = lakeId;
                 }
-                envelope.put("yourBoatId", boatId);
-                envelope.put("worldWidth", snapshot.worldWidth());
-                envelope.put("worldHeight", snapshot.worldHeight());
-                envelope.put("lakeId", snapshot.lakeId());
-                envelope.put("lakeName", snapshot.lakeName());
-                envelope.put("lakeBoats", snapshot.lakeBoats());
-                envelope.put("lakeCapacity", snapshot.lakeCapacity());
-                envelope.put("lakeTotal", snapshot.lakeTotal());
-                envelope.put("lakes", lakeList);
-                session.sendMessage(new TextMessage(objectMapper.writeValueAsString(envelope)));
+            } catch (RuntimeException ex) {
+                // One broken session must not cost everyone else their frame.
+                log.debug("Broadcast to {} failed: {}", connection.session.getId(), ex.toString());
             }
-        } catch (IOException ex) {
-            // Intentionally swallow transport-level exceptions to keep simulation loop stable.
         }
     }
 
-    private record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
-                                  double power, String lakeId, String size, boolean bots, Double windDirection,
-                                  String name) {
+    // `lakes` is non-null only on the ~1 Hz ticks that refreshed the lake list;
+    // the client keeps the last list it received.
+    private Map<String, Object> baseEnvelope(SimulationSnapshotDto snapshot, List<LakeSummary> lakes) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("serverTime", snapshot.serverTime());
+        envelope.put("windDirection", snapshot.windDirection());
+        envelope.put("windStrength", snapshot.windStrength());
+        envelope.put("boats", snapshot.boats());
+        envelope.put("projectiles", snapshot.projectiles());
+        envelope.put("buoys", snapshot.buoys());
+        envelope.put("worldWidth", snapshot.worldWidth());
+        envelope.put("worldHeight", snapshot.worldHeight());
+        envelope.put("lakeId", snapshot.lakeId());
+        envelope.put("lakeName", snapshot.lakeName());
+        envelope.put("lakeBoats", snapshot.lakeBoats());
+        envelope.put("lakeCapacity", snapshot.lakeCapacity());
+        envelope.put("lakeTotal", snapshot.lakeTotal());
+        if (snapshot.weather() != null) {
+            envelope.put("weather", snapshot.weather());
+        }
+        if (snapshot.forecast() != null) {
+            envelope.put("forecast", snapshot.forecast());
+        }
+        if (snapshot.lightning() != null) {
+            envelope.put("lightning", snapshot.lightning());
+        }
+        if (lakes != null) {
+            envelope.put("lakes", lakes);
+        }
+        return envelope;
+    }
+
+    // `"islands":[...],"map":{...}` - a JSON object body fragment.
+    private String geographyFragment(SimulationSnapshotDto snapshot) {
+        return "\"islands\":" + toJson(snapshot.islands()) + ",\"map\":" + toJson(snapshot.map());
+    }
+
+    /**
+     * Prepends the per-session fields to a shared, pre-serialized envelope.
+     *
+     * @param fragment extra members ({@code "a":1,"b":2}) or null
+     */
+    static String compose(String quotedBoatId, String fragment, String baseJson) {
+        StringBuilder sb = new StringBuilder(baseJson.length() + 64
+            + (fragment == null ? 0 : fragment.length()));
+        sb.append("{\"yourBoatId\":").append(quotedBoatId);
+        if (fragment != null) {
+            sb.append(',').append(fragment);
+        }
+        if (baseJson.length() > 2) {
+            sb.append(',').append(baseJson, 1, baseJson.length());
+        } else {
+            sb.append('}');
+        }
+        return sb.toString();
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Snapshot serialization failed", ex);
+        }
+    }
+
+    record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
+                          double power, String lakeId, String size, boolean bots, Double windDirection,
+                          String name, WeatherSettingsDto weather) {
     }
 }

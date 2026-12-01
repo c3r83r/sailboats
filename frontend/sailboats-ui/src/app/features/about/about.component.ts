@@ -47,16 +47,19 @@ interface StackGroup {
         <h2>Ciekawe elementy architektury</h2>
         <ul class="highlights">
           <li>
-            Backend podzielony na niezależne mikroserwisy (auth, fleet, simulation, telemetry) połączone
-            wspólną biblioteką DTO (<code>common-lib</code>), każdy z własną bazą danych.
+            Backend podzielony na niezależne mikroserwisy (auth, simulation oraz przykładowe fleet i telemetry)
+            połączone wspólną biblioteką (<code>common-lib</code>). Symulacja trzyma stan akwenów w pamięci,
+            a dane kont żyją w PostgreSQL.
           </li>
           <li>
             Silnik symulacji działa w czasie rzeczywistym po surowym WebSocket (bez STOMP) &mdash; wiele
-            niezależnych „akwenów” (lakes) tick'owanych równolegle, z botami, wiatrem i pociskami.
+            niezależnych „akwenów” (lakes) z botami, wiatrem i pociskami. Wysyłka jest nieblokująca: wolny
+            klient traci pojedyncze klatki zamiast zatrzymywać grę innym.
           </li>
           <li>
-            Uwierzytelnianie WS przez token JWT przekazywany w handshake, z 45-sekundowym oknem na
-            reconnect, żeby chwilowa utrata połączenia (np. zmiana karty) nie wyrzucała gracza z akwenu.
+            Uwierzytelnianie WS przez token JWT przekazywany w handshake. Klient sam łączy się ponownie
+            (z odświeżeniem tokenu i rosnącym odstępem prób), a serwer trzyma łódkę przez 45 sekund, żeby
+            chwilowa utrata połączenia nie wyrzucała gracza z akwenu.
           </li>
           <li>
             Krótkotrwały access token + rotowany refresh token w ciasteczku HttpOnly, żeby sesja przeżyła

@@ -1,0 +1,354 @@
+// Top-down 2D drawing of the lake's man-made features: waterways, IALA lateral
+// marks, towns with piers, lighthouses with rotating beams and port names. Pure
+// canvas helpers (no Angular, no three.js); the water canvas calls them every
+// frame and they cull everything off-screen themselves.
+
+import { Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
+import { hashId } from '../../shared/sim-math';
+import { TownHouse, TownLayout } from '../town-layout';
+
+/** World → screen mapping for one frame (CSS pixels). */
+export interface WorldView2D {
+  /** Screen position of world (0, 0). */
+  ox: number;
+  oy: number;
+  /** Pixels per world unit. */
+  ppu: number;
+  /** Canvas size (CSS px). */
+  width: number;
+  height: number;
+  /** Camera zoom (1 = default framing). */
+  zoom: number;
+  /** Seconds, for animation. */
+  time: number;
+  /** Screen direction cast shadows fall toward (unit vector). */
+  shadowX: number;
+  shadowY: number;
+}
+
+const MARK_RADIUS = 0.13; // world units
+const MARK_MIN_PX = 3.5;
+const RED_MARK = '#d63a2f';
+const RED_MARK_EDGE = '#5a1410';
+const GREEN_MARK = '#2ea052';
+const GREEN_MARK_EDGE = '#0f3d20';
+const PIER_WOOD = '#8a6a44';
+const PIER_EDGE = '#4e3a22';
+const ROOF_OVERHANG = 0.04;
+const LIGHTHOUSE_RADIUS = 0.17;
+const BEAM_LENGTH = 6; // world units
+const BEAM_MAX_PX = 360;
+const BEAM_HALF_ANGLE = 0.085; // rad
+const BEAM_PERIOD = 6; // seconds per revolution
+const PORT_LABEL_MAX_ZOOM = 3;
+
+function sx(v: WorldView2D, x: number): number {
+  return v.ox + x * v.ppu;
+}
+
+function sy(v: WorldView2D, y: number): number {
+  return v.oy + y * v.ppu;
+}
+
+/** True if a world circle (x, y, r) touches the screen (plus `padPx`). */
+function onScreen(v: WorldView2D, x: number, y: number, r: number, padPx = 0): boolean {
+  const cx = sx(v, x);
+  const cy = sy(v, y);
+  const rp = r * v.ppu + padPx;
+  return cx + rp >= 0 && cx - rp <= v.width && cy + rp >= 0 && cy - rp <= v.height;
+}
+
+/**
+ * Waterways as a faint dashed line: clearer when zoomed out (route planning),
+ * gone when zoomed right in (it would only clutter the fight).
+ */
+export function drawWaterways(ctx: CanvasRenderingContext2D, waterways: readonly Waterway[], v: WorldView2D): void {
+  const alpha = Math.max(0, Math.min(0.34, 0.42 - 0.2 * v.zoom));
+  if (alpha <= 0.02 || !waterways.length) {
+    return;
+  }
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 244, 214, ${alpha})`;
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([7, 9]);
+  ctx.lineCap = 'round';
+  for (const w of waterways) {
+    const pts = w.points;
+    if (!pts || pts.length < 2) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(sx(v, pts[0].x), sy(v, pts[0].y));
+    for (let k = 1; k < pts.length; k++) {
+      ctx.lineTo(sx(v, pts[k].x), sy(v, pts[k].y));
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** IALA region A lateral marks: red can (port), green cone (starboard). */
+export function drawChannelMarks(ctx: CanvasRenderingContext2D, waterways: readonly Waterway[], v: WorldView2D): void {
+  const r = Math.max(MARK_MIN_PX, MARK_RADIUS * v.ppu);
+  ctx.save();
+  ctx.lineWidth = Math.max(1, r * 0.18);
+  let idx = 0;
+  for (const w of waterways) {
+    for (const m of w.marks ?? []) {
+      idx++;
+      if (!onScreen(v, m.x, m.y, MARK_RADIUS, r * 2)) {
+        continue;
+      }
+      drawMark(ctx, m, sx(v, m.x), sy(v, m.y), r, v, idx);
+    }
+  }
+  ctx.restore();
+}
+
+function drawMark(ctx: CanvasRenderingContext2D, m: WaterwayMark, x: number, y: number, r: number, v: WorldView2D, idx: number): void {
+  // Gentle bob: the buoy rides the swell.
+  const bob = 1 + 0.06 * Math.sin(v.time * 2.1 + idx * 1.7);
+  const s = r * bob;
+  // Ripple ring + cast shadow.
+  ctx.beginPath();
+  ctx.arc(x, y, s * 1.9, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(230, 246, 255, 0.28)';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(x + v.shadowX * s * 0.7, y + v.shadowY * s * 0.7, s * 1.05, s * 0.8, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(3, 14, 24, 0.28)';
+  ctx.fill();
+  ctx.beginPath();
+  if (m.side === 'port') {
+    // Can: a flat-topped cylinder seen from above — a rounded square.
+    const half = s * 0.85;
+    const rr = half * 0.35;
+    ctx.moveTo(x - half + rr, y - half);
+    ctx.arcTo(x + half, y - half, x + half, y + half, rr);
+    ctx.arcTo(x + half, y + half, x - half, y + half, rr);
+    ctx.arcTo(x - half, y + half, x - half, y - half, rr);
+    ctx.arcTo(x - half, y - half, x + half, y - half, rr);
+    ctx.closePath();
+    ctx.fillStyle = RED_MARK;
+    ctx.strokeStyle = RED_MARK_EDGE;
+  } else {
+    // Cone: a pointed triangle.
+    ctx.moveTo(x, y - s * 1.15);
+    ctx.lineTo(x + s, y + s * 0.75);
+    ctx.lineTo(x - s, y + s * 0.75);
+    ctx.closePath();
+    ctx.fillStyle = GREEN_MARK;
+    ctx.strokeStyle = GREEN_MARK_EDGE;
+  }
+  ctx.fill();
+  ctx.stroke();
+}
+
+const shadeCache = new Map<string, { light: string; dark: string; ridge: string }>();
+
+function roofShades(hex: string): { light: string; dark: string; ridge: string } {
+  let s = shadeCache.get(hex);
+  if (!s) {
+    const v = parseInt(hex.slice(1), 16);
+    const r = (v >> 16) & 255;
+    const g = (v >> 8) & 255;
+    const b = v & 255;
+    const mix = (f: number) => `rgb(${Math.min(255, Math.round(r * f))}, ${Math.min(255, Math.round(g * f))}, ${Math.min(255, Math.round(b * f))})`;
+    s = { light: mix(1.18), dark: mix(0.78), ridge: mix(0.6) };
+    shadeCache.set(hex, s);
+  }
+  return s;
+}
+
+/** Towns: pier, plaza and houses (gable roofs lit from the upper left). */
+export function drawTowns(ctx: CanvasRenderingContext2D, towns: readonly TownLayout[], v: WorldView2D): void {
+  for (const town of towns) {
+    const reach = town.radius + (town.pier ? Math.hypot(town.pier.x1 - town.plazaX, town.pier.y1 - town.plazaY) : 0);
+    if (!onScreen(v, town.plazaX, town.plazaY, reach, 4)) {
+      continue;
+    }
+    if (town.pier) {
+      drawPier(ctx, town, v);
+    }
+    const plazaPx = town.plazaRadius * v.ppu;
+    if (plazaPx > 4) {
+      ctx.beginPath();
+      ctx.arc(sx(v, town.plazaX), sy(v, town.plazaY), plazaPx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(214, 200, 166, 0.55)';
+      ctx.fill();
+    }
+    for (const house of town.houses) {
+      drawHouse(ctx, house, v);
+    }
+  }
+}
+
+function drawPier(ctx: CanvasRenderingContext2D, town: TownLayout, v: WorldView2D): void {
+  const p = town.pier;
+  if (!p) {
+    return;
+  }
+  const len = Math.hypot(p.x1 - p.x0, p.y1 - p.y0);
+  const w = Math.max(2, p.width * v.ppu);
+  ctx.save();
+  ctx.translate(sx(v, p.x0), sy(v, p.y0));
+  ctx.rotate(Math.atan2(p.y1 - p.y0, p.x1 - p.x0));
+  const lp = len * v.ppu;
+  const head = Math.max(w, p.headLength * v.ppu);
+  // Shadow on the water, then the deck and the T-head.
+  ctx.fillStyle = 'rgba(3, 14, 24, 0.25)';
+  ctx.fillRect(2, -w / 2 + 2, lp, w);
+  ctx.fillRect(lp - w + 2, -head / 2 + 2, w, head);
+  ctx.fillStyle = PIER_WOOD;
+  ctx.strokeStyle = PIER_EDGE;
+  ctx.lineWidth = 1;
+  ctx.fillRect(0, -w / 2, lp, w);
+  ctx.strokeRect(0, -w / 2, lp, w);
+  ctx.fillRect(lp - w, -head / 2, w, head);
+  ctx.strokeRect(lp - w, -head / 2, w, head);
+  // Planks, once they are big enough to see.
+  const plank = 0.12 * v.ppu;
+  if (plank > 3) {
+    ctx.strokeStyle = 'rgba(60, 42, 22, 0.45)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (let d = plank; d < lp - w; d += plank) {
+      ctx.moveTo(d, -w / 2);
+      ctx.lineTo(d, w / 2);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawHouse(ctx: CanvasRenderingContext2D, h: TownHouse, v: WorldView2D): void {
+  const x = sx(v, h.x);
+  const y = sy(v, h.y);
+  const L = (h.length + ROOF_OVERHANG * 2) * v.ppu;
+  const W = (h.width + ROOF_OVERHANG * 2) * v.ppu;
+  const shades = roofShades(h.roofColor);
+  if (Math.max(L, W) < 3) {
+    ctx.fillStyle = h.roofColor;
+    ctx.fillRect(x - 1, y - 1, 2, 2);
+    return;
+  }
+  ctx.save();
+  // Cast shadow, longer for taller houses.
+  const sh = (h.wallHeight + h.roofHeight) * 0.45 * v.ppu;
+  ctx.translate(x + v.shadowX * sh, y + v.shadowY * sh);
+  ctx.rotate(h.angle);
+  ctx.fillStyle = 'rgba(3, 14, 24, 0.3)';
+  ctx.fillRect(-L / 2, -W / 2, L, W);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(h.angle);
+  // The two roof planes split along the ridge (local x axis); the one whose
+  // outward side faces the sun (against the shadow direction) is brighter.
+  const towardSunLocalY = -(-Math.sin(h.angle) * v.shadowX + Math.cos(h.angle) * v.shadowY);
+  ctx.fillStyle = towardSunLocalY < 0 ? shades.light : shades.dark;
+  ctx.fillRect(-L / 2, -W / 2, L, W / 2);
+  ctx.fillStyle = towardSunLocalY < 0 ? shades.dark : shades.light;
+  ctx.fillRect(-L / 2, 0, L, W / 2);
+  ctx.strokeStyle = shades.ridge;
+  ctx.lineWidth = Math.max(0.6, W * 0.06);
+  ctx.beginPath();
+  ctx.moveTo(-L / 2, 0);
+  ctx.lineTo(L / 2, 0);
+  ctx.stroke();
+  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = 'rgba(40, 26, 16, 0.55)';
+  ctx.strokeRect(-L / 2, -W / 2, L, W);
+  ctx.restore();
+}
+
+/** Lighthouse towers seen from above (the lights are drawn separately, on top of the night tint). */
+export function drawLighthouses(ctx: CanvasRenderingContext2D, landmarks: readonly Landmark[], v: WorldView2D): void {
+  for (const lm of landmarks) {
+    if (lm.kind !== 'lighthouse' || !onScreen(v, lm.x, lm.y, LIGHTHOUSE_RADIUS * 2, 4)) {
+      continue;
+    }
+    const x = sx(v, lm.x);
+    const y = sy(v, lm.y);
+    const r = Math.max(3.5, LIGHTHOUSE_RADIUS * v.ppu);
+    // Shadow, white gallery with a red band.
+    ctx.beginPath();
+    ctx.arc(x + v.shadowX * r * 1.6, y + v.shadowY * r * 1.6, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(3, 14, 24, 0.35)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#f4f4f0';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, r * 0.32);
+    ctx.strokeStyle = '#c62f2a';
+    ctx.stroke();
+  }
+}
+
+/**
+ * Lighthouse lights: the lamp glow and two opposite beams sweeping round,
+ * additive. `night` (0..1) makes them brighter and the beams longer after dusk.
+ */
+export function drawLighthouseLights(ctx: CanvasRenderingContext2D, landmarks: readonly Landmark[], v: WorldView2D, night: number): void {
+  const beamLen = Math.min(BEAM_MAX_PX * (1 + 0.5 * night), BEAM_LENGTH * (1 + 0.5 * night) * v.ppu);
+  // Faint by day (a real beam is barely visible in sunlight), strong at night.
+  const beamAlpha = 0.1 + 0.55 * Math.max(0, Math.min(1, night));
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const lm of landmarks) {
+    if (lm.kind !== 'lighthouse' || !onScreen(v, lm.x, lm.y, 0, beamLen)) {
+      continue;
+    }
+    const x = sx(v, lm.x);
+    const y = sy(v, lm.y);
+    const r = Math.max(3.5, LIGHTHOUSE_RADIUS * v.ppu);
+    const angle = (v.time / BEAM_PERIOD) * Math.PI * 2 + (hashId(lm.id) % 628) / 100;
+    const grad = ctx.createRadialGradient(x, y, r, x, y, beamLen);
+    grad.addColorStop(0, `rgba(255, 238, 170, ${beamAlpha})`);
+    grad.addColorStop(1, 'rgba(255, 238, 170, 0)');
+    ctx.fillStyle = grad;
+    for (const a of [angle, angle + Math.PI]) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, beamLen, a - BEAM_HALF_ANGLE, a + BEAM_HALF_ANGLE);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const glowR = r * (2.2 + 1.8 * night);
+    const lamp = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+    lamp.addColorStop(0, 'rgba(255, 244, 190, 0.95)');
+    lamp.addColorStop(0.35, `rgba(255, 226, 140, ${0.55 + 0.3 * night})`);
+    lamp.addColorStop(1, 'rgba(255, 226, 140, 0)');
+    ctx.beginPath();
+    ctx.arc(x, y, glowR, 0, Math.PI * 2);
+    ctx.fillStyle = lamp;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Port names above each town; fade out when zoomed right in. */
+export function drawPortNames(ctx: CanvasRenderingContext2D, towns: readonly TownLayout[], v: WorldView2D): void {
+  const alpha = Math.max(0, Math.min(0.9, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.9));
+  if (alpha <= 0.02) {
+    return;
+  }
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 3;
+  for (const town of towns) {
+    if (!onScreen(v, town.plazaX, town.plazaY, town.radius, 80)) {
+      continue;
+    }
+    const x = sx(v, town.plazaX);
+    const y = sy(v, town.plazaY) - Math.min(60, town.radius * v.ppu * 0.7) - 6;
+    ctx.font = `${town.kind === 'town' ? '700' : '600'} ${town.kind === 'town' ? 13 : 12}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = `rgba(255, 246, 220, ${alpha})`;
+    ctx.fillText(town.name, x, y);
+  }
+  ctx.restore();
+}

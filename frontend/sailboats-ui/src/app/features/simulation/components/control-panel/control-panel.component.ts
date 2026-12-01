@@ -49,7 +49,7 @@ export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad
       <article class="card hull" [class.warn]="health <= 30">
         <div class="card-top">
           <span class="card-title">Kadłub</span>
-          <span class="card-meta">{{ health | number : '1.0-0' }}%</span>
+          <span class="card-meta">{{ health | number : '1.0-0' }}%<b class="repair" *ngIf="repairing"> · 🔧 naprawa w porcie</b></span>
         </div>
         <div class="bar big"><i class="fill hull" [class.low]="health <= 30" [style.width.%]="clampPct(health / 100)"></i></div>
       </article>
@@ -404,6 +404,7 @@ export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad
     .fill.back { background: linear-gradient(90deg, #ff9a9a, #c0392b); }
     .fill.hull { background: linear-gradient(90deg, #7ef0a6, #2a9d8f); }
     .fill.hull.low { background: linear-gradient(90deg, #ff9a9a, #c0392b); }
+    .repair { color: #7ef0a6; font-weight: 700; }
     .fill.charge { background: linear-gradient(90deg, #ffe19a, #ffb02e); }
     .fill.cool { background: linear-gradient(90deg, #8fc9ff, #2d6ec4); }
 
@@ -450,6 +451,7 @@ export class ControlPanelComponent {
   @Input() autoTrim = false;
   @Input() overlay = false;
   @Input() health = 100;
+  @Input() repairing = false;
   @Input() cannonCharge = 0;
   @Input() cannonCooldown = 0;
   @Input() armedSide: FireSide | null = null;

@@ -5,11 +5,9 @@ import com.sailboats.simulation.websocket.SimulationWebSocketHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.CrossOrigin;
 
 @RestController
 @RequestMapping("/api/simulation/public")
-@CrossOrigin(origins = "${app.cors.allowed-origins:*}")
 public class SimulationStatsController {
 
     private final SimulationWebSocketHandler simulationWebSocketHandler;

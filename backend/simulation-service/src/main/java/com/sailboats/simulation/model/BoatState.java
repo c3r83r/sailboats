@@ -44,4 +44,9 @@ public class BoatState {
     // lies dead in the water until it rights itself after CAPSIZE_RECOVER_MS.
     private boolean capsized;
     private long capsizedAt;
+    // True wind at the boat this tick (direction it blows toward, knots).
+    private double windDir;
+    private double windKnots;
+    // Anchored at a harbour quay and being repaired this tick.
+    private boolean repairing;
 }
