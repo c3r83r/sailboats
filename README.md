@@ -5,95 +5,126 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 
 ## Stack
 
-- Backend: Java 21, Spring Boot 3, Spring WebSocket, Spring Data JPA, Liquibase, Lombok, MapStruct
-- Frontend: Angular 17, NgRx, RxJS, TailwindCSS
-- Databases: PostgreSQL (fleet-service), MS SQL Server (telemetry-service)
-- Architecture: Microservices + event-driven communication (REST + WebSocket)
+- Backend: Java 21, Spring Boot 3.5, Spring WebSocket, Spring Data JPA, Liquibase, Lombok, JJWT
+- Frontend: Angular 17, NgRx, RxJS, three.js (widok 3D), TailwindCSS
+- Bazy: PostgreSQL (auth, fleet), MS SQL Server (telemetry — tylko lokalnie)
+- Architektura: mikroserwisy, REST + WebSocket, edge Caddy z automatycznym HTTPS
 
 ## Struktura
 
-- `backend/common-lib` - współdzielone DTO
-- `backend/simulation-service` - logika symulacji i WebSocket
-- `backend/fleet-service` - zarządzanie jednostkami (PostgreSQL)
-- `backend/telemetry-service` - zapis telemetrii i zdarzeń (MS SQL)
-- `frontend/sailboats-ui` - klient Angular + NgRx
+- `backend/common-lib` — współdzielone DTO i limiter żądań (token bucket)
+- `backend/auth-service` — rejestracja, logowanie, JWT + rotowane refresh tokeny (PostgreSQL)
+- `backend/simulation-service` — fizyka, teren i porty (generator świata), boty i akweny w pamięci,
+  WebSocket 20 Hz (bez bazy)
+- `backend/weather-service` — pogoda akwenów: reżimy, fronty, barometr, chmury, pioruny, stan morza,
+  prognozy z ansamblu (bez bazy)
+- `backend/fleet-service` — przykład REST + JPA na PostgreSQL (**tylko lokalnie**, nie jest wdrażany)
+- `backend/telemetry-service` — przykład REST + JPA na MS SQL (**tylko lokalnie**, nie jest wdrażany)
+- `frontend/sailboats-ui` — klient Angular + NgRx (widok 2D canvas i 3D three.js)
+- `docs/` — [audyt](docs/AUDIT.md) i [plan rozwoju świata i pogody](docs/PLAN-WORLD-WEATHER.md)
 
-## Uruchomienie środowiska
+## Uruchomienie lokalne
 
-1. Uruchom bazy i redis:
-   - `docker compose up -d`
-2. Uruchom backend:
-   - `cd backend`
+Wymagania: JDK 21, Maven 3.9, Node 22, Docker.
+
+1. Baza danych: `docker compose up -d postgres`
+   (MS SQL tylko dla telemetry: `docker compose up -d mssql mssql-init`)
+2. Backend (z katalogu `backend`):
    - `mvn clean install`
-   - uruchom serwisy (`simulation-service`, `fleet-service`, `telemetry-service`)
-3. Uruchom frontend:
-   - `cd frontend/sailboats-ui`
+   - `mvn -pl auth-service spring-boot:run`, `mvn -pl weather-service spring-boot:run`
+     oraz `mvn -pl simulation-service spring-boot:run`
+3. Frontend (z katalogu `frontend/sailboats-ui`):
    - `npm install`
-   - `npm run start`
+   - `npm start` → http://localhost:4200
+
+Testy: `mvn verify` (backend) i `npm test` (frontend). To samo uruchamia CI
+(`.github/workflows/ci.yml`) razem z buildem obrazów produkcyjnych.
 
 ## Punkty API i WebSocket
 
-- Fleet API: `http://localhost:8081/api/fleet/boats`
-- Telemetry API: `http://localhost:8082/api/telemetry/events`
-- Simulation WS: `ws://localhost:8083/ws/simulation`
+- Auth API: `/api/auth/register`, `/login`, `/refresh`, `/logout`, `/me`, `/public/stats` (port 8084)
+- Simulation WS: `/ws/simulation?token=<JWT>` (port 8083)
+- Simulation stats: `/api/simulation/public/stats` (port 8083)
 
 ## Co demonstruje projekt
 
 - Architektura mikroserwisowa i separacja odpowiedzialności
-- Programowanie czasu rzeczywistego z WebSocket i RxJS
-- Zarządzanie stanem klienta przez NgRx
+- Programowanie czasu rzeczywistego: WebSocket z nieblokującą wysyłką, RxJS, NgRx
+- Bezpieczeństwo: JWT, rotacja refresh tokenów z wykrywaniem ponownego użycia, limity żądań, CSP
 - Trwałość danych z JPA i Liquibase na dwóch silnikach SQL
-- Podstawy fizyki ruchu jednostek (wiatr, ster, żagle, kolizje)
-
-## Roadmapa
-
-Aktualny plan rozwoju znajduje się w [ROADMAP.md](ROADMAP.md).
+- Fizyka ruchu jednostek (wiatr, polara prędkości, ster, żagle, przechył, kolizje) i proste AI botów
 
 ## Wdrożenie produkcyjne (VPS + Docker Compose)
 
-Cały stack uruchamia się jedną komendą przez `docker-compose.prod.yml`. Edge
-oparty na Caddy serwuje frontend, proxuje API/WebSocket do serwisów backendu
-i **automatycznie pobiera oraz odnawia certyfikat TLS (HTTPS) z Let's Encrypt**.
-
-### Architektura wdrożenia
+Cały stack uruchamia się przez `docker-compose.prod.yml`. Edge Caddy serwuje frontend, proxuje API
+i WebSocket oraz **sam pobiera i odnawia certyfikat TLS z Let's Encrypt**.
 
 ```
-Internet ──443/80──> caddy (edge: SPA + reverse proxy + TLS)
-                       ├── /ws/*            -> simulation-service:8083 (WebSocket)
-                       ├── /api/fleet/*     -> fleet-service:8081
-                       ├── /api/telemetry/* -> telemetry-service:8082 (profil: telemetry)
-                       └── /*               -> statyczny Angular (SPA)
-                     postgres:5432 (fleet + simulation)   [tylko sieć wewnętrzna]
-                     mssql:1433 (telemetry)               [tylko sieć wewnętrzna, profil telemetry]
+Internet ──443/80──> edge (Caddy: SPA + reverse proxy + TLS + nagłówki bezpieczeństwa)
+                       ├── /ws/*                    -> simulation-service:8083 (WebSocket)
+                       ├── /api/auth/*              -> auth-service:8084
+                       ├── /api/simulation/public/* -> simulation-service:8083
+                       ├── /api/weather/public/*    -> weather-service:8085
+                       └── /*                       -> statyczny Angular (SPA)
+                     simulation-service ──1 Hz──> weather-service  [tylko sieć wewnętrzna]
+                     postgres:5432 (sailboats_auth)  [tylko sieć wewnętrzna]
+                     db-backup (codzienny pg_dump -> ./backups)
 ```
 
-### Wymagania na VPS
+Budżet pamięci (VPS 2 vCPU / 4 GB): postgres 512 MB, auth 512 MB, simulation 768 MB, weather 384 MB,
+edge 256 MB, backup 128 MB — razem ok. 2,6 GB, reszta zostaje dla systemu i budowania obrazów
+(plus 2 GB swap z `vps-setup.sh`).
 
-- Linux (Ubuntu 22.04/24.04 LTS), pełny root (KVM)
-- Docker Engine + plugin Compose: `apt install docker.io docker-compose-plugin`
-- Otwarte porty 80 i 443
-- Rekord DNS `A` (oraz opcjonalnie `www`) wskazujący na IP VPS
+### 1. Przygotowanie serwera (jednorazowo)
 
-### Konfiguracja
+1. Rekord DNS `A` domeny (np. `sailboats.com.pl`) musi wskazywać na IP VPS **przed** pierwszym startem.
+2. Na VPS (Ubuntu 22.04/24.04) jako root:
+   ```bash
+   git clone https://github.com/c3r83r/sailboats.git /opt/sailboats
+   cd /opt/sailboats
+   sudo ./scripts/vps-setup.sh   # Docker z oficjalnego repo, firewall (22/80/443), swap 2 GB, auto-aktualizacje
+   ```
 
-1. Skopiuj i uzupełnij sekrety oraz domenę:
-   - `cp .env.example .env`
-   - Ustaw `SITE_ADDRESS=sailboats.com.pl`, `ACME_EMAIL`, `APP_CORS_ALLOWED_ORIGINS=https://sailboats.com.pl`
-   - Ustaw silne `POSTGRES_PASSWORD` (np. `openssl rand -base64 24`)
-   - Plik `.env` **nie trafia do gita** (jest w `.gitignore`).
+### 2. Konfiguracja
 
-2. Start rdzenia (symulacja + fleet + Postgres + edge):
-   - `docker compose -f docker-compose.prod.yml up -d --build`
+```bash
+cp .env.example .env
+nano .env
+```
 
-3. (Opcjonalnie) wraz z telemetry + MS SQL (wymaga ~2 GB RAM więcej):
-   - `docker compose -f docker-compose.prod.yml --profile telemetry up -d --build`
+Ustaw co najmniej:
+- `SITE_ADDRESS` — domena, `ACME_EMAIL` — email do Let's Encrypt
+- `APP_JWT_SECRET` — `openssl rand -base64 48`
+- `POSTGRES_PASSWORD` — `openssl rand -hex 24`
 
-Po starcie aplikacja jest dostępna pod `https://sailboats.com.pl` (Caddy sam
-wystawi certyfikat przy pierwszym żądaniu). Frontend wykrywa adres WebSocket
-z origin (`wss://<domena>/ws/simulation`), więc nie trzeba przebudowywać bundla
-przy zmianie domeny.
+Plik `.env` nie trafia do gita.
 
-> Konfiguracja jest w pełni przez zmienne środowiskowe — brak zahardkodowanych
-> haseł w kodzie. Logi serwisów idą na stdout (zgodnie z 12-factor), więc zbiera
-> je `docker compose logs -f`.
+### 3. Start i aktualizacje
 
+```bash
+./scripts/deploy.sh            # git pull + build (obraz po obrazie) + restart
+./scripts/deploy.sh --no-pull  # przebudowa bieżącej wersji
+```
+
+Po starcie aplikacja działa pod `https://<domena>`. Frontend sam wyznacza adres WebSocket z origin
+(`wss://<domena>/ws/simulation`), więc zmiana domeny nie wymaga przebudowy.
+
+Gracze nie muszą odświeżać strony po deployu: klient sam łączy się ponownie, a boty i akwen
+tworzą się od nowa, bo stan gry żyje w pamięci.
+
+### Logi, kopie zapasowe, przywracanie
+
+- Logi: `docker compose -f docker-compose.prod.yml logs -f simulation-service`.
+  Logi są rotowane (5 × 10 MB na usługę).
+- Kopie: usługa `db-backup` codziennie zapisuje `./backups/sailboats_auth-<data>.dump` i usuwa
+  starsze niż `BACKUP_KEEP_DAYS`. Kopiuj je także poza serwer, np.
+  `rsync -a user@vps:/opt/sailboats/backups/ ./sailboats-backups/`.
+- Przywracanie:
+  ```bash
+  docker compose -f docker-compose.prod.yml exec -T postgres \
+    pg_restore -U sailboats -d sailboats_auth --clean --if-exists < backups/sailboats_auth-YYYYMMDD-HHMMSS.dump
+  ```
+
+## Roadmapa
+
+Aktualny plan rozwoju: [ROADMAP.md](ROADMAP.md) oraz [docs/PLAN-WORLD-WEATHER.md](docs/PLAN-WORLD-WEATHER.md).
