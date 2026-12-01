@@ -682,6 +682,8 @@ export class ControlPanelComponent {
   @Input() boardInfo: BoardDeckInfo = EMPTY_BOARD_INFO;
   /** Keelboat outboard card. */
   @Input() engine = false;
+  /** Heel that capsizes this craft; null = ballasted keelboat (rounds up instead). */
+  @Input() capsizeDeg: number | null = null;
 
   get engineState(): string {
     if (this.controls.engineOn) return 'PRACUJE';
@@ -799,7 +801,8 @@ export class ControlPanelComponent {
 
   get heelLabel(): string {
     const a = this.heelAbs;
-    if (a >= 50) return 'WYWROTKA!';
+    if (this.capsizeDeg !== null && a >= this.capsizeDeg) return 'WYWROTKA!';
+    if (this.capsizeDeg === null && a >= 45) return 'BURTA W WODZIE — OSTRZY';
     if (a >= 40) return 'BURTA W WODZIE';
     if (a >= 22) return 'MOCNY PRZECHYŁ';
     if (a >= 8) return 'w przechyle';

@@ -52,13 +52,10 @@ public class LakeWorld {
     private final boolean botsEnabled;
     private static final double DELTA_SECONDS = 0.05;
     private static final double BASE_DRIFT = 0.05;
-    private static final double MAX_SPEED = 2.4;
 
     private static final double KNOTS_PER_UNIT = 4.0;
-    private static final double SPEED_RESPONSE = 0.05;
 
     private static final double MAX_RUDDER_DEG = 60.0;
-    private static final double TURN_GAIN = 70.0;
     private static final double TURN_SPEED_REF = 0.8;
     private static final double RUDDER_DRAG = 0.018;
 
@@ -69,13 +66,11 @@ public class LakeWorld {
     private static final double ANCHOR_TURN_RATE = 60.0;
 
     // Heel & capsize: the lateral component of the rig force leans the boat to
-    // leeward; a big enough gust on a beam reach with full sail knocks it flat.
-    private static final double HEEL_GAIN = 27.0; // deg per unit of heeling pressure
+    // leeward (per-vessel gain, capsize angle and recovery time in VesselClass);
+    // a dinghy knocked flat lies at CAPSIZE_LIE_DEG.
     private static final double MAX_HEEL_DEG = 55.0;
     private static final double HEEL_RESPONSE = 0.10; // how fast heel eases toward target
-    private static final double CAPSIZE_HEEL_DEG = 50.0; // beyond this the boat capsizes
     private static final double CAPSIZE_LIE_DEG = 85.0; // heel angle while lying capsized
-    private static final long CAPSIZE_RECOVER_MS = 4000; // time flat before it rights
     private static final double CAPSIZE_HEALTH_PENALTY = 8.0; // hull damage from a knockdown
 
     // Dynamic wind: a global gust factor that breathes over time with occasional

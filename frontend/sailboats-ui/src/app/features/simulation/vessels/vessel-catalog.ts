@@ -18,6 +18,8 @@ export interface VesselSpec {
   hasJib: boolean;
   /** Small outboard (lower / raise, start / stop, throttle). */
   engine: boolean;
+  /** Heel at which it capsizes (deg); none = ballasted keelboat, rounds up instead. */
+  capsizeDeg?: number;
   /** Cannons per side (0 = unarmed). */
   gunsPerSide: number;
   /** Minimum true wind in display knots to sail at all (kite), else 0. */
@@ -62,6 +64,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   omega: {
     id: 'omega',
+    capsizeDeg: 46,
     name: 'Omega',
     short: 'Omega',
     description:
@@ -78,6 +81,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   windsurf: {
     id: 'windsurf',
+    capsizeDeg: 50,
     name: 'Windsurfing',
     short: 'Windsurf',
     description:
@@ -94,6 +98,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   kite: {
     id: 'kite',
+    capsizeDeg: 55,
     name: 'Kitesurfing',
     short: 'Kite',
     description:

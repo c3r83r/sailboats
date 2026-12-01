@@ -68,8 +68,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [ ] **Fale hamują zależnie od kursu** (s. 139).
 - [ ] **Boje zdrowia nie mogą być zielone**, bo mylą się ze znakiem bocznym (s. 65); pomarańczowe z krzyżem.
 - [ ] **Charakterystyki latarń** i światła znaków nocą (s. 65–66).
-- [ ] **Drobne:** próg „WYWROTKA!” w HUD dla każdej jednostki osobno, martwe stałe w `LakeWorld`,
-  niemonotoniczne `evaluateSail`.
+- [ ] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
+  `LakeWorld`~~ (zrobione), niemonotoniczne `evaluateSail` (zostaje).
 - [ ] **Testy:** handler WS (`chooseVessel`, NaN w nowych polach), reset stanu przy respawnie,
   `ChaseCamera`.
 
