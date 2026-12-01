@@ -183,8 +183,10 @@ Wymagania: JDK 21, Maven 3.9, Node 22, Docker.
    - `npm install`
    - `npm start` → http://localhost:4200
 
-Testy: `mvn verify` (backend) i `npm test` (frontend). To samo uruchamia CI
-(`.github/workflows/ci.yml`) razem z buildem obrazów produkcyjnych.
+Testy: `mvn verify` (backend) i `npm test` (frontend). Testy budżetu klatki
+(`*.budget.spec.ts`, mierzą czas na zegarze) idą osobno: `npm run test:budget`, kiedy nic innego nie
+obciąża procesora. To samo uruchamia CI (`.github/workflows/ci.yml`) razem z buildem obrazów
+produkcyjnych.
 
 ## Punkty API i WebSocket
 

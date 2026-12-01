@@ -12,6 +12,9 @@ import { ArchipelagoSpec, GIGA_ARCHIPELAGO, LARGE_ARCHIPELAGO, MEGA_ARCHIPELAGO,
 // odd frame the machine itself pauses (a collection, another process): the
 // hitches this guards against (a town planned in one go, every rider's lane
 // re-laid at once) come back frame after frame.
+// It runs on its own (npm run test:budget, not in npm test): next to a dozen
+// other test workers compiling and running, the machine pauses the process
+// for 6-70 ms dozens of times a run, and that is what would be measured.
 
 /** Building the beach life of a lake (ms): nothing is worked out there. */
 const BUILD_MS = 5;

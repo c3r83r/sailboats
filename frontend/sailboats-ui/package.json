@@ -5,7 +5,8 @@
   "scripts": {
     "start": "ng serve --port 4200",
     "build": "ng build",
-    "test": "jest"
+    "test": "jest",
+    "test:budget": "jest -c jest.budget.config.js --runInBand"
   },
   "dependencies": {
     "@angular/animations": "^17.3.0",
