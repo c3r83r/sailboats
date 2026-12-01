@@ -43,36 +43,50 @@
           placeholder="Nazwa akwenu"
           autocomplete="off" />
       </label>
-      <label class="create-row">
-        <input type="checkbox" name="createBots" [(ngModel)]="createBots" />
+      <label class="create-row create-bots">
         <span>Boty na akwenie</span>
+        <input type="checkbox" class="switch" name="createBots" [(ngModel)]="createBots" />
       </label>
-      <label class="create-row create-wind">
+      <div class="create-row create-wind">
         <span>Kierunek wiatru</span>
-        <select name="createWind" [(ngModel)]="createWind">
-          <option *ngFor="let w of windOptions" [ngValue]="w.value">{{ w.label }}</option>
-        </select>
-      </label>
-      <fieldset class="create-row create-weather">
-        <legend>Pogoda</legend>
-        <label>
-          <input type="radio" name="createWeatherMode" value="dynamic" [(ngModel)]="createWeatherMode" />
-          <span>Zmienna</span>
-        </label>
-        <label>
-          <input type="radio" name="createWeatherMode" value="fixed" [(ngModel)]="createWeatherMode" />
-          <span>Stała</span>
-        </label>
-        @if (createWeatherMode === 'dynamic') {
-          <select name="createWeatherPace" [(ngModel)]="createWeatherPace" aria-label="Tempo zmian pogody">
-            <option *ngFor="let p of weatherPaceOptions" [ngValue]="p.value">Tempo zmian: {{ p.label }}</option>
-          </select>
-        } @else {
-          <select name="createWeatherRegime" [(ngModel)]="createWeatherRegime" aria-label="Stała pogoda">
-            <option *ngFor="let r of weatherRegimeOptions" [ngValue]="r.value">{{ r.label }}</option>
-          </select>
-        }
-      </fieldset>
+        <div class="wind-rose" role="radiogroup" aria-label="Kierunek wiatru">
+          @for (w of windRose; track w.short) {
+            <button type="button" role="radio" class="pick" [class.active]="createWind === w.value"
+              [attr.aria-checked]="createWind === w.value" [title]="w.label" [attr.aria-label]="w.label"
+              (click)="createWind = w.value">{{ w.short === '?' ? 'los.' : w.short }}</button>
+          }
+        </div>
+      </div>
+      <div class="create-row create-weather">
+        <span>Pogoda</span>
+        <div class="seg" role="radiogroup" aria-label="Rodzaj pogody">
+          <button type="button" role="radio" [class.active]="createWeatherMode === 'dynamic'"
+            [attr.aria-checked]="createWeatherMode === 'dynamic'" (click)="createWeatherMode = 'dynamic'">Zmienna</button>
+          <button type="button" role="radio" [class.active]="createWeatherMode === 'fixed'"
+            [attr.aria-checked]="createWeatherMode === 'fixed'" (click)="createWeatherMode = 'fixed'">Stała</button>
+        </div>
+      </div>
+      @if (createWeatherMode === 'dynamic') {
+        <div class="create-row create-pace">
+          <span>Tempo zmian</span>
+          <div class="seg" role="radiogroup" aria-label="Tempo zmian pogody">
+            @for (p of weatherPaceOptions; track p.value) {
+              <button type="button" role="radio" [class.active]="createWeatherPace === p.value"
+                [attr.aria-checked]="createWeatherPace === p.value" (click)="createWeatherPace = p.value">{{ p.label }}</button>
+            }
+          </div>
+        </div>
+      } @else {
+        <div class="regime-grid" role="radiogroup" aria-label="Stała pogoda">
+          @for (r of weatherRegimeOptions; track r.value) {
+            <button type="button" role="radio" class="pick regime" [class.active]="createWeatherRegime === r.value"
+              [attr.aria-checked]="createWeatherRegime === r.value" (click)="createWeatherRegime = r.value">
+              <span class="regime-icon" aria-hidden="true">{{ r.icon }}</span>
+              <span>{{ r.name }}</span>
+            </button>
+          }
+        </div>
+      }
       <p class="create-hint">Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli.</p>
       <div class="create-actions">
         <button type="button" class="secondary" (click)="backToBrowser()">Wstecz</button>

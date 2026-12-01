@@ -1,9 +1,17 @@
-import { Injectable } from '@angular/core';
+import { Injectable, NgZone, inject } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { HelmControlState, SimulationSnapshot, VesselClass, WeatherSettings } from '../../store/simulation/simulation.models';
 
 export type ConnectionStatus = 'connected' | 'disconnected';
+
+/**
+ * The server sends a snapshot every 50 ms. When nothing at all arrives for
+ * this long the connection is dead even if the socket still says OPEN (Wi-Fi
+ * roaming, a mobile network switching cells, a NAT dropping the mapping):
+ * close it so the game reconnects now instead of after minutes of TCP timeout.
+ */
+export const SILENCE_TIMEOUT_MS = 6000;
 
 /**
  * Thin wrapper around the simulation WebSocket. It does not reconnect on its
@@ -15,6 +23,9 @@ export class SimulationWsService {
   private socket?: WebSocket;
   private readonly snapshotSubject = new Subject<SimulationSnapshot>();
   private readonly statusSubject = new Subject<ConnectionStatus>();
+  private readonly zone = inject(NgZone);
+  private lastMessageAt = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
 
   connect(token: string): Observable<SimulationSnapshot> {
     if (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING) {
@@ -22,14 +33,20 @@ export class SimulationWsService {
       const socket = new WebSocket(`${base}?token=${encodeURIComponent(token)}`);
       this.socket = socket;
 
-      socket.onopen = () => this.statusSubject.next('connected');
+      socket.onopen = () => {
+        this.lastMessageAt = Date.now();
+        this.startWatchdog();
+        this.statusSubject.next('connected');
+      };
       socket.onclose = () => {
         // Ignore late close events of a socket that was already replaced.
         if (this.socket === socket || this.socket === undefined) {
+          this.stopWatchdog();
           this.statusSubject.next('disconnected');
         }
       };
       socket.onmessage = (event) => {
+        this.lastMessageAt = Date.now();
         let data: SimulationSnapshot;
         try {
           data = JSON.parse(event.data) as SimulationSnapshot;
@@ -43,8 +60,14 @@ export class SimulationWsService {
     return this.snapshotSubject.asObservable();
   }
 
+  /** True while a socket is open (the game shell asks after coming back to the page). */
+  get isOpen(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
   /** Close the connection on purpose (idle/away or logout). */
   disconnect(): void {
+    this.stopWatchdog();
     if (this.socket) {
       const socket = this.socket;
       this.socket = undefined;
@@ -54,6 +77,40 @@ export class SimulationWsService {
 
   status$(): Observable<ConnectionStatus> {
     return this.statusSubject.asObservable();
+  }
+
+  // Checked once a second outside Angular (no change detection for it).
+  private startWatchdog(): void {
+    this.stopWatchdog();
+    this.zone.runOutsideAngular(() => {
+      this.watchdog = setInterval(() => {
+        const socket = this.socket;
+        if (socket?.readyState === WebSocket.OPEN && Date.now() - this.lastMessageAt > SILENCE_TIMEOUT_MS) {
+          // Over a dead link the closing handshake never completes, so do not
+          // wait for onclose: drop the socket and report the loss right away
+          // (inside Angular, so the reconnect and its socket run in the zone).
+          this.zone.run(() => {
+            this.stopWatchdog();
+            this.socket = undefined;
+            socket.onclose = null;
+            socket.onmessage = null;
+            try {
+              socket.close(4000, 'silent');
+            } catch {
+              /* already closing */
+            }
+            this.statusSubject.next('disconnected');
+          });
+        }
+      }, 1000);
+    });
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdog !== null) {
+      clearInterval(this.watchdog);
+      this.watchdog = null;
+    }
   }
 
   /**
