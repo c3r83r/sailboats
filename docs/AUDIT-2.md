@@ -70,8 +70,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [ ] **Charakterystyki latarń** i światła znaków nocą (s. 65–66).
 - [ ] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
   `LakeWorld`~~ (zrobione), niemonotoniczne `evaluateSail` (zostaje).
-- [ ] **Testy:** handler WS (`chooseVessel`, NaN w nowych polach), reset stanu przy respawnie,
-  `ChaseCamera`.
+- [ ] **Testy:** ~~NaN/Inf w nowych polach sterowania dla każdej jednostki~~ i ~~reset stanu przy
+  zmianie jednostki~~ (`InputSanityTest`); zostaje spec `ChaseCamera`.
 
 ## Deski (ABC kitesurfingu)
 
