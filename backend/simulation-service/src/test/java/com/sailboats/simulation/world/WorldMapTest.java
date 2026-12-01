@@ -2,6 +2,7 @@ package com.sailboats.simulation.world;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sailboats.common.dto.LagoonDto;
 import com.sailboats.common.dto.PointDto;
 import com.sailboats.common.dto.PortDto;
 import com.sailboats.common.dto.WaterwayDto;
@@ -52,6 +53,7 @@ class WorldMapTest {
             // Ports: quay on reachable water near shore, town on land.
             for (PortDto port : map.dto().ports()) {
                 assertThat(t.sdfAt(port.x(), port.y())).as(port.name()).isBetween(0.5, 2.5);
+                assertThat(t.keelSdfAt(port.x(), port.y())).as("%s reachable by keel", port.name()).isGreaterThan(0.5);
                 assertThat(t.isLand(port.landX(), port.landY())).as(port.name()).isTrue();
                 assertThat(port.name()).isNotBlank();
             }
@@ -62,6 +64,8 @@ class WorldMapTest {
                 for (int k = 1; k < way.points().size() - 1; k++) {
                     PointDto p = way.points().get(k);
                     assertThat(t.sdfAt(p.x(), p.y())).as("%s point %d", way.id(), k)
+                        .isGreaterThan(HarborPlanner.CHANNEL_CLEARANCE * 0.5);
+                    assertThat(t.keelSdfAt(p.x(), p.y())).as("%s point %d clear of lagoons", way.id(), k)
                         .isGreaterThan(HarborPlanner.CHANNEL_CLEARANCE * 0.5);
                 }
                 for (WaterwayMarkDto mark : way.marks()) {
@@ -105,5 +109,75 @@ class WorldMapTest {
         WorldMap.generate(99L, LakeSize.LARGE);
         long ms = (System.nanoTime() - start) / 1_000_000;
         assertThat(ms).as("LARGE lake generation time (ms)").isLessThan(1500);
+    }
+
+    @Test
+    void lagoonsAreShallowBoardSpotsThatKeelboatsCannotEnter() {
+        int lagoons = 0;
+        for (LakeSize size : LakeSize.values()) {
+            for (long seed = 1; seed <= 6; seed++) {
+                WorldMap map = WorldMap.generate(seed * 7919L, size);
+                TerrainGrid t = map.terrain();
+                for (LagoonDto l : map.dto().lagoons()) {
+                    lagoons++;
+                    assertThat(l.name()).isNotBlank();
+                    assertThat(l.radius()).isPositive();
+                    // Knee-deep water: a rider stands, a keel grounds.
+                    assertThat(t.sdfAt(l.x(), l.y())).as("%s is water", l.name()).isPositive();
+                    assertThat(t.heightAt(l.x(), l.y())).as("%s depth", l.name()).isBetween(-0.08, 0.0);
+                    assertThat(t.keelSdfAt(l.x(), l.y())).as("%s keel clearance", l.name()).isNegative();
+                    assertThat(t.inShoal(l.x(), l.y())).isTrue();
+                }
+                assertThat(map.lagoons()).hasSameSizeAs(map.dto().lagoons());
+                assertThat(map.dto().lagoons()).as("one big lagoon per lake").hasSizeLessThanOrEqualTo(1);
+                for (LagoonDto l : map.dto().lagoons()) {
+                    assertThat(l.radius()).as("roomy for fast boards").isGreaterThanOrEqualTo(
+                        0.5 * 3.2 * Math.pow(size.getWorldWidth() / 28.0, 0.7) - 0.01);
+                    assertThat(openToTheLake(t, l)).as("%s: boards can always sail out", l.name()).isTrue();
+                }
+            }
+        }
+        assertThat(lagoons).as("lakes with a lagoon (of 18)").isGreaterThanOrEqualTo(12);
+    }
+
+    /** A channel of at least 3 cells of water from the lagoon centre to the lake edge. */
+    private static boolean openToTheLake(TerrainGrid t, LagoonDto l) {
+        float[] h = new float[t.cols() * t.rows()];
+        for (int j = 0; j < t.rows(); j++) {
+            for (int i = 0; i < t.cols(); i++) {
+                h[j * t.cols() + i] = t.heightNode(i, j);
+            }
+        }
+        int ci = (int) Math.round(l.x() / t.cell());
+        int cj = (int) Math.round(l.y() / t.cell());
+        return TerrainGenerator.reachableFromEdge(h, t.cols(), t.rows(), cj * t.cols() + ci, true);
+    }
+
+    @ParameterizedTest
+    @EnumSource(LakeSize.class)
+    void reliefIsGentleWithLowFlatCoasts(LakeSize size) {
+        for (long seed = 1; seed <= 4; seed++) {
+            TerrainGrid t = WorldMap.generate(seed * 104729L, size).terrain();
+            double maxHeight = 0;
+            double coastSum = 0;
+            int coastCount = 0;
+            double beach = 0.5 * Math.sqrt(size.getWorldWidth() / 28.0);
+            for (int j = 0; j < t.rows(); j++) {
+                for (int i = 0; i < t.cols(); i++) {
+                    double hgt = t.heightNode(i, j);
+                    if (hgt <= 0) {
+                        continue;
+                    }
+                    maxHeight = Math.max(maxHeight, hgt);
+                    if (-t.sdfNode(i, j) < beach) {
+                        coastSum += hgt;
+                        coastCount++;
+                    }
+                }
+            }
+            assertThat(maxHeight).as("highest hill").isLessThanOrEqualTo(0.75);
+            assertThat(coastCount).isPositive();
+            assertThat(coastSum / coastCount).as("mean height along the shore").isLessThan(0.06);
+        }
     }
 }

@@ -45,7 +45,8 @@ final class HarborPlanner {
         double s = width / 28.0;
         double scale = Math.sqrt(s);
         List<Port> ports = placePorts(seed, terrain, width, height, s, scale);
-        List<Waterway> waterways = linkPorts(grid, ports, scale);
+        // Channels are for keelboats: lagoon shoals count as shore.
+        List<Waterway> waterways = linkPorts(grid.keelView(), ports, scale);
         List<Landmark> landmarks = placeLighthouses(grid, terrain.coastlines(), ports, s, scale);
         return new Plan(ports, waterways, landmarks);
     }
@@ -75,7 +76,7 @@ final class HarborPlanner {
                 }
                 double dx = p[0] + out[0] * DOCK_OFFSET;
                 double dy = p[1] + out[1] * DOCK_OFFSET;
-                double dockSdf = grid.sdfAt(dx, dy);
+                double dockSdf = grid.keelSdfAt(dx, dy); // a quay keelboats can reach
                 if (dockSdf < 0.8 || dockSdf > 2.0
                     || dx < edgeMargin || dy < edgeMargin || dx > width - edgeMargin || dy > height - edgeMargin) {
                     continue;

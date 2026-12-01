@@ -11,6 +11,8 @@ import java.util.Base64;
  *   <li>height: &gt; 0 land (0..1, 1 = highest peak), &lt; 0 water (-1 = deepest)</li>
  *   <li>sdf: distance to the coastline in world units, positive over water,
  *       negative over land</li>
+ *   <li>keel sdf: the same for a keelboat, for which the shallow lagoons count
+ *       as shore too (boards use the plain sdf)</li>
  * </ul>
  *
  * Nodes sit at {@code (i * cell, j * cell)}; samples between nodes are bilinear.
@@ -23,13 +25,38 @@ public final class TerrainGrid {
     private final double cell;
     private final float[] height;
     private final float[] sdf;
+    private final float[] keelSdf;
 
     TerrainGrid(int cols, int rows, double cell, float[] height, float[] sdf) {
+        this(cols, rows, cell, height, sdf, sdf);
+    }
+
+    TerrainGrid(int cols, int rows, double cell, float[] height, float[] sdf, float[] keelSdf) {
         this.cols = cols;
         this.rows = rows;
         this.cell = cell;
         this.height = height;
         this.sdf = sdf;
+        this.keelSdf = keelSdf;
+    }
+
+    /**
+     * The same terrain as a keelboat sees it: lagoon shoals count as shore, so
+     * every land query (collisions, bot avoidance, spawning, channels) keeps
+     * deep-draught hulls out of them.
+     */
+    public TerrainGrid keelView() {
+        return keelSdf == sdf ? this : new TerrainGrid(cols, rows, cell, height, keelSdf, keelSdf);
+    }
+
+    /** Clearance for a keelboat: distance to land or to a lagoon shoal. */
+    public double keelSdfAt(double x, double y) {
+        return sample(keelSdf, x, y, 1e6);
+    }
+
+    /** Shallow lagoon water: boards only. */
+    public boolean inShoal(double x, double y) {
+        return keelSdfAt(x, y) < 0 && sdfAt(x, y) >= 0;
     }
 
     public int cols() {

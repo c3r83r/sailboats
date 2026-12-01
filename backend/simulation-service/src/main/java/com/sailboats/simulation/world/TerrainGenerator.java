@@ -3,12 +3,15 @@ package com.sailboats.simulation.world;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 
 /**
  * Builds the terrain of a lake: a domain-warped fBm height field, cleaned up
- * (no specks of land, no unreachable ponds), the coastline as polygons and an
- * exact signed distance field to that coastline.
+ * (no specks of land, no unreachable ponds), reshaped into gentle lowland with
+ * flat beaches, a few shallow lagoons behind sand spits, the coastline as
+ * polygons and an exact signed distance field to that coastline.
  */
 final class TerrainGenerator {
 
@@ -16,10 +19,32 @@ final class TerrainGenerator {
     record Params(double cell, double featureScale, double landFraction, double borderMargin, double minIslandArea) {
     }
 
-    record Result(TerrainGrid grid, List<List<double[]>> coastlines, int[] islandOf, double[] islandArea) {
+    record Result(TerrainGrid grid, List<List<double[]>> coastlines, int[] islandOf, double[] islandArea,
+                  List<Lagoon> lagoons) {
+    }
+
+    /** A shallow lagoon: centre and radius in world units. */
+    record Lagoon(double x, double y, double radius) {
     }
 
     private static final double FAR = 1e20;
+    // Land relief: heights are raised to this power (flat lowland, rounder hills)
+    // and scaled to this peak; near the shore they flatten further into beaches.
+    private static final double LAND_GAMMA = 1.7;
+    private static final double LAND_PEAK = 0.72;
+    private static final double BEACH_FLOOR = 0.2;
+    // Lagoon floor and the sand bar around it (heights below sea level; a rider
+    // stands everywhere, see LakeWorld.BOARD_STAND_DEPTH = -0.08).
+    private static final float BAR_DEPTH = -0.008f;
+    private static final double FLOOR_SHALLOW = 0.014;
+    private static final double FLOOR_DEEP = 0.045;
+    private static final double SPIT_HEIGHT = 0.014;
+    // One big lagoon per lake: radius = LAGOON_RADIUS * (width / 28)^0.7 world
+    // units (about 3 on a small lake, 16 on a large one); inlets at least this
+    // wide, two of them from this radius up.
+    private static final double LAGOON_RADIUS = 3.2;
+    private static final double INLET_WIDTH = 1.6;
+    private static final double TWO_INLETS_RADIUS = 5.0;
 
     private TerrainGenerator() {
     }
@@ -63,6 +88,9 @@ final class TerrainGenerator {
             h[k] = (float) (v > 0 ? v / Math.max(1e-6, max - sea) : v / Math.max(1e-6, sea - min));
         }
 
+        // 2b. Gentle relief: low hills, flat beaches along every shore.
+        shapeLand(h, cols, rows, cell, width);
+
         // 3. Clean-up: drop specks of land, fill ponds no boat could ever reach.
         int minNodes = (int) Math.ceil(p.minIslandArea() / (cell * cell));
         int[] islandOf = labelLand(h, cols, rows);
@@ -79,6 +107,10 @@ final class TerrainGenerator {
             }
         }
         fillEnclosedWater(h, cols, rows);
+
+        // 3b. Shallow lagoons for boards, fenced off from keelboats by a sand bar.
+        boolean[] shoal = new boolean[h.length];
+        List<Lagoon> lagoons = carveLagoons(seed, h, shoal, cols, rows, cell, width, height, p);
         islandOf = labelLand(h, cols, rows);
         islandCount = Arrays.stream(islandOf).max().orElse(-1) + 1;
         double[] islandArea = new double[islandCount];
@@ -92,7 +124,284 @@ final class TerrainGenerator {
         //    signed distance field to those same segments.
         List<List<double[]>> coastlines = Coastline.trace(h, cols, rows, cell);
         float[] sdf = signedDistance(h, cols, rows, cell, coastlines);
-        return new Result(new TerrainGrid(cols, rows, cell, h, sdf), coastlines, islandOf, islandArea);
+        float[] keelSdf = keelDistance(h, shoal, sdf, cols, rows, cell);
+        return new Result(new TerrainGrid(cols, rows, cell, h, sdf, keelSdf), coastlines, islandOf, islandArea,
+            List.copyOf(lagoons));
+    }
+
+    /** Low, rounded hills and flat beaches: no cliffs dropping straight into the water. */
+    private static void shapeLand(float[] h, int cols, int rows, double cell, double width) {
+        double[] toWater = edt(h, cols, rows, false);
+        double beachCells = 1.2 * Math.sqrt(width / 28.0) / cell;
+        for (int k = 0; k < h.length; k++) {
+            if (h[k] <= 0) {
+                continue;
+            }
+            double coast = BEACH_FLOOR + (1 - BEACH_FLOOR) * smoothstep(0, beachCells, Math.sqrt(toWater[k]));
+            h[k] = (float) Math.max(0.004, LAND_PEAK * Math.pow(h[k], LAND_GAMMA) * coast);
+        }
+    }
+
+    /**
+     * Carves one big lagoon into the water along a shore (boards are fast: one
+     * roomy spot beats several small ones): a shallow, flat basin hugging the
+     * coast, closed toward open water by a low sand spit with wide inlets, and a
+     * barely covered bar wherever the spit is open. The bar and the basin are
+     * "shoal": boards ride there, keelboats ground. Tries smaller sizes when the
+     * big one does not fit anywhere.
+     */
+    private static List<Lagoon> carveLagoons(long seed, float[] h, boolean[] shoal, int cols, int rows, double cell,
+                                             double width, double height, Params p) {
+        double s = width / 28.0;
+        for (double size : new double[] {1.0, 0.8, 0.65, 0.5}) {
+            List<Lagoon> one = carveLagoon(seed, h, shoal, cols, rows, cell, width, height, p,
+                LAGOON_RADIUS * Math.pow(s, 0.7) * size);
+            if (!one.isEmpty()) {
+                return one;
+            }
+        }
+        return List.of();
+    }
+
+    private static List<Lagoon> carveLagoon(long seed, float[] h, boolean[] shoal, int cols, int rows, double cell,
+                                            double width, double height, Params p, double radius) {
+        int wanted = 1;
+        double rc = radius / cell;
+        if (rc < 3) {
+            return List.of(); // grid too coarse for a lagoon
+        }
+        int[] islandOf = labelLand(h, cols, rows);
+        double[] toLand = edt(h, cols, rows, true);
+        Random rnd = new Random(seed ^ 0x1A6005L);
+        Noise2D noise = new Noise2D(seed ^ 0x5A4DL);
+        double margin = p.borderMargin() + radius * 1.4;
+
+        List<Integer> candidates = new ArrayList<>();
+        for (int j = 0; j < rows; j++) {
+            for (int i = 0; i < cols; i++) {
+                int k = j * cols + i;
+                double d = Math.sqrt(toLand[k]);
+                double x = i * cell;
+                double y = j * cell;
+                if (h[k] <= 0 && d >= 0.45 * rc && d <= 0.7 * rc
+                    && x > margin && y > margin && x < width - margin && y < height - margin) {
+                    candidates.add(k);
+                }
+            }
+        }
+        Collections.shuffle(candidates, rnd);
+
+        List<Lagoon> out = new ArrayList<>();
+        int reach = (int) Math.ceil(rc * 1.3);
+        for (int k : candidates) {
+            if (out.size() >= wanted) {
+                break;
+            }
+            int ci = k % cols;
+            int cj = k / cols;
+            double cx = ci * cell;
+            double cy = cj * cell;
+            boolean apart = true;
+            for (Lagoon other : out) {
+                apart &= Math.hypot(other.x() - cx, other.y() - cy) > radius * 2.8;
+            }
+            if (!apart) {
+                continue;
+            }
+            // Only one island around (never close a strait) and a shore, not a tip.
+            int island = -1;
+            boolean single = true;
+            int land = 0;
+            int total = 0;
+            double lx = 0;
+            double ly = 0;
+            for (int dj = -reach; dj <= reach && single; dj++) {
+                for (int di = -reach; di <= reach; di++) {
+                    int ii = ci + di;
+                    int jj = cj + dj;
+                    if (ii < 0 || jj < 0 || ii >= cols || jj >= rows || Math.hypot(di, dj) > rc * 1.3) {
+                        continue;
+                    }
+                    int n = jj * cols + ii;
+                    total++;
+                    if (h[n] > 0) {
+                        land++;
+                        lx += ii;
+                        ly += jj;
+                        if (island < 0) {
+                            island = islandOf[n];
+                        } else if (islandOf[n] != island) {
+                            single = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            double fraction = total == 0 ? 0 : land / (double) total;
+            if (!single || island < 0 || fraction < 0.12 || fraction > 0.45) {
+                continue;
+            }
+            // Seaward: away from the land in the neighbourhood.
+            double sx = ci - lx / land;
+            double sy = cj - ly / land;
+            double sl = Math.hypot(sx, sy);
+            if (sl < 1e-6) {
+                continue;
+            }
+            sx /= sl;
+            sy /= sl;
+            carve(h, shoal, cols, rows, cell, ci, cj, rc, sx, sy, rnd, noise, radius);
+            out.add(new Lagoon(Math.round(cx * 100) / 100.0, Math.round(cy * 100) / 100.0,
+                Math.round(radius * 100) / 100.0));
+        }
+        return out;
+    }
+
+    private static void carve(float[] h, boolean[] shoal, int cols, int rows, double cell, int ci, int cj, double rc,
+                              double sx, double sy, Random rnd, Noise2D noise, double radius) {
+        int reach = (int) Math.ceil(rc * 1.25);
+        // Inlets through the spit, off to the side(s) of the seaward direction:
+        // always at least INLET_WIDTH wide; a big lagoon gets one on each side.
+        double side = rnd.nextBoolean() ? 1 : -1;
+        double inletAngle = side * Math.toRadians(45 + rnd.nextDouble() * 35);
+        double[][] inlets = radius >= TWO_INLETS_RADIUS
+            ? new double[][] {rotate(sx, sy, inletAngle), rotate(sx, sy, -inletAngle * (0.7 + 0.3 * rnd.nextDouble()))}
+            : new double[][] {rotate(sx, sy, inletAngle)};
+        double halfWidth = Math.max(Math.toRadians(22), Math.max(INLET_WIDTH, 4 * cell) / (2 * radius));
+        double inletCos = Math.cos(halfWidth);
+        double spitStart = Math.min(0.8, 1 - 2.2 / rc);
+        List<Integer> spit = new ArrayList<>();
+        for (int dj = -reach; dj <= reach; dj++) {
+            for (int di = -reach; di <= reach; di++) {
+                int ii = ci + di;
+                int jj = cj + dj;
+                if (ii < 1 || jj < 1 || ii >= cols - 1 || jj >= rows - 1) {
+                    continue;
+                }
+                int n = jj * cols + ii;
+                if (h[n] > 0) {
+                    continue; // the island itself stays
+                }
+                double x = ii * cell;
+                double y = jj * cell;
+                double wobble = 0.9 + 0.25 * noise.fbm(x / (rc * cell * 0.7), y / (rc * cell * 0.7), 2, 2.0, 0.5);
+                double dist = Math.hypot(di, dj);
+                double rr = dist / (rc * wobble);
+                if (rr > 1) {
+                    continue;
+                }
+                double ux = dist < 1e-9 ? 0 : di / dist;
+                double uy = dist < 1e-9 ? 0 : dj / dist;
+                double seaward = ux * sx + uy * sy;
+                boolean inInlet = false;
+                for (double[] inlet : inlets) {
+                    inInlet |= ux * inlet[0] + uy * inlet[1] > inletCos;
+                }
+                // At least two cells wide, so the spit traces as one continuous strip.
+                if (rr > spitStart && seaward > -0.45 && !inInlet) {
+                    spit.add(n); // sand spit along the seaward rim
+                    h[n] = (float) (SPIT_HEIGHT * (0.8 + 0.6 * (0.5 + 0.5 * noise.fbm(x * 0.9, y * 0.9, 2, 2.0, 0.5))));
+                    continue;
+                }
+                if (rr > 0.8) {
+                    h[n] = BAR_DEPTH; // the bar: barely covered, too shallow for a keel
+                } else {
+                    double floor = -(FLOOR_SHALLOW + (FLOOR_DEEP - FLOOR_SHALLOW) * (1 - rr)
+                        * (0.75 + 0.25 * noise.fbm(x * 0.6 + 3.1, y * 0.6, 2, 2.0, 0.5)));
+                    h[n] = (float) Math.max(h[n], Math.min(BAR_DEPTH, floor));
+                }
+                shoal[n] = true;
+            }
+        }
+        // A board must always be able to sail out: the lagoon has to connect to
+        // the open lake by a channel a few cells wide (through an inlet or over
+        // the bar); otherwise drop the spit back to a submerged bar.
+        if (!spit.isEmpty() && !reachableFromEdge(h, cols, rows, cj * cols + ci, true)) {
+            for (int n : spit) {
+                h[n] = BAR_DEPTH;
+                shoal[n] = true;
+            }
+        }
+    }
+
+    private static double[] rotate(double x, double y, double angle) {
+        return new double[] {x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle)};
+    }
+
+    /**
+     * Water path from the lake edge to {@code target}. With {@code wide}, only
+     * nodes whose 8 neighbours are water too count (a channel of 3+ cells).
+     */
+    static boolean reachableFromEdge(float[] h, int cols, int rows, int target, boolean wide) {
+        float[] pass = h;
+        if (wide) {
+            pass = new float[h.length];
+            for (int j = 0; j < rows; j++) {
+                for (int i = 0; i < cols; i++) {
+                    int k = j * cols + i;
+                    boolean clear = h[k] <= 0;
+                    for (int dj = -1; dj <= 1 && clear; dj++) {
+                        for (int di = -1; di <= 1 && clear; di++) {
+                            int ii = i + di;
+                            int jj = j + dj;
+                            if (ii >= 0 && jj >= 0 && ii < cols && jj < rows && h[jj * cols + ii] > 0) {
+                                clear = false;
+                            }
+                        }
+                    }
+                    pass[k] = clear || k == target ? -1f : 1f;
+                }
+            }
+        }
+        boolean[] open = new boolean[h.length];
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        for (int i = 0; i < cols; i++) {
+            seed(pass, open, queue, i);
+            seed(pass, open, queue, (rows - 1) * cols + i);
+        }
+        for (int j = 0; j < rows; j++) {
+            seed(pass, open, queue, j * cols);
+            seed(pass, open, queue, j * cols + cols - 1);
+        }
+        while (!queue.isEmpty()) {
+            int k = queue.poll();
+            if (k == target) {
+                return true;
+            }
+            int i = k % cols;
+            int j = k / cols;
+            if (i > 0) seed(pass, open, queue, k - 1);
+            if (i < cols - 1) seed(pass, open, queue, k + 1);
+            if (j > 0) seed(pass, open, queue, k - cols);
+            if (j < rows - 1) seed(pass, open, queue, k + cols);
+        }
+        return open[target];
+    }
+
+    /** Keelboat clearance: the coastline SDF combined with the distance to lagoon shoals. */
+    private static float[] keelDistance(float[] h, boolean[] shoal, float[] sdf, int cols, int rows, double cell) {
+        boolean any = false;
+        for (boolean b : shoal) {
+            any |= b;
+        }
+        if (!any) {
+            return sdf;
+        }
+        // Free = water a keel can sail (not land, not shoal): the way out of a lagoon.
+        boolean[] free = new boolean[shoal.length];
+        for (int k = 0; k < shoal.length; k++) {
+            free[k] = h[k] <= 0 && !shoal[k];
+        }
+        double[] toShoal = edtMask(shoal, true, cols, rows);
+        double[] toFree = edtMask(free, true, cols, rows);
+        float[] keel = new float[sdf.length];
+        for (int k = 0; k < sdf.length; k++) {
+            double shoalSdf = shoal[k]
+                ? -(Math.sqrt(toFree[k]) * cell - cell * 0.5)
+                : Math.sqrt(toShoal[k]) * cell - cell * 0.5;
+            keel[k] = (float) Math.min(sdf[k], shoalSdf);
+        }
+        return keel;
     }
 
     // 4-connected land components; -1 for water.
@@ -190,10 +499,18 @@ final class TerrainGenerator {
     // Squared distance (in cells) from every node to the nearest node of the
     // other class (Felzenszwalb & Huttenlocher, separable, linear time).
     private static double[] edt(float[] h, int cols, int rows, boolean featureIsLand) {
-        double[] grid = new double[h.length];
+        boolean[] land = new boolean[h.length];
         for (int k = 0; k < h.length; k++) {
-            boolean land = h[k] > 0;
-            grid[k] = land == featureIsLand ? 0 : FAR;
+            land[k] = h[k] > 0;
+        }
+        return edtMask(land, featureIsLand, cols, rows);
+    }
+
+    /** Squared distance (in cells) to the nearest node whose mask equals {@code feature}. */
+    private static double[] edtMask(boolean[] mask, boolean feature, int cols, int rows) {
+        double[] grid = new double[mask.length];
+        for (int k = 0; k < mask.length; k++) {
+            grid[k] = mask[k] == feature ? 0 : FAR;
         }
         int n = Math.max(cols, rows);
         double[] f = new double[n];
