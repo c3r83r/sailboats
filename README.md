@@ -92,7 +92,8 @@ edge 256 MB, backup 128 MB — razem ok. 2,6 GB, reszta zostaje dla systemu i bu
    ```bash
    git clone https://github.com/c3r83r/sailboats.git /opt/sailboats
    cd /opt/sailboats
-   sudo ./scripts/vps-setup.sh   # Docker z oficjalnego repo, firewall (22/80/443), swap 2 GB, auto-aktualizacje
+   sudo bash ./scripts/vps-setup.sh   # Docker z oficjalnego repo, firewall (22/80/443), swap 2 GB,
+                                      # auto-aktualizacje, użytkownik `deploy` dla GitHub Actions
    ```
 
 ### 2. Konfiguracja
@@ -109,11 +110,40 @@ Ustaw co najmniej:
 
 Plik `.env` nie trafia do gita.
 
-### 3. Start i aktualizacje
+### 3. Automatyczny deploy (GitHub Actions)
+
+Każdy push do `main` (czyli każdy zmergowany PR) sam trafia na serwer:
+
+```
+push do main ──> testy backend + frontend ──> 4 obrazy -> ghcr.io/c3r83r/sailboats-*:<sha>, :latest
+             ──> SSH deploy@VPS "<sha>" ──> git checkout <sha> + docker compose pull + up -d
+             ──> smoke test: https://sailboats.com.pl/ i /api/simulation/public/stats
+```
+
+- Serwer niczego nie kompiluje: tylko pobiera gotowe obrazy (deploy trwa ok. minuty).
+- Klucz SSH z sekretów repo jest w `~deploy/.ssh/authorized_keys` przypięty do
+  `command="/usr/local/bin/sailboats-deploy"` ([scripts/deploy-gate.sh](scripts/deploy-gate.sh)):
+  przyjmuje wyłącznie SHA commita z `origin/main`, niezależnie od tego, o co prosi klient.
+- Ponowny deploy bez zmian w kodzie: Actions → CI / CD → *Run workflow* na `main`.
+- Wycofanie wersji: `git revert` i merge do `main` (obrazy każdego commita zostają w ghcr.io).
+
+Sekrety repozytorium (Settings → Secrets and variables → Actions):
+
+| Sekret | Zawartość |
+|---|---|
+| `VPS_HOST` | IP serwera |
+| `VPS_SSH_KEY` | prywatny klucz `deploy` (ed25519, bez hasła) |
+| `VPS_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <IP>` — odcisk sprawdzony w konsoli VPS |
+
+Pakiety `sailboats-*` w ghcr.io powinny być publiczne (Package settings → Change visibility):
+publiczne nie liczą się do limitu 500 MB darmowego miejsca na prywatne pakiety.
+
+### 4. Ręczny start (awaryjnie)
 
 ```bash
-./scripts/deploy.sh            # git pull + build (obraz po obrazie) + restart
-./scripts/deploy.sh --no-pull  # przebudowa bieżącej wersji
+./scripts/deploy.sh --image-tag <sha>  # pobranie obrazów z ghcr.io dla danego commita
+./scripts/deploy.sh                    # checkout origin/main + build na VPS (obraz po obrazie)
+./scripts/deploy.sh --no-pull          # build bieżącej wersji na VPS
 ```
 
 Po starcie aplikacja działa pod `https://<domena>`. Frontend sam wyznacza adres WebSocket z origin
