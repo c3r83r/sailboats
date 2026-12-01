@@ -528,12 +528,12 @@ function sailRays(ox: number, oy: number, a0: number, a1: number, n: number, pic
 }
 
 /** Curve v = c + amp sin(2 pi f u + phase) across the sail, then closed along v = `to` (u, v pairs). */
-function sailWave(c: number, amp: number, f: number, phase: number, to: number, shift = 0): number[] {
+function sailWave(c: number, amp: number, f: number, phase: number, to: number): number[] {
   const out: number[] = [];
   const n = 28;
   for (let i = 0; i <= n; i++) {
     const u = LO + ((HI - LO) * i) / n;
-    out.push(u, c + shift + amp * Math.sin(2 * Math.PI * f * u + phase));
+    out.push(u, c + amp * Math.sin(2 * Math.PI * f * u + phase));
   }
   out.push(HI, to, LO, to);
   return out;
