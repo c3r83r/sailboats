@@ -12,7 +12,8 @@ import { TownMesh } from './town-mesh';
 /**
  * The lake's geography in 3D: terrain, towns and piers, lighthouses and the
  * waterway marks. Rebuilt whenever a new map arrives (lake change); the static
- * parts cost nothing per frame, only the beams and the marks animate.
+ * parts cost nothing per frame, only the beams, the marks and their night
+ * lights animate.
  */
 export class WorldLayer implements SceneModule {
   private readonly terrainMesh: TerrainMesh;
@@ -60,13 +61,13 @@ export class WorldLayer implements SceneModule {
       this.terrainMesh.build(field, this.relief, map.lagoons ?? []);
       this.towns.build(buildTownLayouts(map, field), field, this.relief);
       this.lighthouses.build(map.landmarks ?? [], this.relief, map.seed);
-      this.marks.build(map.waterways ?? []);
+      this.marks.build(map.waterways ?? [], map.seed);
     } else {
       this.relief = null;
       this.terrainMesh.buildFallback(islands ?? []);
       this.towns.clear();
       this.lighthouses.clear();
-      this.marks.build(map?.waterways ?? []);
+      this.marks.build(map?.waterways ?? [], map?.seed);
     }
     return true;
   }

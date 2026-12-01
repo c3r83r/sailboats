@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LandingKind } from '../../../../store/simulation/simulation.models';
 import { smoothingFactor } from '../../shared/sim-math';
 
-/** Where a planing hull throws its spray (world units, boat frame: +X bow, +Z port). */
+/** Where a planing hull throws its spray (world units, boat frame: +X bow, +Z starboard). */
 export interface SprayLayout {
   /** Centre of the side sheets along the hull. */
   x: number;

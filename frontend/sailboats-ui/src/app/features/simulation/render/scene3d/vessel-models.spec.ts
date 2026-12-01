@@ -23,7 +23,7 @@ function sailing(p: RigParams): RigParams {
     sailsHidden: false,
     sparsHidden: false,
     heelRad: 0.2,
-    windLocal: Math.PI / 2, // wind blowing toward port: a beam reach
+    windLocal: Math.PI / 2, // wind blowing toward starboard (+Z): a beam reach
     mainDown: false,
     anchored: false,
     capsized: false,

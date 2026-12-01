@@ -1,4 +1,12 @@
-import { LIGHTHOUSE_CHARACTERS, LightCharacter, lightIntensity, lightPhase, lighthouseCharacter } from './light-character';
+import {
+  LIGHTHOUSE_CHARACTERS,
+  LightCharacter,
+  lateralMarkCharacter,
+  lateralMarkPhase,
+  lightIntensity,
+  lightPhase,
+  lighthouseCharacter,
+} from './light-character';
 
 /** Flashes (dark-to-light transitions) and the lit share over one cycle, sampled every 10 ms. */
 function profile(c: LightCharacter): { flashes: number; lit: number } {
@@ -72,5 +80,41 @@ describe('lighthouse light characters', () => {
     expect(firsts.size).toBeGreaterThan(1);
     // Odd ids and seeds still map to a character.
     expect(LIGHTHOUSE_CHARACTERS).toContain(lighthouseCharacter(Number.NaN, 'tower'));
+  });
+});
+
+describe('lateral mark lights (handbook p. 65)', () => {
+  it('shows a rhythmic red light on red marks and a green one on green marks', () => {
+    const red = lateralMarkCharacter(true);
+    const green = lateralMarkCharacter(false);
+    expect(red.label).toMatch(/^Fl R \d+s$/);
+    expect(green.label).toMatch(/^Fl G \d+s$/);
+    for (const c of [red, green]) {
+      // Flashing: one short flash per period, longer dark.
+      const { flashes, lit } = profile(c);
+      expect(flashes).toBe(1);
+      expect(lit).toBeLessThan(0.5);
+      // Not a lighthouse rhythm: white lights belong to the lighthouses.
+      expect(LIGHTHOUSE_CHARACTERS).not.toContain(c);
+    }
+  });
+
+  it('gives each mark of a waterway its own phase, neighbours well apart', () => {
+    const c = lateralMarkCharacter(true);
+    const phases = [0, 1, 2, 3, 4, 5].map((i) => lateralMarkPhase(42, 'w-1', i, c));
+    for (const p of phases) {
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(p).toBeLessThan(c.period);
+    }
+    for (let i = 1; i < phases.length; i++) {
+      // Apart by more than a flash (0.5 s), round the cycle either way.
+      const d = Math.abs(phases[i] - phases[i - 1]);
+      expect(Math.min(d, c.period - d)).toBeGreaterThan(0.5);
+    }
+    // Deterministic, and other waterways and lakes start elsewhere.
+    expect(lateralMarkPhase(42, 'w-1', 3, c)).toBe(phases[3]);
+    expect(lateralMarkPhase(42, 'w-2', 0, c)).not.toBe(phases[0]);
+    expect(lateralMarkPhase(43, 'w-1', 0, c)).not.toBe(phases[0]);
+    expect(Number.isFinite(lateralMarkPhase(Number.NaN, 'w-1', Number.NaN, c))).toBe(true);
   });
 });

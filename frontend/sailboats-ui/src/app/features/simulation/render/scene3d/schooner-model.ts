@@ -7,7 +7,7 @@ import { OutboardKit, OutboardMotor } from './outboard-motor';
 import { SailShaper, SailTextureStyle, createSailShape, makeDynamicLine, makeSailTexture, profile, setLine } from './sail-shaper';
 import { VesselKit, buildBroadside, identityMaterial, makeBurgeeGeometry } from './vessel-parts';
 
-// Hull (model units: +X bow, +Y up, +Z port); 1.6x the yacht's length.
+// Hull (model units: +X bow, +Y up, +Z starboard); 1.6x the yacht's length.
 const LENGTH = vesselModelLength('schooner');
 const X_BOW = LENGTH * 0.535;
 const X_STERN = X_BOW - LENGTH;

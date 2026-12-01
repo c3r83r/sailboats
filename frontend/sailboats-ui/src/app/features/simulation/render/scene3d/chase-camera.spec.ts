@@ -1,0 +1,102 @@
+import * as THREE from 'three';
+import { ChaseCamera } from './chase-camera';
+
+const DT = 1 / 60;
+
+/** Runs the camera for `seconds` behind a boat at (x, y, z) heading `head` (rad). */
+function run(cam: ChaseCamera, seconds: number, x: number, y: number, z: number, head: number, each?: () => void): void {
+  for (let t = 0; t < seconds; t += DT) {
+    cam.update(DT, x, y, z, head);
+    each?.();
+  }
+}
+
+/** Shortest distance from `p` to the camera's line of sight (a ray from the camera). */
+function missDistance(cam: ChaseCamera, p: THREE.Vector3): number {
+  const origin = cam.camera.position;
+  const dir = cam.camera.getWorldDirection(new THREE.Vector3());
+  const along = p.clone().sub(origin).dot(dir);
+  return along < 0 ? Infinity : origin.clone().addScaledVector(dir, along).distanceTo(p);
+}
+
+describe('ChaseCamera', () => {
+  it('snaps astern of the boat on the first frame and looks at it', () => {
+    const cam = new ChaseCamera();
+    cam.update(DT, 40, 0, 30, 0); // bow along +X
+    const p = cam.camera.position;
+    expect(p.x).toBeLessThan(40 - 3); // astern
+    expect(p.z).toBeCloseTo(30, 6);
+    expect(p.y).toBeGreaterThan(0.6); // above the water
+    expect(missDistance(cam, new THREE.Vector3(40, 0, 30))).toBeLessThan(2);
+  });
+
+  it('follows the boat as it sails and turns, staying astern at the chase distance', () => {
+    const cam = new ChaseCamera();
+    cam.update(DT, 0, 0, 0, 0);
+    const start = cam.camera.position.distanceTo(new THREE.Vector3(0, 0, 0));
+
+    // Sail 20 units to +X: the camera trails and settles at the same distance.
+    run(cam, 4, 20, 0, 0, 0);
+    const boat = new THREE.Vector3(20, 0, 0);
+    expect(cam.camera.position.x).toBeLessThan(20);
+    expect(cam.camera.position.distanceTo(boat)).toBeCloseTo(start, 1);
+    expect(missDistance(cam, boat)).toBeLessThan(2);
+
+    // Turn to +Z (south on the map): the camera swings round astern, to -Z.
+    run(cam, 4, 20, 0, 0, Math.PI / 2);
+    expect(cam.camera.position.z).toBeLessThan(-3);
+    expect(Math.abs(cam.camera.position.x - 20)).toBeLessThan(0.5);
+    expect(missDistance(cam, boat)).toBeLessThan(2);
+  });
+
+  it('eases instead of snapping once it has a first frame', () => {
+    const cam = new ChaseCamera();
+    cam.update(DT, 0, 0, 0, 0);
+    const before = cam.camera.position.clone();
+    cam.update(DT, 10, 0, 0, 0);
+    const moved = cam.camera.position.distanceTo(before);
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThan(2); // one frame covers a fraction of the 10-unit jump
+    // A teleport jumps the camera right behind the boat instead.
+    cam.snapNextFrame();
+    cam.update(DT, 60, 0, 60, 0);
+    expect(cam.camera.position.distanceTo(new THREE.Vector3(60, 0, 60))).toBeLessThan(10);
+  });
+
+  it('keeps a flying kite in frame, then eases back without swinging toward the origin when it falls', () => {
+    const boat = new THREE.Vector3(50, 0, 40);
+    const kite = new THREE.Vector3(53, 4, 45);
+
+    // The same session twice: the kite falls in both, but one reports it at the
+    // origin when it goes inactive (as the snapshot does once the kite is down).
+    const fallsToOrigin = new ChaseCamera();
+    const keepsKite = new ChaseCamera();
+    for (const cam of [fallsToOrigin, keepsKite]) {
+      cam.update(DT, boat.x, boat.y, boat.z, 0);
+      cam.setSubject(kite.x, kite.y, kite.z, true);
+    }
+    run(fallsToOrigin, 3, boat.x, boat.y, boat.z, 0);
+    run(keepsKite, 3, boat.x, boat.y, boat.z, 0);
+    // With the kite up the camera has swung away from it (kite to +Z: camera to -Z) and backed off.
+    expect(fallsToOrigin.camera.position.z).toBeLessThan(boat.z - 0.5);
+
+    fallsToOrigin.setSubject(0, 0, 0, false);
+    keepsKite.setSubject(kite.x, kite.y, kite.z, false);
+    const toOrigin = new THREE.Vector3().sub(boat).setY(0).normalize();
+    const view = new THREE.Vector3();
+    for (let t = 0; t < 4; t += DT) {
+      fallsToOrigin.update(DT, boat.x, boat.y, boat.z, 0);
+      keepsKite.update(DT, boat.x, boat.y, boat.z, 0);
+      // The fading subject is the last kite position, not the origin.
+      expect(fallsToOrigin.camera.position.equals(keepsKite.camera.position)).toBe(true);
+      expect(fallsToOrigin.camera.quaternion.equals(keepsKite.camera.quaternion)).toBe(true);
+      // It keeps looking at the rider, and never toward the lake corner at (0, 0).
+      expect(missDistance(fallsToOrigin, boat)).toBeLessThan(5);
+      fallsToOrigin.camera.getWorldDirection(view).setY(0).normalize();
+      expect(view.dot(toOrigin)).toBeLessThan(0);
+    }
+    // Back to the plain astern view.
+    expect(fallsToOrigin.camera.position.x).toBeLessThan(boat.x - 3);
+    expect(Math.abs(fallsToOrigin.camera.position.z - boat.z)).toBeLessThan(0.5);
+  });
+});

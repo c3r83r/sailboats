@@ -25,6 +25,35 @@ export const LIGHTHOUSE_CHARACTERS: readonly LightCharacter[] = [
   { label: 'Fl(4) W 15s', period: 15, on: [[0, 0.5], [1.5, 2], [3, 3.5], [4.5, 5]] },
 ];
 
+/**
+ * Lateral marks at night (handbook p. 65): a red mark shows a rhythmic red
+ * light, a green mark a green one. Here both flash once every 4 s; each mark
+ * gets its own phase ({@link lateralMarkPhase}), so a row of marks along a
+ * fairway does not blink in step.
+ */
+export const LATERAL_RED_CHARACTER: LightCharacter = { label: 'Fl R 4s', period: 4, on: [[0, 0.5]] };
+export const LATERAL_GREEN_CHARACTER: LightCharacter = { label: 'Fl G 4s', period: 4, on: [[0, 0.5]] };
+
+/** Light character of a lateral mark: red (right-hand, red can) or green (left-hand, green cone). */
+export function lateralMarkCharacter(red: boolean): LightCharacter {
+  return red ? LATERAL_RED_CHARACTER : LATERAL_GREEN_CHARACTER;
+}
+
+/** Golden-ratio step: consecutive marks of a waterway land far apart in the cycle. */
+const GOLDEN = 0.6180339887;
+
+/**
+ * Time offset (s) into its cycle of the `index`-th mark of a waterway (marks
+ * carry no id of their own). Deterministic per lake and waterway, so the 2D
+ * and 3D views blink together, with neighbours well apart in the cycle.
+ */
+export function lateralMarkPhase(mapSeed: number, waterwayId: string, index: number, character: LightCharacter): number {
+  const base = (hashId(`${Number.isFinite(mapSeed) ? mapSeed : 0}:${waterwayId}`) % 1000) / 1000;
+  const k = Number.isFinite(index) ? index : 0;
+  const f = (base + k * GOLDEN) % 1;
+  return (f < 0 ? f + 1 : f) * character.period;
+}
+
 /** A lamp does not switch instantly: rise and afterglow (s). */
 const RAMP = 0.12;
 

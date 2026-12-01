@@ -358,6 +358,118 @@ export function vesselLayout2D(id: string | null | undefined): VesselLayout2D {
   return (id && (LAYOUTS as Record<string, VesselLayout2D>)[id]) || LAYOUTS.sloop;
 }
 
+// ---- navigation lights (night) ---------------------------------------------------
+
+/**
+ * Where a keelboat carries its navigation lights in the sprite frame (+x bow,
+ * +y starboard, sprite units), seen from above: the sidelights at the bow
+ * (green at +y, red mirrored to port), the stern light on the transom, and the
+ * mast that carries the masthead (engine) light and the all-round anchor light.
+ */
+export interface NavLightMount2D {
+  sideX: number;
+  sideY: number;
+  sternX: number;
+  mastX: number;
+}
+
+/** Keelboats and the dinghy carry lights; boards carry none (as in 3D). */
+const NAV_LIGHT_MOUNTS_2D: Readonly<Partial<Record<VesselClass, NavLightMount2D>>> = {
+  sloop: { sideX: 11, sideY: 4, sternX: -16.2, mastX: SLOOP_MAIN.mastX },
+  schooner: { sideX: SCH_L * 0.45, sideY: SCH_B * 0.72, sternX: SCH_STERN + 1, mastX: SCH_FORE_X },
+  omega: { sideX: OM_L * 0.45, sideY: OM_B * 0.7, sternX: OM_STERN + 0.8, mastX: OM_MAST_X },
+};
+
+/** Light positions of a vessel class, or null for one without lights (boards, unknown). */
+export function navLightMount2D(id: string | null | undefined): NavLightMount2D | null {
+  return (id && (NAV_LIGHT_MOUNTS_2D as Record<string, NavLightMount2D | undefined>)[id]) || null;
+}
+
+/** Boat state the lights depend on (a `BoatState` fits as is). */
+export interface NavLightState2D {
+  anchored?: boolean;
+  capsized?: boolean;
+  sunk?: boolean;
+  engineOn?: boolean;
+}
+
+/** Lamp colours (r, g, b), close to the 3D lamps. */
+export const NAV_LIGHT_RGB_2D = {
+  red: '255, 64, 48',
+  green: '64, 255, 128',
+  white: '255, 247, 228',
+} as const;
+
+/** Lights burn above this `lampsOn` (the same threshold as in 3D). */
+const NAV_LAMPS_MIN = 0.05;
+/** Lamp core radius: per sprite unit, clamped to a readable pixel range; glow radius as a multiple of it. */
+const NAV_CORE_UNITS = 1;
+const NAV_CORE_MIN_PX = 1.3;
+const NAV_CORE_MAX_PX = 3;
+const NAV_GLOW = 3.2;
+
+/**
+ * Navigation lights of one keelboat at night, seen from above (handbook pp.
+ * 81–85, as in 3D). Under way: red to port and green to starboard at the bow,
+ * the white stern light, and with the engine running the white masthead light;
+ * at anchor one white all-round light; capsized or sunk, and on the boards,
+ * nothing. Drawn additively in screen space after the night tint, so a boat
+ * out on a dark lake still shows as points of light: (`x`, `y`) is the boat's
+ * pivot on screen, `headingRad` its heading on screen, `scale` screen pixels
+ * per sprite unit, `lamps` the environment's `lampsOn` (by day nothing is drawn).
+ */
+export function drawNavLights2D(
+  ctx: CanvasRenderingContext2D,
+  vessel: string | null | undefined,
+  state: NavLightState2D,
+  x: number,
+  y: number,
+  headingRad: number,
+  scale: number,
+  lamps: number,
+): void {
+  const mount = navLightMount2D(vessel);
+  const night = Number.isFinite(lamps) ? lamps : 0;
+  if (!mount || night <= NAV_LAMPS_MIN || state.capsized || state.sunk || !Number.isFinite(headingRad)) {
+    return;
+  }
+  const k = Math.min(1, night * 1.25);
+  const sc = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const core = clamp(NAV_CORE_UNITS * sc, NAV_CORE_MIN_PX, NAV_CORE_MAX_PX);
+  const cos = Math.cos(headingRad) * sc;
+  const sin = Math.sin(headingRad) * sc;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  if (state.anchored) {
+    navLamp(ctx, x + mount.mastX * cos, y + mount.mastX * sin, NAV_LIGHT_RGB_2D.white, k, core);
+  } else {
+    // Local (lx, ly) -> screen: rotate by the heading, scale to pixels.
+    navLamp(ctx, x + mount.sideX * cos + mount.sideY * sin, y + mount.sideX * sin - mount.sideY * cos, NAV_LIGHT_RGB_2D.red, k, core);
+    navLamp(ctx, x + mount.sideX * cos - mount.sideY * sin, y + mount.sideX * sin + mount.sideY * cos, NAV_LIGHT_RGB_2D.green, k, core);
+    navLamp(ctx, x + mount.sternX * cos, y + mount.sternX * sin, NAV_LIGHT_RGB_2D.white, k, core);
+    if (state.engineOn) {
+      navLamp(ctx, x + mount.mastX * cos, y + mount.mastX * sin, NAV_LIGHT_RGB_2D.white, k, core);
+    }
+  }
+  ctx.restore();
+}
+
+// One lamp: a soft halo and a solid core, additive.
+function navLamp(ctx: CanvasRenderingContext2D, x: number, y: number, rgb: string, k: number, core: number): void {
+  const glowR = core * NAV_GLOW;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+  g.addColorStop(0, `rgba(${rgb}, ${0.6 * k})`);
+  g.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, glowR, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = `rgba(${rgb}, ${k})`;
+  ctx.beginPath();
+  ctx.arc(x, y, core, 0, TAU);
+  ctx.fill();
+}
+
 // ---- jumps (pure) ---------------------------------------------------------------
 
 /** Server jump heights are in metres; one world unit is about this many. */

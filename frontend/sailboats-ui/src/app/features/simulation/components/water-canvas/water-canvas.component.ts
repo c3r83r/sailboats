@@ -33,6 +33,7 @@ import { Weather2D } from '../../render/world2d/weather-2d';
 import { computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
 import {
   WorldView2D,
+  drawChannelMarkLights,
   drawChannelMarks,
   drawLagoonNames,
   drawLagoonRims,
@@ -53,6 +54,7 @@ import {
   createJumpLift2D,
   createVesselFrame2D,
   drawLandingSplash,
+  drawNavLights2D,
   jumpLift2D,
   landingSplashRadius,
   vesselLayout2D,
@@ -908,8 +910,14 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     if (map) {
       drawLighthouseLights(ctx, map.landmarks ?? [], view, env.lampsOn, map.seed);
     }
+    if (env.lampsOn > 0) {
+      for (const boat of this.boats) {
+        this.drawBoatLights(ctx, boat, lake, scale, env.lampsOn);
+      }
+    }
     if (map) {
       drawChannelMarks(ctx, map.waterways ?? [], view);
+      drawChannelMarkLights(ctx, map.waterways ?? [], view, env.lampsOn, map.seed);
     }
     this.drawBuoys(ctx, lake, scale);
     this.drawProjectiles(ctx, lake, scale);
@@ -1003,6 +1011,13 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
     });
+  }
+
+  // Navigation lights of the keelboats at night (red / green / white, anchor
+  // light), drawn over the night tint like the lighthouses.
+  private drawBoatLights(ctx: CanvasRenderingContext2D, boat: BoatState, lake: LakeRect, scale: number, lamps: number): void {
+    const { x, y, headingDeg } = this.boatScreen(boat, lake);
+    drawNavLights2D(ctx, vesselOf(boat.vessel).id, boat, x, y, deg2rad(headingDeg), scale, lamps);
   }
 
   // Badges, health bar and name: drawn after the night tint so they stay readable.

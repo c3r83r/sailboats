@@ -11,6 +11,8 @@ import {
   kiteOffset,
 } from '../sim-render-utils';
 import {
+  NAV_LIGHT_RGB_2D,
+  NavLightState2D,
   VesselFrame2D,
   Vessels2D,
   createRigPose2D,
@@ -18,6 +20,7 @@ import {
   createJumpLift2D,
   createVesselFrame2D,
   drawLandingSplash,
+  drawNavLights2D,
   jumpLift2D,
   kiteCanopyPoints,
   landingSplashRadius,
@@ -584,5 +587,129 @@ describe('keelboat outboard', () => {
     const aft = (xs: number[]) => Math.min(...xs.filter((x) => x < -17));
     expect(aft(full)).toBeLessThan(aft(idle));
     expect(wash(drawLog('sloop', false, true, 1)).filter((x) => x < -17)).toEqual([]);
+  });
+});
+
+describe('2D navigation lights at night (handbook pp. 81-85)', () => {
+  type Lamp = { rgb: string; x: number; y: number };
+
+  /** Records each lamp core: a solid-colour fill and the arc it filled. */
+  function lampCtx() {
+    const lamps: Lamp[] = [];
+    let arc = { x: 0, y: 0 };
+    const ctx: Record<string, unknown> = {
+      fillStyle: '',
+      globalCompositeOperation: 'source-over',
+      createRadialGradient: () => ({ addColorStop: () => undefined }),
+      arc: (x: number, y: number) => {
+        arc = { x, y };
+      },
+      fill: () => {
+        const f = ctx['fillStyle'];
+        if (typeof f === 'string') {
+          const m = /^rgba\((\d+, \d+, \d+),/.exec(f);
+          lamps.push({ rgb: m ? m[1] : f, x: arc.x, y: arc.y });
+        }
+      },
+    };
+    for (const m of ['save', 'restore', 'beginPath']) {
+      ctx[m] = () => undefined;
+    }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, lamps };
+  }
+
+  const BX = 300;
+  const BY = 200;
+  const draw = (vessel: VesselClass | string, state: NavLightState2D, lamps = 1, heading = 0) => {
+    const r = lampCtx();
+    drawNavLights2D(r.ctx, vessel, state, BX, BY, heading, 1.2, lamps);
+    return r.lamps;
+  };
+  const colours = (ls: Lamp[]) => ls.map((l) => l.rgb).sort();
+  const { red, green, white } = NAV_LIGHT_RGB_2D;
+
+  it('shows nothing by day, so the daytime look is unchanged', () => {
+    for (const vessel of ['sloop', 'schooner', 'omega'] as const) {
+      for (const lamps of [0, 0.03, Number.NaN]) {
+        expect(draw(vessel, {}, lamps)).toEqual([]);
+        expect(draw(vessel, { anchored: true, engineOn: true }, lamps)).toEqual([]);
+      }
+    }
+  });
+
+  it('under way: red to port and green to starboard at the bow, white astern', () => {
+    for (const vessel of ['sloop', 'schooner', 'omega'] as const) {
+      // Heading east (0): port is up the screen (-y), starboard down (+y).
+      const ls = draw(vessel, {});
+      expect(colours(ls)).toEqual([green, red, white].sort());
+      const r = ls.find((l) => l.rgb === red)!;
+      const g = ls.find((l) => l.rgb === green)!;
+      const w = ls.find((l) => l.rgb === white)!;
+      expect(r.y).toBeLessThan(BY);
+      expect(g.y).toBeGreaterThan(BY);
+      expect(r.x).toBeCloseTo(g.x, 9);
+      expect(r.x).toBeGreaterThan(BX); // forward
+      expect(w.x).toBeLessThan(BX); // stern
+      expect(w.y).toBeCloseTo(BY, 9);
+
+      // Heading south (+90 deg on screen): port is now to the east (+x).
+      const south = draw(vessel, {}, 1, Math.PI / 2);
+      expect(south.find((l) => l.rgb === red)!.x).toBeGreaterThan(BX);
+      expect(south.find((l) => l.rgb === green)!.x).toBeLessThan(BX);
+      expect(south.find((l) => l.rgb === white)!.y).toBeLessThan(BY);
+    }
+  });
+
+  it('adds the white masthead light only with the engine running', () => {
+    for (const vessel of ['sloop', 'schooner', 'omega'] as const) {
+      const ls = draw(vessel, { engineOn: true });
+      expect(colours(ls)).toEqual([green, red, white, white].sort());
+      const whites = ls.filter((l) => l.rgb === white);
+      // Masthead on the mast (forward of the stern light, on the centreline).
+      expect(Math.max(...whites.map((l) => l.x))).toBeGreaterThan(Math.min(...whites.map((l) => l.x)));
+      expect(whites.every((l) => Math.abs(l.y - BY) < 1e-9)).toBe(true);
+    }
+  });
+
+  it('shows one white all-round light at anchor, nothing capsized or sunk, nothing on boards', () => {
+    for (const vessel of ['sloop', 'schooner', 'omega'] as const) {
+      expect(colours(draw(vessel, { anchored: true }))).toEqual([white]);
+      expect(colours(draw(vessel, { anchored: true, engineOn: true }))).toEqual([white]);
+      expect(draw(vessel, { capsized: true })).toEqual([]);
+      expect(draw(vessel, { sunk: true, anchored: true })).toEqual([]);
+    }
+    for (const vessel of ['windsurf', 'kite', 'unknown']) {
+      expect(draw(vessel, {})).toEqual([]);
+      expect(draw(vessel, { anchored: true })).toEqual([]);
+    }
+  });
+
+  it('dims with the dusk and keeps the lamps a few pixels wide at any zoom', () => {
+    const alpha = (lamps: number) => {
+      const r = lampCtx();
+      const fills: string[] = [];
+      const ctx = r.ctx as unknown as Record<string, unknown>;
+      const fill = ctx['fill'] as () => void;
+      ctx['fill'] = () => {
+        if (typeof ctx['fillStyle'] === 'string') fills.push(ctx['fillStyle'] as string);
+        fill();
+      };
+      drawNavLights2D(r.ctx, 'sloop', {}, BX, BY, 0, 1.2, lamps);
+      return Number(/, ([\d.]+)\)$/.exec(fills[0])![1]);
+    };
+    expect(alpha(0.3)).toBeLessThan(alpha(1));
+    expect(alpha(1)).toBeLessThanOrEqual(1);
+
+    const radii: number[] = [];
+    for (const scale of [0.1, 1, 20]) {
+      const ctx: Record<string, unknown> = {
+        createRadialGradient: () => ({ addColorStop: () => undefined }),
+        arc: (_x: number, _y: number, rad: number) => radii.push(rad),
+      };
+      for (const m of ['save', 'restore', 'beginPath', 'fill']) ctx[m] = () => undefined;
+      drawNavLights2D(ctx as unknown as CanvasRenderingContext2D, 'sloop', {}, BX, BY, 0, scale, 1);
+    }
+    expect(Math.min(...radii)).toBeGreaterThanOrEqual(1.3);
+    expect(Math.max(...radii)).toBeLessThan(12);
   });
 });

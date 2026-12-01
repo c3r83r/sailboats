@@ -9,7 +9,7 @@ import { SLOOP_SAIL, SailShaper, createSailShape, makeDynamicLine, makeSailTextu
 import { BOAT_SCALE } from './scene-types';
 import { VesselKit, buildBroadside, identityMaterial, makeBurgeeGeometry } from './vessel-parts';
 
-// Hull (model units: +X bow, +Y up, +Z port); 2/3 of the yacht's length.
+// Hull (model units: +X bow, +Y up, +Z starboard); 2/3 of the yacht's length.
 const LENGTH = vesselModelLength('omega');
 const X_BOW = LENGTH * 0.55;
 const X_STERN = X_BOW - LENGTH;

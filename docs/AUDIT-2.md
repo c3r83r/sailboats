@@ -68,13 +68,13 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **Zwrot przez rufę z luźnym grotem** (s. 47–48).
 - [x] **Fale hamują zależnie od kursu** (s. 139).
 - [x] **Boje zdrowia nie mogą być zielone**, bo mylą się ze znakiem bocznym (s. 65); pomarańczowe z krzyżem.
-- [x] **Charakterystyki latarń** (s. 66): Fl/Fl(3)/Oc/Fl(4), w dzień nie świecą. Zostaje: rytmiczne światła
-  znaków bocznych nocą, stożek przy żaglach i silniku naraz, światła jednostek w 2D, stare komentarze
-  „+Z = lewa burta” w modelach 3D (w rzeczywistości +Z to prawa burta).
+- [x] **Charakterystyki latarń** (s. 66): Fl/Fl(3)/Oc/Fl(4), w dzień nie świecą. Zrobione też: rytmiczne
+  światła znaków bocznych nocą (Fl R/G 4s, 2D i 3D), światła jednostek w 2D, poprawione komentarze o burtach
+  w modelach 3D (+Z = prawa burta). Zostaje: czarny stożek przy płynięciu na żaglach i silniku naraz (s. 84).
 - [x] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
   `LakeWorld`~~ (zrobione), ~~niemonotoniczne `evaluateSail`~~ (zrobione).
-- [ ] **Testy:** ~~NaN/Inf w nowych polach sterowania dla każdej jednostki~~ i ~~reset stanu przy
-  zmianie jednostki~~ (`InputSanityTest`); zostaje spec `ChaseCamera`.
+- [x] **Testy:** NaN/Inf w nowych polach sterowania dla każdej jednostki i reset stanu przy zmianie
+  jednostki (`InputSanityTest`), spec `ChaseCamera` (kamera zostaje przy upadłym latawcu).
 
 ## Deski (ABC kitesurfingu)
 

@@ -17,7 +17,7 @@ import { VesselKit, buildBroadside, identityMaterial, makeBurgeeGeometry } from 
 export { BoatVisual, createRigParams } from './boat-visual';
 export type { RigParams } from './boat-visual';
 
-// Hull lines (local units: +X = bow, +Y = up, +Z = port).
+// Hull lines (local units: +X = bow, +Y = up, +Z = starboard).
 const STATIONS = 20; // stations along the length
 const SECTION_POINTS = 13; // points across each U-shaped section
 const X_STERN = -1.2;
@@ -279,7 +279,7 @@ class SloopKit implements VesselKit {
     this.furlQuaternion.setFromUnitVectors(Y_AXIS, furlDir.normalize());
 
     this.sheetMat = res.mat(new THREE.LineBasicMaterial({ color: 0x2b2317 }));
-    // Small outboard on the transom, to port of the centreline.
+    // Small outboard on the transom, to starboard of the centreline (+Z).
     this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.3, z: 0.2, scale: 1 });
   }
 
@@ -423,7 +423,7 @@ class SloopKit implements VesselKit {
       const by = bottomY(t);
       const ring: THREE.Vector3[] = [];
       for (let j = 0; j < nSec; j++) {
-        const s = j / (nSec - 1); // 0 = port deck edge, 0.5 = keel, 1 = stbd deck edge
+        const s = j / (nSec - 1); // 0 = starboard deck edge (+Z), 0.5 = keel, 1 = port deck edge
         ring.push(new THREE.Vector3(x, dy - (dy - by) * Math.pow(Math.sin(Math.PI * s), 1.25), hb * Math.cos(Math.PI * s)));
       }
       rings.push(ring);

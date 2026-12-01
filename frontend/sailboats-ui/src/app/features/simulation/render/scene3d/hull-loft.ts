@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-/** Hull lines in model units (+X bow, +Y up, +Z port); t runs 0 stern .. 1 bow. */
+/** Hull lines in model units (+X bow, +Y up, +Z starboard); t runs 0 stern .. 1 bow. */
 export interface HullLines {
   xStern: number;
   xBow: number;
@@ -15,7 +15,7 @@ export interface HullLines {
 }
 
 export interface LoftedHull {
-  /** Station rings, port deck edge (j = 0) through the keel to the starboard deck edge. */
+  /** Station rings, starboard deck edge (j = 0, +Z) through the keel to the port deck edge. */
   rings: THREE.Vector3[][];
   shell: THREE.BufferGeometry;
   xAt(t: number): number;
@@ -117,14 +117,14 @@ export function deckGeometry(rings: THREE.Vector3[][], open: (x: number) => bool
   return geo;
 }
 
-/** A smooth tube along one deck edge (j = 0 port, last = starboard), lifted by `lift`. */
+/** A smooth tube along one deck edge (j = 0 starboard, last = port), lifted by `lift`. */
 export function gunwaleCurve(rings: THREE.Vector3[][], side: number, lift: number): THREE.CatmullRomCurve3 {
   return new THREE.CatmullRomCurve3(rings.map((r) => r[side].clone().setY(r[side].y + lift)));
 }
 
 /**
  * Half-width of the hull interior at height `y` for one station ring (where the
- * port half of the section crosses that height), for floorboards and thwarts.
+ * starboard half of the section crosses that height), for floorboards and thwarts.
  */
 export function interiorHalfWidth(ring: THREE.Vector3[], y: number): number {
   const mid = (ring.length - 1) >> 1;

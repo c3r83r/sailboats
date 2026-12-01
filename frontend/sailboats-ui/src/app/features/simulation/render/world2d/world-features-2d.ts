@@ -6,7 +6,7 @@
 
 import { Lagoon, Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
-import { lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
+import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
 import { isRedCan } from '../sim-render-utils';
 import { TownHouse, TownLayout } from '../town-layout';
 
@@ -35,6 +35,10 @@ const RED_MARK = '#d63a2f';
 const RED_MARK_EDGE = '#5a1410';
 const GREEN_MARK = '#2ea052';
 const GREEN_MARK_EDGE = '#0f3d20';
+/** Lateral mark lamps at night: glow radius (share of the mark's radius) and colours (r, g, b). */
+const MARK_GLOW = 2.4;
+const MARK_LIGHT_RED = '255, 72, 52';
+const MARK_LIGHT_GREEN = '72, 255, 132';
 const PIER_WOOD = '#8a6a44';
 const PIER_EDGE = '#4e3a22';
 const ROOF_OVERHANG = 0.04;
@@ -151,6 +155,58 @@ function drawMark(ctx: CanvasRenderingContext2D, m: WaterwayMark, x: number, y: 
   }
   ctx.fill();
   ctx.stroke();
+}
+
+/**
+ * Lateral mark lights at night (handbook p. 65): a small red glow on each red
+ * can and a green one on each green cone, flashing their character (Fl R 4s /
+ * Fl G 4s, see `light-character.ts`, the same as in 3D) each with its own
+ * phase. `night` (0..1) is the environment's `lampsOn`; by day nothing is
+ * drawn. Draw after {@link drawChannelMarks}: the lamp sits on top of the mark.
+ */
+export function drawChannelMarkLights(
+  ctx: CanvasRenderingContext2D,
+  waterways: readonly Waterway[],
+  v: WorldView2D,
+  night: number,
+  mapSeed = 0,
+): void {
+  const n = Math.max(0, Math.min(1, Number.isFinite(night) ? night : 0));
+  if (n <= LIGHTS_ON || !waterways.length) {
+    return;
+  }
+  const r = Math.max(MARK_MIN_PX, MARK_RADIUS * v.ppu);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const w of waterways) {
+    const marks = w.marks ?? [];
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      if (!onScreen(v, m.x, m.y, MARK_RADIUS, r * MARK_GLOW * 2)) {
+        continue;
+      }
+      const red = isRedCan(m);
+      const character = lateralMarkCharacter(red);
+      const on = lightIntensity(character, v.time, lateralMarkPhase(mapSeed, w.id, i, character));
+      if (on <= 0.02) {
+        continue; // dark between the flashes
+      }
+      const k = n * on;
+      const rgb = red ? MARK_LIGHT_RED : MARK_LIGHT_GREEN;
+      const x = sx(v, m.x);
+      const y = sy(v, m.y);
+      const glowR = r * MARK_GLOW * (0.7 + 0.3 * n);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+      glow.addColorStop(0, `rgba(255, 255, 255, ${0.9 * k})`);
+      glow.addColorStop(0.22, `rgba(${rgb}, ${0.85 * k})`);
+      glow.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 const shadeCache = new Map<string, { light: string; dark: string; ridge: string }>();

@@ -43,7 +43,7 @@ export interface RigParams {
   jibLuff: boolean;
   /** Side the jib is sheeted to (+1 / -1). */
   jibSide: number;
-  /** Leeward side (+1 = port / +Z, -1 = starboard). */
+  /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
   lee: number;
   gust: number;
   /** 0.35 close-hauled .. 1.2 dead run: how full the sails are cut. */
@@ -54,9 +54,9 @@ export interface RigParams {
   sparsHidden: boolean;
   t: number;
   dt: number;
-  /** Smoothed heel (rad, + = toward port / +Z). */
+  /** Smoothed heel (rad, + = toward starboard / +Z). */
   heelRad: number;
-  /** Direction the wind blows TOWARD, relative to the bow (rad, + toward port / +Z). */
+  /** Direction the wind blows TOWARD, relative to the bow (rad, + toward starboard / +Z). */
   windLocal: number;
   /** The main rig (board sail, kite) is dropped: deploy ~0 or the helm says down. */
   mainDown: boolean;

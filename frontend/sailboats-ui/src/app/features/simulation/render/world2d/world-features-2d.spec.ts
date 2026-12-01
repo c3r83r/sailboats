@@ -1,6 +1,6 @@
 import { Landmark, Waterway } from '../../../../store/simulation/simulation.models';
-import { lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
-import { WorldView2D, drawChannelMarks, drawLighthouseCharacters, drawLighthouseLights } from './world-features-2d';
+import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
+import { WorldView2D, drawChannelMarkLights, drawChannelMarks, drawLighthouseCharacters, drawLighthouseLights } from './world-features-2d';
 
 /** A 2D context that records the fill colour of every fill() and every fillText(). */
 function recordingCtx() {
@@ -92,5 +92,80 @@ describe('2D lateral marks (Polish inland system)', () => {
     expect(fills.length).toBe(4);
     expect(fills[1]).toBe('#d63a2f');
     expect(fills[3]).toBe('#2ea052');
+  });
+});
+
+describe('2D lateral mark lights at night (handbook p. 65)', () => {
+  const way: Waterway = {
+    id: 'w-3',
+    from: 'a',
+    to: 'b',
+    points: [
+      { x: 5, y: 10 },
+      { x: 5, y: 2 },
+    ],
+    marks: [
+      { x: 5.6, y: 6, side: 'starboard' },
+      { x: 4.4, y: 6, side: 'port' },
+    ],
+  };
+
+  /** Records each glow: its centre and the colours of its gradient stops. */
+  function glowCtx() {
+    const glows: { x: number; colors: string[] }[] = [];
+    const ctx: Record<string, unknown> = {
+      fillStyle: '',
+      globalCompositeOperation: 'source-over',
+      createRadialGradient: (x: number) => {
+        const g = { x, colors: [] as string[], addColorStop: (_: number, c: string) => g.colors.push(c) };
+        return g;
+      },
+      fill: () => glows.push(ctx['fillStyle'] as { x: number; colors: string[] }),
+    };
+    for (const m of ['save', 'restore', 'beginPath', 'arc', 'closePath']) {
+      ctx[m] = () => undefined;
+    }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, glows };
+  }
+
+  it('stays dark by day', () => {
+    for (const t of [0, 0.2, 1, 2.5, 3.9]) {
+      for (const night of [0, 0.02]) {
+        const { ctx, glows } = glowCtx();
+        drawChannelMarkLights(ctx, [way], view(t), night, SEED);
+        expect(glows.length).toBe(0);
+      }
+    }
+  });
+
+  it('flashes red over the red can and green over the green cone, each by its own phase', () => {
+    const v = view(0);
+    let red = 0;
+    let green = 0;
+    for (let t = 0; t < 4; t += 0.05) {
+      const { ctx, glows } = glowCtx();
+      drawChannelMarkLights(ctx, [way], view(t), 1, SEED);
+      way.marks.forEach((m, i) => {
+        const c = lateralMarkCharacter(m.side === 'starboard');
+        const on = lightIntensity(c, t, lateralMarkPhase(SEED, way.id, i, c)) > 0.02;
+        const glow = glows.find((g) => Math.abs(g.x - m.x * v.ppu) < 1e-6);
+        expect(!!glow).toBe(on);
+        if (glow) {
+          const tint = glow.colors[1];
+          if (m.side === 'starboard') {
+            expect(tint.startsWith('rgba(255, 72, 52')).toBe(true);
+            red++;
+          } else {
+            expect(tint.startsWith('rgba(72, 255, 132')).toBe(true);
+            green++;
+          }
+        }
+      });
+    }
+    // One short flash per 4 s cycle each.
+    expect(red).toBeGreaterThan(0);
+    expect(green).toBeGreaterThan(0);
+    expect(red).toBeLessThan(40);
+    expect(green).toBeLessThan(40);
   });
 });

@@ -66,7 +66,7 @@ export function buildBroadside(
     grp.add(gun);
   };
   // Seated inboard so the barrel lies across the side deck and only its muzzle
-  // clears the rail. port (+z) / starboard (-z).
+  // clears the rail. starboard (+z) / port (-z).
   for (const t of ts) {
     const x = xAt(t);
     const inboard = beam(t) - (barrelLen - protrude);

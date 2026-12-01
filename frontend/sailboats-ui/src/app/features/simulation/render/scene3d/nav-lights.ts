@@ -191,8 +191,8 @@ function show(sprite: THREE.Sprite, on: boolean, k: number): void {
   }
 }
 
-// A point of light: a hot white core with a soft halo (tinted by the material colour).
-function makeLampTexture(): THREE.CanvasTexture {
+/** A point of light: a hot white core with a soft halo (tinted by the material colour). Also used by the lateral marks. */
+export function makeLampTexture(): THREE.CanvasTexture {
   const size = 64;
   const c = document.createElement('canvas');
   c.width = size;

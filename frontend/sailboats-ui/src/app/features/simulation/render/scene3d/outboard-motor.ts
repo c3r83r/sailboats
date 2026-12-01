@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RigParams } from './boat-visual';
 import { ModelResources } from './model-resources';
 
-/** Where a class carries its outboard (model units, boat body space: +X bow, +Y up, +Z port). */
+/** Where a class carries its outboard (model units, boat body space: +X bow, +Y up, +Z starboard). */
 export interface OutboardMount {
   /** Transom bracket (the tilt hinge). */
   x: number;
