@@ -205,6 +205,7 @@
     <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-szot &middot; pędnik położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <div class="kbd-help" *ngIf="boardKind === 'kite'">
     <span><b>A</b>/<b>D</b> krawędź deski (skręt)</span>
@@ -214,6 +215,7 @@
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie</span>
     <span>latawiec położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <div class="kbd-help" *ngIf="vessel.motor">
     <span><b>W</b> gaz (trzymaj) &middot; <b>S</b> hamulec, potem wsteczny</span>
@@ -221,6 +223,7 @@
     <span><b>K</b> kotwica (gaz ją podnosi) &middot; na kotwicy przy nabrzeżu: naprawa</span>
     <span>płytkie zanurzenie: wpływa do lagun &middot; na fali zwalnia</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <div class="kbd-help" *ngIf="!boardKind && !vessel.motor">
     <span><b>A</b>/<b>D</b> ster</span>
@@ -230,7 +233,13 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
     <span><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
+  <!-- Player marks: the same keys on every vessel; the mouse only in 2D. -->
+  <ng-template #markKeys>
+    <span><b>B</b> boja prywatna &middot; <b>Shift+B</b> boja wspólna (I–III) &middot; <b>N</b> usuń najbliższą swoją &middot; <b>Shift+N</b> usuń prywatne</span>
+    <span *ngIf="viewMode === '2d'"><b>klik</b> / <b>Shift+klik</b> na wodzie: boja prywatna / wspólna &middot; <b>prawy klik</b> na swojej: usuń</span>
+  </ng-template>
 
   <section class="content" [class.fullscreen]="fullscreen">
     <aside class="info-panel">
@@ -294,7 +303,11 @@
         [mainState]="mainState"
         [jibState]="jibState"
         [heel]="heel"
-        [keyboardEnabled]="keyboardEnabled">
+        [keyboardEnabled]="keyboardEnabled"
+        [sharedMarks]="(sharedMarks$ | async) ?? []"
+        [myMarks]="(myMarks$ | async) ?? []"
+        (placeMark)="onPlaceMark($event)"
+        (removeMark)="onRemoveMark($event)">
       </app-water-canvas>
       @if (viewMode === '3d') {
         <!-- three.js is lazy-loaded: players who stay in 2D never download it. -->
@@ -320,6 +333,8 @@
             [mainState]="mainState"
             [jibState]="jibState"
             [keyboardEnabled]="keyboardEnabled"
+            [sharedMarks]="(sharedMarks$ | async) ?? []"
+            [myMarks]="(myMarks$ | async) ?? []"
             (webglUnavailable)="onWebglUnavailable()"
             (qualityFallback)="onQualityFallback($event)">
           </app-scene-3d>

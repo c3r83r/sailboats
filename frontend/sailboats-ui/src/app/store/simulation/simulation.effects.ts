@@ -71,5 +71,32 @@ export class SimulationEffects {
     { dispatch: false },
   );
 
+  placeMark$ = createEffect(
+    () =>
+      this.actions$.pipe(
+        ofType(SimulationActions.placeMark),
+        tap(({ shared, x, y }) => this.simulationWsService.sendPlaceMark(shared, x, y)),
+      ),
+    { dispatch: false },
+  );
+
+  removeMark$ = createEffect(
+    () =>
+      this.actions$.pipe(
+        ofType(SimulationActions.removeMark),
+        tap(({ id }) => this.simulationWsService.sendRemoveMark(id)),
+      ),
+    { dispatch: false },
+  );
+
+  clearMarks$ = createEffect(
+    () =>
+      this.actions$.pipe(
+        ofType(SimulationActions.clearMarks),
+        tap(({ shared }) => this.simulationWsService.sendClearMarks(shared)),
+      ),
+    { dispatch: false },
+  );
+
   constructor(private actions$: Actions, private simulationWsService: SimulationWsService) {}
 }

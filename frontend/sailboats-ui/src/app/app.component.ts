@@ -7,7 +7,7 @@ import { RouterLink } from '@angular/router';
 import { Store } from '@ngrx/store';
 import { combineLatest } from 'rxjs';
 import { ControlPanelComponent } from './features/simulation/components/control-panel/control-panel.component';
-import { WaterCanvasComponent } from './features/simulation/components/water-canvas/water-canvas.component';
+import { MarkPlacement, WaterCanvasComponent } from './features/simulation/components/water-canvas/water-canvas.component';
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
 import { LoginComponent } from './features/auth/login.component';
@@ -47,6 +47,8 @@ import {
 } from './features/simulation/helm/board-helm';
 import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
+import { markCommand, markKeyAction } from './features/simulation/marks/mark-keys';
+import { visibleMarks } from './features/simulation/marks/player-marks';
 import { clamp, deg2rad } from './features/simulation/shared/sim-math';
 import { AuthService } from './core/services/auth.service';
 import { PublicStatsService } from './core/services/public-stats.service';
@@ -70,6 +72,8 @@ import {
   selectLightning,
   selectWeatherReceivedAt,
   selectServerTime,
+  selectSharedMarks,
+  selectMyMarks,
 } from './store/simulation/simulation.selectors';
 import {
   BoatState,
@@ -78,6 +82,7 @@ import {
   HelmControlState,
   LakeSize,
   LakeSummary,
+  Mark,
   VesselClass,
   WeatherPace,
   WeatherRegime,
@@ -246,11 +251,18 @@ export class AppComponent implements OnInit, OnDestroy {
   lightning$ = this.store.select(selectLightning);
   weatherReceivedAt$ = this.store.select(selectWeatherReceivedAt);
   serverTime$ = this.store.select(selectServerTime);
+  sharedMarks$ = this.store.select(selectSharedMarks);
+  myMarks$ = this.store.select(selectMyMarks);
+  // Every mark the player sees (N looks for the nearest own one).
+  private marks: Mark[] = [];
 
   // Persistent side the jib is poled out to on a run (-1/+1), 0 = self-tacking.
   private jibWing = 0;
   private playerHeading = 90;
   private playerSpeed = 0;
+  // Where the player's boat is (last snapshot; NaN before it appears).
+  private playerX = NaN;
+  private playerY = NaN;
   // True wind at the player's boat (gusts, storm outflow, island shelter).
   playerWindDir: number | null = null;
   playerWindKnots: number | null = null;
@@ -467,6 +479,10 @@ export class AppComponent implements OnInit, OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(([boats, playerBoatId]) => this.onSnapshot(boats, playerBoatId));
 
+    combineLatest([this.sharedMarks$, this.myMarks$])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([shared, mine]) => (this.marks = visibleMarks(shared, mine)));
+
     this.ws
       .status$()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -508,6 +524,8 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     this.playerHeading = player.heading;
     this.playerSpeed = player.speed;
+    this.playerX = player.x;
+    this.playerY = player.y;
     this.playerHealth = player.health ?? 100;
     this.playerRepairing = player.repairing ?? false;
     this.playerKiteUp = player.kiteUp ?? true;
@@ -600,6 +618,17 @@ export class AppComponent implements OnInit, OnDestroy {
         this.chargingSide = side;
         this.chargeStart = performance.now();
         this.chargeLevel = 0;
+      }
+      return;
+    }
+
+    // Marks, on every vessel: B / Shift+B drop one over the side, N removes our
+    // nearest one, Shift+N all our private ones. Once per press, not per repeat.
+    const markAction = markKeyAction(key, event.shiftKey || this.pressed.has('shift'));
+    if (markAction) {
+      const command = event.repeat ? null : markCommand(markAction, this.marks, this.playerBoatId, this.playerX, this.playerY);
+      if (command) {
+        this.store.dispatch(command);
       }
       return;
     }
@@ -757,6 +786,18 @@ export class AppComponent implements OnInit, OnDestroy {
       default:
         return null;
     }
+  }
+
+  // ---- Marks (2D map clicks) ----------------------------------------------------
+
+  /** A click on the 2D map: drop a mark there (Shift: a shared one). */
+  onPlaceMark(placement: MarkPlacement): void {
+    this.store.dispatch(SimulationActions.placeMark({ shared: placement.shared, x: placement.x, y: placement.y }));
+  }
+
+  /** A right click on one of our own marks on the 2D map. */
+  onRemoveMark(id: string): void {
+    this.store.dispatch(SimulationActions.removeMark({ id }));
   }
 
   private fireSalvo(): void {

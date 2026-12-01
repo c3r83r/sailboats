@@ -2,10 +2,12 @@ import {
   AfterViewInit,
   Component,
   ElementRef,
+  EventEmitter,
   Input,
   NgZone,
   OnChanges,
   OnDestroy,
+  Output,
   SimpleChanges,
   ViewChild,
   inject,
@@ -18,6 +20,7 @@ import {
   Island,
   Lagoon,
   LightningStrike,
+  Mark,
   Projectile,
   SailControl,
   VesselClass,
@@ -25,6 +28,9 @@ import {
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
 import { vesselOf } from '../../vessels/vessel-catalog';
+import { visibleMarks } from '../../marks/player-marks';
+import { drawPlayerMarkLights, drawPlayerMarks, pickOwnMark, screenToWorld } from '../../render/world2d/marks-2d';
+import { CLICK_SLOP_PX, ClickOrDrag, DelayedClicks, TAP_SLOP_PX } from './map-gestures';
 import { BoatInterpolator } from '../../render/boat-interpolator';
 import { TerrainField, terrainWindFactor } from '../../render/terrain-field';
 import { TownLayout, buildTownLayouts } from '../../render/town-layout';
@@ -87,6 +93,12 @@ type WakePoint = { x: number; y: number; born: number; life: number; planing: bo
 type WakeTrail = { points: WakePoint[]; width: number };
 /** A landing splash ring on the water (world position, ms timestamp, radius in world units). */
 type Splash = { x: number; y: number; born: number; radius: number };
+/** A mark to drop at a world point (left click, Shift = shared). */
+export interface MarkPlacement {
+  shared: boolean;
+  x: number;
+  y: number;
+}
 
 /** Everything needed to draw one hull + rig in the boat's local frame. */
 interface BoatDrawSpec {
@@ -171,6 +183,11 @@ const JUMP_RISE_RATE = 10;
 const JUMP_FALL_RATE = 18;
 const MAX_SPLASHES = 16;
 const NO_LAGOONS: readonly Lagoon[] = [];
+/**
+ * A click places its mark this much later (ms): long enough for the second
+ * click of a double-click (which recentres the view) to cancel it.
+ */
+const PLACE_DELAY_MS = 300;
 
 /** `value` when it is a finite number, else `fallback` (server fields may be missing). */
 function finiteOr(value: unknown, fallback: number): number {
@@ -185,6 +202,9 @@ const FALLBACK_LAND = '#86a860';
  * Flat top-down (2.5D) canvas view of the simulation. Boats are drawn at
  * interpolated poses (shared {@link BoatInterpolator}), the camera follows the
  * player and can be dragged / panned with the arrows (C returns to following).
+ * A click on the water drops a mark there (Shift+click: a shared one), a right
+ * click on one of the player's own marks removes it ({@link placeMark},
+ * {@link removeMark}).
  *
  * The render loop and all DOM listeners run outside the Angular zone, so frames
  * and mouse moves never trigger change detection.
@@ -262,6 +282,13 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() lightning: LightningStrike[] = [];
   /** Detail level (rain particles, splashes). */
   @Input() quality: GraphicsQuality = 'high';
+  /** Player marks: everyone's shared ones and the player's own private ones. */
+  @Input() sharedMarks: Mark[] = [];
+  @Input() myMarks: Mark[] = [];
+  /** A click on the water: drop a mark there (world coordinates). */
+  @Output() readonly placeMark = new EventEmitter<MarkPlacement>();
+  /** A right click on one of the player's own marks: its id. */
+  @Output() readonly removeMark = new EventEmitter<string>();
   @ViewChild('canvas') canvasRef?: ElementRef<HTMLCanvasElement>;
 
   private readonly zone = inject(NgZone);
@@ -320,6 +347,14 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private dragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  // Mouse on the map: the press in progress (a click until it moves), and the
+  // clicks waiting out the double-click window before their marks are dropped.
+  private readonly gesture = new ClickOrDrag();
+  private readonly placements = new DelayedClicks<MarkPlacement>(PLACE_DELAY_MS, (items) =>
+    this.zone.run(() => items.forEach((p) => this.placeMark.emit(p))),
+  );
+  /** Every mark the player sees (shared first, private on top). */
+  private marks: Mark[] = [];
   // Arrow-key pan direction (-1/0/+1 per axis) while held.
   private panX = 0;
   private panY = 0;
@@ -357,6 +392,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       canvas.addEventListener('pointerleave', this.onPointerUp);
       canvas.addEventListener('pointercancel', this.onPointerUp);
       canvas.addEventListener('dblclick', this.onDoubleClick);
+      canvas.addEventListener('contextmenu', this.onContextMenu);
       window.addEventListener('keydown', this.onPanKeyDown);
       window.addEventListener('keyup', this.onPanKeyUp);
       window.addEventListener('blur', this.onBlur);
@@ -375,6 +411,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     if (changes['map']) {
       this.syncMap();
+    }
+    if (changes['sharedMarks'] || changes['myMarks']) {
+      this.marks = visibleMarks(this.sharedMarks ?? [], this.myMarks ?? []);
     }
     // Joining another lake (new world size, new island set or map, or a new
     // boat id): drop any free look and follow the boat again.
@@ -412,7 +451,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       canvas.removeEventListener('pointerleave', this.onPointerUp);
       canvas.removeEventListener('pointercancel', this.onPointerUp);
       canvas.removeEventListener('dblclick', this.onDoubleClick);
+      canvas.removeEventListener('contextmenu', this.onContextMenu);
     }
+    this.placements.cancel();
     window.removeEventListener('keydown', this.onPanKeyDown);
     window.removeEventListener('keyup', this.onPanKeyUp);
     window.removeEventListener('blur', this.onBlur);
@@ -473,17 +514,27 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     this.clampCamera();
   };
 
+  // A press is a click until the pointer moves: only a drag leaves follow mode
+  // and pans the map, so a click that drops a mark keeps the camera on the boat.
   private readonly onPointerDown = (event: PointerEvent): void => {
     this.setDragging(true);
     this.lastPointerX = event.clientX;
     this.lastPointerY = event.clientY;
-    this.enterFreeLook();
+    const slop = event.pointerType === 'touch' ? TAP_SLOP_PX : CLICK_SLOP_PX;
+    this.gesture.down(event.clientX, event.clientY, event.button, event.shiftKey, slop);
     (event.target as Element | null)?.setPointerCapture?.(event.pointerId);
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.dragging) {
       return;
+    }
+    const wasDrag = this.gesture.dragging;
+    if (!this.gesture.move(event.clientX, event.clientY)) {
+      return; // still a click
+    }
+    if (!wasDrag) {
+      this.enterFreeLook();
     }
     const ppu = this.pixelsPerUnit(this.cssWidth);
     // Grab-and-pull: dragging right shifts the view right (camera moves left).
@@ -494,15 +545,65 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     this.clampCamera();
   };
 
-  private readonly onPointerUp = (): void => {
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    const click = this.gesture.up(event.shiftKey);
     this.setDragging(false);
+    if (click && event.type === 'pointerup') {
+      this.onMapClick(event.clientX, event.clientY, click.button, click.shift);
+    }
   };
 
-  // Double-click: snap back to following the player at the default zoom.
+  // Double-click: snap back to following the player at the default zoom (its
+  // clicks drop no marks).
   private readonly onDoubleClick = (): void => {
+    this.placements.cancel();
     this.followMode = true;
     this.zoom = clamp(1, this.minZoom(), MAX_ZOOM);
   };
+
+  // The right button removes marks here: no browser menu over the map.
+  private readonly onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+  };
+
+  // ---- player marks -----------------------------------------------------------
+
+  // A click on the map: left drops a mark on the water (Shift: a shared one),
+  // right removes the player's own mark under the pointer.
+  private onMapClick(clientX: number, clientY: number, button: number, shift: boolean): void {
+    const canvas = this.canvasRef?.nativeElement;
+    if (!canvas || this.cssWidth === 0 || !(this.worldWidth > 0)) {
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) {
+      return; // released off the canvas
+    }
+    const view = this.viewNow();
+    if (button === 2) {
+      const mark = pickOwnMark(this.marks, this.playerBoatId, view, sx, sy);
+      if (mark) {
+        this.zone.run(() => this.removeMark.emit(mark.id));
+      }
+      return;
+    }
+    if (button !== 0) {
+      return;
+    }
+    const p = screenToWorld(view, sx, sy);
+    if (!(p.x >= 0 && p.y >= 0 && p.x <= this.worldWidth && p.y <= this.worldHeight)) {
+      return; // off the lake (the server checks the water itself)
+    }
+    this.placements.push({ shared: shift, x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 });
+  }
+
+  /** World -> screen mapping of the frame about to be drawn (what the player sees). */
+  private viewNow(): { ox: number; oy: number; ppu: number } {
+    const lake = this.getLakeRect(this.cssWidth, this.cssHeight);
+    return { ox: lake.x, oy: lake.y, ppu: lake.width / this.worldWidth };
+  }
 
   // Arrow keys pan the free-look camera (in addition to click-drag); C returns
   // to following the boat. Ignored while typing or when the view is disabled.
@@ -536,6 +637,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly onBlur = (): void => {
     this.panX = 0;
     this.panY = 0;
+    this.gesture.reset();
     this.setDragging(false);
   };
 
@@ -924,6 +1026,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       drawChannelMarks(ctx, map.waterways ?? [], view);
       drawChannelMarkLights(ctx, map.waterways ?? [], view, env.lampsOn, map.seed);
     }
+    drawPlayerMarkLights(ctx, this.marks, view, env.lampsOn);
+    drawPlayerMarks(ctx, this.marks, view);
     this.drawBuoys(ctx, lake, scale);
     this.drawProjectiles(ctx, lake, scale);
     drawPortNames(ctx, this.towns, view);
