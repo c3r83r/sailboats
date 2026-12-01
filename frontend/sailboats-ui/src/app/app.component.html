@@ -81,6 +81,41 @@
     </div>
   </div>
 
+  @if (showVesselPicker) {
+    <div class="lake-browser">
+      <div class="browser-card vessel-card">
+        <div class="browser-head">
+          <h2>Wybierz jednostkę</h2>
+          <button type="button" class="browser-close" (click)="closeVesselPicker()">✕</button>
+        </div>
+        @if (vesselLockMs > 0) {
+          <p class="vessel-lock">⚔ Jesteś w walce — zmiana jednostki możliwa za {{ (vesselLockMs / 1000) | number: '1.0-0' }} s.</p>
+        }
+        <div class="vessel-grid">
+          @for (v of vesselOptions; track v.id) {
+            <button type="button" class="vessel-option" [class.current]="v.id === playerVessel"
+              [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+              <span class="vo-name">{{ v.name }}</span>
+              <span class="vo-desc">{{ v.description }}</span>
+              <span class="vo-stats">
+                <span>Prędkość <i *ngFor="let d of statDots(v.stats.speed)" [class.on]="d"></i></span>
+                <span>Zwrotność <i *ngFor="let d of statDots(v.stats.agility)" [class.on]="d"></i></span>
+                <span>Wytrzymałość <i *ngFor="let d of statDots(v.stats.toughness)" [class.on]="d"></i></span>
+                <span>Uzbrojenie <i *ngFor="let d of statDots(v.stats.firepower)" [class.on]="d"></i></span>
+              </span>
+              <span class="vo-meta">
+                {{ v.gunsPerSide ? v.gunsPerSide + ' dział. na burtę' : 'bez dział' }}
+                @if (v.minWindKnots) { · od {{ v.minWindKnots }} kn wiatru }
+                @if (v.planingKnots) { · ślizg od {{ v.planingKnots }} kn }
+              </span>
+            </button>
+          }
+        </div>
+        <p class="create-hint">Nowa jednostka startuje przy porcie z pełnym kadłubem. Wybór zapamiętujemy w tej przeglądarce.</p>
+      </div>
+    </div>
+  }
+
   <header>
     <div class="brand">
       <h1>Sailboats</h1>
@@ -88,13 +123,36 @@
     </div>
     <a routerLink="/about" class="about-link">O projekcie</a>
     <a routerLink="/privacy" class="about-link">Prywatność</a>
-    <select
-      class="quality-select"
-      aria-label="Jakość grafiki"
-      [ngModel]="graphicsQuality"
-      (ngModelChange)="setGraphicsQuality($event)">
-      <option *ngFor="let q of qualityOptions" [ngValue]="q.value">{{ q.label }}</option>
-    </select>
+    <div class="settings">
+      <button type="button" class="settings-btn" (click)="toggleSettings()" [class.open]="showSettings"
+        aria-label="Ustawienia grafiki" title="Ustawienia grafiki">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+        <span>Grafika: {{ graphicsQuality === 'low' ? 'niska' : graphicsQuality === 'medium' ? 'średnia' : 'wysoka' }}</span>
+      </button>
+      @if (showSettings) {
+        <div class="settings-pop" role="dialog" aria-label="Jakość grafiki">
+          <h3>Jakość grafiki</h3>
+          <div class="quality-seg" role="radiogroup">
+            @for (q of qualityOptions; track q.value) {
+              <button type="button" role="radio" [attr.aria-checked]="graphicsQuality === q.value"
+                [class.active]="graphicsQuality === q.value" (click)="setGraphicsQuality(q.value)">
+                {{ q.label }}
+              </button>
+            }
+          </div>
+          @for (q of qualityOptions; track q.value) {
+            @if (graphicsQuality === q.value) {
+              <p class="quality-hint">{{ q.hint }}</p>
+            }
+          }
+          <p class="quality-note">Zmiana działa od razu. Różnicę najlepiej widać w widoku 3D.</p>
+        </div>
+      }
+    </div>
     <div class="public-stats" *ngIf="publicStats$ | async as stats">
       <div class="stat-pill">
         <span class="stat-value">{{ stats.registeredUsers }}</span>
@@ -115,6 +173,10 @@
       <button type="button" class="lake-btn" (click)="openLakeBrowser()" [disabled]="(connected$ | async) !== true">
         Zmień akwen
       </button>
+      <button type="button" class="lake-btn vessel-btn" (click)="openVesselPicker()" [disabled]="connectionState !== 'live'"
+        [title]="'Jednostka: ' + vessel.name">
+        ⛵ {{ vessel.short }}
+      </button>
     </div>
     <span class="status" [class.online]="connectionState === 'live'" [class.connecting]="connectionState === 'connecting'">
       {{ connectionState === 'live' ? 'LIVE' : connectionState === 'connecting' ? 'ŁĄCZENIE…' : 'OFFLINE' }}
@@ -122,13 +184,31 @@
     <button type="button" class="logout-btn" *ngIf="started" (click)="logout()">Wyloguj</button>
   </header>
 
-  <div class="kbd-help">
+  <div class="kbd-help" *ngIf="boardKind === 'windsurf'">
+    <span><b>A</b>/<b>D</b> pochyl deskę (skręt; w ślizgu mocniej)</span>
+    <span><b>W</b>/<b>S</b> szot: dociągnij / luzuj &middot; <b>X</b> puść żagiel</span>
+    <span><b>Q</b>/<b>E</b> maszt do dziobu (odpadanie) / do rufy (ostrzenie)</span>
+    <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <span><b>T</b> auto-szot &middot; pędnik położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+  </div>
+  <div class="kbd-help" *ngIf="boardKind === 'kite'">
+    <span><b>A</b>/<b>D</b> krawędź deski (skręt)</span>
+    <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec skręca &middot; <b>T</b> autopilot</span>
+    <span><b>W</b>/<b>S</b> bar: więcej / mniej mocy &middot; <b>X</b> pełny depower</span>
+    <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca</span>
+    <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie</span>
+    <span>latawiec położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+  </div>
+  <div class="kbd-help" *ngIf="!boardKind">
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
     <span><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
+    <span><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz</span>
   </div>
 
   <section class="content" [class.fullscreen]="fullscreen">
@@ -216,7 +296,8 @@
             [mainState]="mainState"
             [jibState]="jibState"
             [keyboardEnabled]="keyboardEnabled"
-            (webglUnavailable)="onWebglUnavailable()">
+            (webglUnavailable)="onWebglUnavailable()"
+            (qualityFallback)="onQualityFallback($event)">
           </app-scene-3d>
         } @loading (minimum 200ms) {
           <div class="view-loading">Ładowanie widoku 3D…</div>
@@ -255,6 +336,12 @@
       [pointOfSail]="pointOfSail"
       [boatSpeed]="speedKnots"
       [autoTrim]="autoTrim"
+      [vesselName]="vessel.name"
+      [vesselHint]="vesselHint"
+      [hasJib]="vessel.hasJib"
+      [armed]="vessel.gunsPerSide > 0"
+      [mainLabel]="mainSailLabel"
+      [mainSheetLabel]="mainSheetLabel"
       [health]="playerHealth"
       [repairing]="playerRepairing"
       [cannonCharge]="cannonCharge"
@@ -262,7 +349,10 @@
       [armedSide]="chargingSide"
       [windDirection]="helmWindDir"
       [windStrength]="deckWindKnots"
-      [heel]="playerHeelDeg">
+      [heel]="playerHeelDeg"
+      [board]="boardKind"
+      [boardInfo]="boardInfo"
+      [engine]="vessel.engine">
     </app-control-panel>
   </section>
 </main>

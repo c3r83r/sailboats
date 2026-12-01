@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { SimulationSnapshot, WeatherSettings } from '../../store/simulation/simulation.models';
+import { HelmControlState, SimulationSnapshot, VesselClass, WeatherSettings } from '../../store/simulation/simulation.models';
 
 export type ConnectionStatus = 'connected' | 'disconnected';
 
@@ -65,8 +65,25 @@ export class SimulationWsService {
     return `${protocol}//${window.location.host}/ws/simulation`;
   }
 
-  sendControls(rudder: number, sailTrim: number, anchored: boolean, heelLoad = 0): void {
-    this.send({ rudder, sailTrim, anchored, heelLoad });
+  sendControls(c: HelmControlState): void {
+    this.send({
+      rudder: c.rudder,
+      sailTrim: c.sailTrim,
+      anchored: c.anchored,
+      heelLoad: c.heelLoad ?? 0,
+      // Boards (ignored by the server for keelboats).
+      rake: c.rake ?? 0,
+      kitePos: c.kitePos ?? 0,
+      rigDown: c.rigDown ?? false,
+      zenith: c.zenith ?? false,
+      jump: c.jump ?? false,
+      walk: c.walk ?? 0,
+      kiteSteer: c.kiteSteer ?? 0,
+      kiteAuto: c.kiteAuto ?? false,
+      engineDown: c.engineDown ?? false,
+      engineOn: c.engineOn ?? false,
+      throttle: c.throttle ?? 0,
+    });
   }
 
   sendFire(side: string, power: number): void {
@@ -79,6 +96,10 @@ export class SimulationWsService {
 
   sendCreateLake(size: string, bots: boolean, windDirection: number | null, name: string, weather: WeatherSettings): void {
     this.send({ type: 'createLake', size, bots, windDirection, name, weather });
+  }
+
+  sendChooseVessel(vessel: VesselClass): void {
+    this.send({ type: 'chooseVessel', vessel });
   }
 
   private send(payload: object): void {

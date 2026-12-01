@@ -103,14 +103,23 @@ export interface DriveResult {
   pointOfSail: PointOfSail;
 }
 
-export function computeDrive(controls: HelmControlState, headingDeg: number, windDirectionDeg: number): DriveResult {
+/**
+ * @param hasJib false for single-sail rigs (windsurf rig, kite): the one sail
+ *               then provides all the drive and all the heeling load.
+ */
+export function computeDrive(
+  controls: HelmControlState,
+  headingDeg: number,
+  windDirectionDeg: number,
+  hasJib = true,
+): DriveResult {
   const beta = betaOf(headingDeg, windDirectionDeg);
   const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta);
 
   // Jib: self-tacking on most points of sail. Dead downwind it is blanketed by
   // the main and luffs unless winged out to windward ("na motyla").
   let jib: SailResult;
-  if (controls.jib.deploy < SAIL_UP) {
+  if (!hasJib || controls.jib.deploy < SAIL_UP) {
     jib = { power: 0, thrust: 0, state: 'down' };
   } else if (beta >= BUTTERFLY_BETA) {
     const winged = controls.jib.side !== 0 && controls.jib.side === -leewardSide(headingDeg, windDirectionDeg);
@@ -123,14 +132,12 @@ export function computeDrive(controls: HelmControlState, headingDeg: number, win
   return {
     // How much sail is actually drawing (area x trim quality); the server
     // applies the point-of-sail polar, so this stays angle-free.
-    sailTrim: clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1),
+    sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1) : clamp(main.thrust, 0, 1),
     // How hard the sails are loaded (area x sheet): keeps rising past the
     // drive optimum, because an over-sheeted sail still heels the boat.
-    heelLoad: clamp(
-      controls.main.deploy * controls.main.sheet * 0.62 + controls.jib.deploy * controls.jib.sheet * 0.38,
-      0,
-      1,
-    ),
+    heelLoad: hasJib
+      ? clamp(controls.main.deploy * controls.main.sheet * 0.62 + controls.jib.deploy * controls.jib.sheet * 0.38, 0, 1)
+      : clamp(controls.main.deploy * controls.main.sheet, 0, 1),
     mainThrust: main.thrust,
     jibThrust: jib.thrust,
     mainPower: main.power,

@@ -82,4 +82,12 @@ describe('helm model', () => {
     expect(wing === 1 || wing === -1).toBe(true);
     expect(toggleJibWing(controls, runHeading, WIND, wing!)).toBe(-wing!);
   });
+
+  it('gives a single-sail rig the full drive', () => {
+    const beta = 90;
+    const controls = { ...freshControls(), main: { deploy: 1, sheet: optimalSheet(beta), side: 0 } };
+    expect(computeDrive(controls, 0, WIND, true).sailTrim).toBeCloseTo(0.6);
+    expect(computeDrive(controls, 0, WIND, false).sailTrim).toBeCloseTo(1);
+    expect(computeDrive(controls, 0, WIND, false).jibState).toBe('down');
+  });
 });
