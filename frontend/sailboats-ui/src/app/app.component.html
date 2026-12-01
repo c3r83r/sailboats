@@ -173,6 +173,7 @@
       <app-water-canvas
         *ngIf="viewMode === '2d'"
         [boats]="(boats$ | async) ?? []"
+        [serverTime]="(serverTime$ | async) ?? 0"
         [projectiles]="(projectiles$ | async) ?? []"
         [buoys]="(buoys$ | async) ?? []"
         [islands]="(islands$ | async) ?? []"
@@ -198,6 +199,7 @@
         @defer {
           <app-scene-3d
             [boats]="(boats$ | async) ?? []"
+            [serverTime]="(serverTime$ | async) ?? 0"
             [projectiles]="(projectiles$ | async) ?? []"
             [buoys]="(buoys$ | async) ?? []"
             [islands]="(islands$ | async) ?? []"

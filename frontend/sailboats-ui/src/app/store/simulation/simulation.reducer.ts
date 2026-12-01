@@ -22,6 +22,7 @@ const initialState: SimulationState = {
     anchored: true,
   },
   boats: [],
+  serverTime: 0,
   projectiles: [],
   buoys: [],
   islands: [],
@@ -50,6 +51,7 @@ export const simulationReducer = createReducer(
   on(SimulationActions.snapshotReceived, (state, { snapshot }) => ({
     ...state,
     boats: snapshot.boats,
+    serverTime: snapshot.serverTime,
     projectiles: snapshot.projectiles ?? [],
     buoys: snapshot.buoys ?? [],
     islands: snapshot.islands ?? state.islands,

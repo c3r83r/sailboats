@@ -53,6 +53,7 @@ import {
   selectForecast,
   selectLightning,
   selectWeatherReceivedAt,
+  selectServerTime,
 } from './store/simulation/simulation.selectors';
 import {
   BoatState,
@@ -192,6 +193,7 @@ export class AppComponent implements OnInit, OnDestroy {
   forecast$ = this.store.select(selectForecast);
   lightning$ = this.store.select(selectLightning);
   weatherReceivedAt$ = this.store.select(selectWeatherReceivedAt);
+  serverTime$ = this.store.select(selectServerTime);
 
   // Persistent side the jib is poled out to on a run (-1/+1), 0 = self-tacking.
   private jibWing = 0;
