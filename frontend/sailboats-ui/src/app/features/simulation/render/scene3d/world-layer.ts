@@ -105,6 +105,8 @@ export class WorldLayer implements SceneModule {
   }
 
   update(frame: FrameContext): void {
+    // Mega / giga lakes: only the terrain chunks around the player are drawn.
+    this.terrainMesh.updateVisibility(frame.focusX, frame.focusY);
     this.towns.update(frame.env);
     this.lighthouses.update(frame);
     this.marks.update(frame);

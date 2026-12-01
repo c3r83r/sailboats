@@ -98,7 +98,8 @@ export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite' |
 
 export type FireSide = 'port' | 'starboard';
 
-export type LakeSize = 'SMALL' | 'MEDIUM' | 'LARGE';
+/** MEGA is 9 x LARGE in area, GIGA 9 x MEGA (archipelagos: a few big round islands, open water). */
+export type LakeSize = 'SMALL' | 'MEDIUM' | 'LARGE' | 'MEGA' | 'GIGA';
 
 export type WeatherRegime = 'calm' | 'fair' | 'breezy' | 'overcast' | 'showers' | 'thunderstorm' | 'gale' | 'fog';
 export type WeatherPace = 'slow' | 'dynamic' | 'very_dynamic';

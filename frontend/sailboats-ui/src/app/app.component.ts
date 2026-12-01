@@ -88,6 +88,7 @@ import {
   WeatherRegime,
   WeatherSettings,
 } from './store/simulation/simulation.models';
+import { LAKE_SIZE_COLUMNS, LakeSizeColumn } from './store/simulation/lake-sizes';
 
 export type { PointOfSail, SailVisualState } from './features/simulation/helm/helm-model';
 
@@ -172,11 +173,7 @@ export class AppComponent implements OnInit, OnDestroy {
   createName = '';
   lakes: LakeSummary[] = [];
   currentLakeId: string | null = null;
-  readonly sizeColumns: { size: LakeSize; label: string }[] = [
-    { size: 'SMALL', label: 'Małe' },
-    { size: 'MEDIUM', label: 'Średnie' },
-    { size: 'LARGE', label: 'Duże' },
-  ];
+  readonly sizeColumns: readonly LakeSizeColumn[] = LAKE_SIZE_COLUMNS;
   createWind: number | null = null;
   // Weather of a new lake: evolving at a pace, or fixed to one regime.
   createWeatherMode: 'dynamic' | 'fixed' = 'dynamic';
@@ -882,6 +879,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   get createSizeLabel(): string {
     return this.sizeColumns.find((col) => col.size === this.createSize)?.label ?? '';
+  }
+
+  get createSizeHint(): string {
+    return this.sizeColumns.find((col) => col.size === this.createSize)?.hint ?? '';
   }
 
   // ---- Auth ---------------------------------------------------------------------

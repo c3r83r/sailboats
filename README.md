@@ -103,6 +103,15 @@ zalewać ląd; w lagunie zostaje z niej drobna zmarszczka. Na krawędzi akwenu j
 wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
+**Mega i giga akweny.** Poza małymi, średnimi i dużymi są dwa ogromne rozmiary: **mega** (ok. 4,2 × 2,4 km,
+9 razy większy od dużego, do 40 łódek) i **giga** (ok. 12,6 × 7 km, 9 razy większy od mega, do 60 łódek).
+Mają własny generator: kilka dużych, zaokrąglonych wysp z łagodnymi zatokami i cyplami, przy każdej parę małych
+wysepek, a między grupami szerokie pasy otwartej wody (ląd to ok. 7–8% akwenu, na dużym ok. 13%). Duże wyspy mają
+po lagunie, port wypada co ok. 85–115 jednostek wybrzeża (na giga do 30 portów), między portami są oznakowane
+szlaki. Nowi gracze pojawiają się obok innych, boty i boje zdrowia trzymają się ludzi, a po zatonięciu wypływa się
+z najbliższego portu. W 3D kompas pokazuje też kierunek do najbliższych portów, w 2D kółkiem myszy można oddalić
+widok aż do całego akwenu.
+
 ## Boje graczy
 
 Na akwenie można stawiać własne boje, np. jako metę, punkt zwrotny albo znak dobrego wiatru. To tylko

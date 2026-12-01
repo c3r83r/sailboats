@@ -1,0 +1,99 @@
+import { AsyncPipe, CommonModule } from '@angular/common';
+import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { FormsModule } from '@angular/forms';
+import { Store, provideStore } from '@ngrx/store';
+import { NEVER, of, throwError } from 'rxjs';
+import { AppComponent } from './app.component';
+import { AuthService } from './core/services/auth.service';
+import { PublicStatsService } from './core/services/public-stats.service';
+import { SimulationWsService } from './core/services/simulation-ws.service';
+import { LAKE_SIZE_COLUMNS } from './store/simulation/lake-sizes';
+import { SimulationActions } from './store/simulation/simulation.actions';
+import { LakeSize, LakeSummary } from './store/simulation/simulation.models';
+import { simulationFeatureKey, simulationReducer } from './store/simulation/simulation.reducer';
+
+// The 3D view (three.js ES modules) is not part of this test: its element is stubbed below.
+jest.mock('./features/simulation/components/scene-3d/scene-3d.component', () => ({ Scene3dComponent: class {} }));
+
+const ALL_SIZES: LakeSize[] = ['SMALL', 'MEDIUM', 'LARGE', 'MEGA', 'GIGA'];
+
+describe('lake sizes', () => {
+  it('has one column per size, smallest first, each with a label and a hint', () => {
+    expect(LAKE_SIZE_COLUMNS.map((c) => c.size)).toEqual(ALL_SIZES);
+    expect(new Set(LAKE_SIZE_COLUMNS.map((c) => c.label)).size).toBe(ALL_SIZES.length);
+    for (const c of LAKE_SIZE_COLUMNS) {
+      expect(c.label.length).toBeGreaterThan(0);
+      expect(c.hint.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// The real lake browser (AppComponent's template) with the game views stubbed out.
+describe('lake browser', () => {
+  const lake = (id: string, size: LakeSize, capacity: number): LakeSummary => ({
+    id,
+    name: `Akwen ${id}`,
+    size,
+    boats: 1,
+    capacity,
+    bots: true,
+  });
+
+  beforeEach(async () => {
+    TestBed.overrideComponent(AppComponent, {
+      set: { imports: [CommonModule, AsyncPipe, FormsModule], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+    });
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        provideStore({ [simulationFeatureKey]: simulationReducer }),
+        {
+          provide: AuthService,
+          useValue: { refresh: () => throwError(() => new Error('no session')), token: null, logout: () => of(undefined) },
+        },
+        { provide: PublicStatsService, useValue: { stats$: NEVER, refresh: () => undefined } },
+        { provide: SimulationWsService, useValue: { status$: () => NEVER, isOpen: false, disconnect: () => undefined } },
+      ],
+    }).compileComponents();
+  });
+
+  it('lists all five sizes with their lakes and creates a giga lake', () => {
+    const store = TestBed.inject(Store);
+    store.dispatch(
+      SimulationActions.snapshotReceived({
+        snapshot: {
+          serverTime: 1,
+          windDirection: 90,
+          windStrength: 5,
+          boats: [],
+          lakes: [lake('s', 'SMALL', 5), lake('m', 'MEDIUM', 15), lake('l', 'LARGE', 30), lake('mg', 'MEGA', 40), lake('g', 'GIGA', 60)],
+        },
+      }),
+    );
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    app.showLakeBrowser = true;
+    fixture.detectChanges();
+
+    const cols = Array.from(fixture.nativeElement.querySelectorAll('.browser-col')) as HTMLElement[];
+    expect(cols.map((c) => c.querySelector('h3')?.textContent?.trim())).toEqual(['Małe', 'Średnie', 'Duże', 'Mega', 'Giga']);
+    expect(cols[3].textContent).toContain('Akwen mg');
+    expect(cols[3].textContent).toContain('1/40');
+    expect(cols[4].textContent).toContain('Akwen g');
+    expect(cols[4].textContent).toContain('1/60');
+    expect(cols[4].querySelector('h3')?.getAttribute('title')).toContain('12,6');
+
+    // "+ Nowy" under Giga opens the create panel for a giga lake.
+    (cols[4].querySelector('.new-btn') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('.browser-card.create') as HTMLElement;
+    expect(panel.querySelector('h2')?.textContent).toContain('Giga');
+    expect(panel.textContent).toContain('archipelag');
+    const dispatch = jest.spyOn(store, 'dispatch');
+    app.createLake();
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: SimulationActions.createLake.type, size: 'GIGA' }));
+    fixture.destroy();
+  });
+});

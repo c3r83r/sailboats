@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LightningStrike } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
 import { cloudX, cloudY } from '../weather-visuals';
+import { CLOUD_SCALE_MAX_WIDTH } from './cloud-layer';
 import { FrameContext, SceneModule } from './scene-types';
 
 const POOL = 4;
@@ -92,7 +93,7 @@ export class LightningLayer implements SceneModule {
     const b = this.bolts[this.next];
     this.next = (this.next + 1) % POOL;
     // The bolt starts at the base of the nearest storm cloud overhead.
-    let top = DEFAULT_BASE * Math.pow(Math.max(1, frame.worldWidth / 28), 0.25);
+    let top = DEFAULT_BASE * Math.pow(Math.min(CLOUD_SCALE_MAX_WIDTH / 28, Math.max(1, frame.worldWidth / 28)), 0.25);
     let best = Infinity;
     for (const cell of frame.weather?.clouds ?? []) {
       if (cell.type !== 'cumulonimbus') {

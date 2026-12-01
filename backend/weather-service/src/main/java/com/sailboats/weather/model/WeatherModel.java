@@ -45,6 +45,10 @@ public final class WeatherModel {
     static final int ENSEMBLE = 12;
     private static final double LIGHTNING_MEMORY_MS = 6000;
     private static final double PRESSURE_LEAD_MINUTES = 30;
+    /** Width of a large lake relative to the small one; wider lakes are mega / giga. */
+    static final double LARGE_S = 10;
+    /** Cap on the cloud-count multiplier of the mega / giga lakes (a large lake has 6). */
+    static final double HUGE_AREA_CAP = 10;
 
     enum CellType { CUMULUS, CONGESTUS, CUMULONIMBUS }
 
@@ -81,6 +85,9 @@ public final class WeatherModel {
     private final LakeWeatherRequest lake;
     private final double s;        // lake width relative to the small lake
     private final double rs;       // cloud size scale
+    // Cloud height scale: like rs, but no higher than on a large lake - the 3D
+    // view only sees ~70 units through its haze, taller clouds would vanish.
+    private final double rh;
     private final WeatherTimeline timeline;
     private final Random rng;
     private final long gustSeed;
@@ -101,6 +108,7 @@ public final class WeatherModel {
         this.lake = lake;
         this.s = Math.max(1, lake.width() / 28.0);
         this.rs = Math.pow(s, 0.25);
+        this.rh = Math.pow(Math.min(s, LARGE_S), 0.25);
         this.rng = new Random(lake.seed() ^ 0xC0FFEEL);
         this.gustSeed = lake.seed() * 31 + 7;
         double startHour = 9 + new Random(lake.seed()).nextDouble() * 5; // late morning .. early afternoon
@@ -178,6 +186,11 @@ public final class WeatherModel {
 
     private Map<CellType, Integer> targets(WeatherTimeline.Conditions c) {
         double area = Math.min(6, Math.pow(s, 0.8));
+        if (huge()) {
+            // Mega / giga lakes: somewhat more cells than a large lake, but capped -
+            // every client gets the whole sky once a second (~175 cells at most).
+            area = Math.min(HUGE_AREA_CAP, 6 * Math.pow(s / LARGE_S, 0.35));
+        }
         // Layered cloud (stratus below, an altostratus sheet above) shades the
         // ground and damps convection; showers come from convective cells only,
         // steady warm-front rain falls from the nimbostratus deck.
@@ -247,28 +260,30 @@ public final class WeatherModel {
         switch (type) {
             case CUMULUS -> {
                 cell.r = (2 + rng.nextDouble() * 2) * rs;
-                cell.base = 9 * rs;
-                cell.top = (12 + rng.nextDouble() * 2) * rs;
+                cell.base = 9 * rh;
+                cell.top = (12 + rng.nextDouble() * 2) * rh;
                 cell.duration = 240 + rng.nextDouble() * 360;
                 cell.rainMax = 0;
             }
             case CONGESTUS -> {
                 cell.r = (3 + rng.nextDouble() * 2) * rs;
-                cell.base = 8 * rs;
-                cell.top = (16 + rng.nextDouble() * 4) * rs;
+                cell.base = 8 * rh;
+                cell.top = (16 + rng.nextDouble() * 4) * rh;
                 cell.duration = 240 + rng.nextDouble() * 240;
                 cell.rainMax = c.convectiveRain() > 0.2 ? 0.35 : 0;
             }
             case CUMULONIMBUS -> {
                 cell.r = (4.5 + rng.nextDouble() * 2.5) * rs;
-                cell.base = 6 * rs;
-                cell.top = (28 + rng.nextDouble() * 6) * rs;
+                cell.base = 6 * rh;
+                cell.top = (28 + rng.nextDouble() * 6) * rh;
                 cell.duration = 360 + rng.nextDouble() * 360;
                 cell.rainMax = 1;
             }
         }
-        if (upwind) {
-            // Enter from the upwind edge so the cell drifts across the lake.
+        if (upwind && !huge()) {
+            // Enter from the upwind edge so the cell drifts across the lake. (On a
+            // mega / giga lake it would die long before reaching the middle: there
+            // cells form anywhere, growing from nothing, as convection does.)
             double aloft = Math.toRadians(windDir + 20);
             double ux = Math.cos(aloft);
             double uy = Math.sin(aloft);
@@ -422,6 +437,11 @@ public final class WeatherModel {
 
     WeatherTimeline timeline() {
         return timeline;
+    }
+
+    /** Mega / giga lake (wider than a large one). */
+    private boolean huge() {
+        return s > LARGE_S + 1e-9;
     }
 
     int cellCount(CellType type) {

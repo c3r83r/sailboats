@@ -57,6 +57,8 @@ public class SimulationEngine {
 
     private final WeatherFeed weatherFeed;
     private final Object lock = new Object();
+    // Serialises map generation for new lakes (outside `lock`).
+    private final Object generationLock = new Object();
     private final Map<String, LakeWorld> worlds = new ConcurrentHashMap<>();
     private final Map<String, String> boatToLake = new ConcurrentHashMap<>();
     private final Map<String, String> boatNames = new ConcurrentHashMap<>();
@@ -234,12 +236,25 @@ public class SimulationEngine {
         }
     }
 
-    /** Create a brand-new lake of the given size and move the boat onto it. */
+    /**
+     * Create a brand-new lake of the given size and move the boat onto it. The
+     * map is generated before taking the engine lock (a GIGA map takes a good
+     * fraction of a second; joins, leaves and new connections must not wait for
+     * it), and at most one map is generated at a time, so lake creation never
+     * takes more than one core from the tick thread.
+     */
     public String createAndJoinLake(String boatId, LakeSize size, boolean bots, Double windDirection, String name,
                                     WeatherSettingsDto weather) {
+        boolean wasOnALake = boatToLake.containsKey(boatId);
+        LakeWorld lake;
+        synchronized (generationLock) {
+            lake = newLake(size, bots, resolveWind(windDirection), name, WeatherSettingsDto.normalize(weather));
+        }
         synchronized (lock) {
-            LakeWorld lake = createLake(size, bots, resolveWind(windDirection), name,
-                WeatherSettingsDto.normalize(weather));
+            if (wasOnALake && !boatToLake.containsKey(boatId)) {
+                return null; // removed (left for good) while the map was being built
+            }
+            worlds.put(lake.getLakeId(), lake);
             leaveCurrentLake(boatId);
             joinLake(boatId, lake);
             return lake.getLakeId();
@@ -372,13 +387,19 @@ public class SimulationEngine {
 
     private LakeWorld createLake(LakeSize size, boolean bots, double windDirection, String name,
                                  WeatherSettingsDto weather) {
+        LakeWorld world = newLake(size, bots, windDirection, name, weather);
+        worlds.put(world.getLakeId(), world);
+        return world;
+    }
+
+    // Builds a lake (generates its map) without registering it; needs no lock.
+    private static LakeWorld newLake(LakeSize size, boolean bots, double windDirection, String name,
+                                     WeatherSettingsDto weather) {
         String id = UUID.randomUUID().toString();
         // Seeds stay below 2^53 so they survive the round trip through JSON numbers.
         long seed = ThreadLocalRandom.current().nextLong() & 0x1FFFFFFFFFFFFFL;
-        LakeWorld world = new LakeWorld(id, lakeName(name, size), size, seed, windDirection, bots, weather,
+        return new LakeWorld(id, lakeName(name, size), size, seed, windDirection, bots, weather,
             System.currentTimeMillis());
-        worlds.put(id, world);
-        return world;
     }
 
     // The player's chosen lake name (sanitised), or a sensible default per size.
@@ -393,6 +414,8 @@ public class SimulationEngine {
             case SMALL -> "Mały akwen";
             case MEDIUM -> "Średni akwen";
             case LARGE -> "Duży akwen";
+            case MEGA -> "Mega akwen";
+            case GIGA -> "Giga akwen";
         };
     }
 

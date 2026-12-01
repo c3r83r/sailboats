@@ -18,11 +18,28 @@ final class PlaceNames {
         "Rybitwa", "Kaczy Dołek", "Lipowa Keja", "Jesiotrowo", "Burzowa Zatoka", "Pod Sosnami"
     };
 
+    // More names for the mega / giga lakes, which have up to 30 harbours.
+    private static final String[] MORE_NAMES = {
+        "Sokola Przystań", "Jodłowa Zatoka", "Bobrowa Keja", "Wydmowo", "Zielony Cypel",
+        "Modrzewiowa Keja", "Wrzosowa Zatoka", "Żeglarska Osada", "Ostoja", "Pod Latarnią",
+        "Srebrna Zatoka", "Wiklinowa Przystań", "Jeżynowa Keja", "Sitowie", "Leszczynowa Zatoka",
+        "Sztormowa Przystań", "Tatarakowo", "Wierzbowa Keja", "Grzywacz", "Złoty Brzeg",
+        "Rybna Keja", "Pod Wydmą", "Muszelka", "Jaskółcza Przystań", "Olchowy Brzeg"
+    };
+
     private final List<String> pool;
     private int next;
 
     PlaceNames(long seed) {
+        this(seed, false);
+    }
+
+    /** {@code more}: also draw from the longer list (archipelago lakes). */
+    PlaceNames(long seed, boolean more) {
         pool = new ArrayList<>(List.of(NAMES));
+        if (more) {
+            pool.addAll(List.of(MORE_NAMES));
+        }
         Collections.shuffle(pool, new Random(seed ^ 0x5DEECE66DL));
     }
 

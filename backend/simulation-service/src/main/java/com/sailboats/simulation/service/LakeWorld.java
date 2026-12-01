@@ -269,6 +269,8 @@ public class LakeWorld {
     private final String lakeName;
     private final LakeSize size;
     private final int capacity;
+    // MEGA / GIGA: see "Mega / giga lakes" at the end of the class.
+    private final boolean archipelago;
 
     private final Map<String, BoatState> boats = new ConcurrentHashMap<>();
 
@@ -340,6 +342,7 @@ public class LakeWorld {
         this.lakeId = lakeId;
         this.lakeName = lakeName;
         this.size = size;
+        this.archipelago = size.isArchipelago();
         this.capacity = size.getCapacity();
         this.worldWidth = size.getWorldWidth();
         this.worldHeight = size.getWorldHeight();
@@ -416,7 +419,7 @@ public class LakeWorld {
             BoatState boat = new BoatState();
             boat.setBoatId(id);
             boat.setName(name);
-            double[] spot = randomFreePosition();
+            double[] spot = archipelago ? joinSpot() : randomFreePosition();
             boat.setX(spot[0]);
             boat.setY(spot[1]);
             boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
@@ -1465,7 +1468,7 @@ public class LakeWorld {
     }
 
     private void respawn(BoatState boat) {
-        double[] spot = isBoard(boat) ? boardSpawn() : harbourSpawn();
+        double[] spot = isBoard(boat) ? boardSpawn(boat) : harbourSpawn(boat);
         boat.setX(spot[0]);
         boat.setY(spot[1]);
         boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
@@ -1802,7 +1805,7 @@ public class LakeWorld {
             }
             return;
         }
-        int desired = Math.min(BOT_MAX, humans);
+        int desired = Math.min(archipelago ? hugeBotMax() : BOT_MAX, humans);
         while (bots < desired) {
             spawnBot();
             bots++;
@@ -1822,7 +1825,7 @@ public class LakeWorld {
         boat.setBot(true);
         double roll = ThreadLocalRandom.current().nextDouble();
         boat.setVessel(roll < 0.6 ? VesselClass.SLOOP : roll < 0.8 ? VesselClass.SCHOONER : VesselClass.OMEGA);
-        double[] spot = randomFreePosition();
+        double[] spot = archipelago ? botSpawnSpot() : randomFreePosition();
         boat.setX(spot[0]);
         boat.setY(spot[1]);
         boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
@@ -1892,7 +1895,7 @@ public class LakeWorld {
             double dx = candidate.getX() - bot.getX();
             double dy = candidate.getY() - bot.getY();
             d = Math.hypot(dx, dy);
-            if (d <= BOT_SIGHT_RANGE) {
+            if (d <= (archipelago ? HUGE_BOT_SIGHT_RANGE : BOT_SIGHT_RANGE)) {
                 // Only within sight range has the bot actually spotted the player;
                 // beyond it, the human might as well not be on the lake yet.
                 target = candidate;
@@ -1972,7 +1975,7 @@ public class LakeWorld {
         double dy = brain.wpY - bot.getY();
         if (now >= brain.repathAt || dx * dx + dy * dy < 2.0) {
             ThreadLocalRandom rnd = ThreadLocalRandom.current();
-            List<List<double[]>> routes = map.routes();
+            List<List<double[]>> routes = archipelago ? routesNear(bot) : map.routes();
             if (!routes.isEmpty() && rnd.nextDouble() < BOT_ROUTE_CHANCE) {
                 // Patrol a marked channel between two harbours, from its nearer end.
                 List<double[]> route = routes.get(rnd.nextInt(routes.size()));
@@ -1987,7 +1990,7 @@ public class LakeWorld {
                 double[] wp = route.get(brain.routeIndex);
                 return Math.toDegrees(Math.atan2(wp[1] - bot.getY(), wp[0] - bot.getX()));
             }
-            double[] spot = randomFreePosition();
+            double[] spot = archipelago ? wanderSpot(bot) : randomFreePosition();
             brain.wpX = spot[0];
             brain.wpY = spot[1];
             brain.repathAt = now + 6000 + (long) (rnd.nextDouble() * 6000);
@@ -2130,9 +2133,11 @@ public class LakeWorld {
      * Boards launch like on a real spot: near a harbour, but out of its lee, in
      * clean wind (a kite cannot be launched in a sheltered basin).
      */
-    private double[] boardSpawn() {
+    private double[] boardSpawn(BoatState boat) {
         ThreadLocalRandom r = ThreadLocalRandom.current();
         double windDir = weather.baseDirection();
+        // Archipelago: only the lagoons near the rider (not one across the lake).
+        List<double[]> lagoons = archipelago ? nearest(this.lagoons, boat, 2) : this.lagoons;
         if (!lagoons.isEmpty()) {
             // The lagoon most open to today's wind (a kite needs clean wind).
             double[] lagoon = lagoons.get(r.nextInt(lagoons.size()));
@@ -2169,6 +2174,7 @@ public class LakeWorld {
         }
         double[] best = null;
         double bestScore = -1;
+        List<double[]> docks = archipelago ? nearest(this.docks, boat, 3) : this.docks;
         for (int i = 0; i < 80; i++) {
             double[] base = docks.isEmpty() ? randomFreePosition() : docks.get(r.nextInt(docks.size()));
             double a = r.nextDouble() * Math.PI * 2;
@@ -2184,15 +2190,16 @@ public class LakeWorld {
                 best = new double[] {x, y};
             }
         }
-        return best != null ? best : harbourSpawn();
+        return best != null ? best : harbourSpawn(boat);
     }
 
-    private double[] harbourSpawn() {
+    private double[] harbourSpawn(BoatState boat) {
         if (docks.isEmpty()) {
             return randomFreePosition();
         }
         ThreadLocalRandom r = ThreadLocalRandom.current();
-        double[] dock = docks.get(r.nextInt(docks.size()));
+        // Archipelago: the harbour nearest to where the boat was (sank, switched).
+        double[] dock = archipelago ? nearest(docks, boat, 1).get(0) : docks.get(r.nextInt(docks.size()));
         for (int i = 0; i < 40; i++) {
             double a = r.nextDouble() * Math.PI * 2;
             double d = 0.5 + r.nextDouble() * 1.5;
@@ -2389,9 +2396,13 @@ public class LakeWorld {
             buoys = remaining;
         }
 
-        if (buoys.size() < BUOY_MAX && now - lastBuoySpawnAt >= BUOY_SPAWN_MS) {
+        if (archipelago) {
+            recycleFarBuoys();
+        }
+        if (buoys.size() < (archipelago ? hugeBuoyMax() : BUOY_MAX)
+            && now - lastBuoySpawnAt >= (archipelago ? hugeBuoySpawnMs() : BUOY_SPAWN_MS)) {
             lastBuoySpawnAt = now;
-            double[] spot = randomFreePosition();
+            double[] spot = archipelago ? buoySpot() : randomFreePosition();
             buoys.add(BuoyDto.builder()
                 .id("buoy-" + buoySeq.incrementAndGet())
                 .x(spot[0])
@@ -2408,6 +2419,149 @@ public class LakeWorld {
             d -= 360.0;
         }
         return d;
+    }
+
+    // ---- Mega / giga lakes (archipelago) -------------------------------------------
+    //
+    // On a 4 or 12 km lake players, bots and health buoys must not end up spread
+    // over empty water: a newcomer joins near another player (else at a harbour),
+    // bots appear and roam where the humans are and patrol the channels around
+    // them, buoys spawn near players and are taken back once nobody is near, and
+    // a boat relaunches from the harbour (lagoon) nearest to where it was. The
+    // SMALL..LARGE lakes keep the constants above.
+
+    private static final int MEGA_BOT_MAX = 8;
+    private static final int GIGA_BOT_MAX = 10;
+    private static final double HUGE_BOT_SIGHT_RANGE = 16.0;
+    private static final int BUOYS_PER_PLAYER = 3;
+    private static final int MEGA_BUOY_CAP = 9;
+    private static final int GIGA_BUOY_CAP = 18;
+    // Spawn rings (world units) around a player: newcomers, bots, buoys.
+    private static final double JOIN_NEAR_MIN = 10;
+    private static final double JOIN_NEAR_MAX = 40;
+    private static final double BOT_SPAWN_MIN = 35;
+    private static final double BOT_SPAWN_MAX = 90;
+    private static final double BUOY_NEAR_MIN = 25;
+    private static final double BUOY_NEAR_MAX = 120;
+    // A buoy farther than this from every player is taken back.
+    private static final double BUOY_KEEP_RANGE = 400;
+    // Bots wander within this of the nearest player and patrol channels ending this close.
+    private static final double WANDER_RADIUS = 150;
+    private static final double PATROL_REACH = 250;
+
+    private int hugeBotMax() {
+        return size == LakeSize.GIGA ? GIGA_BOT_MAX : MEGA_BOT_MAX;
+    }
+
+    private int hugeBuoyMax() {
+        int cap = size == LakeSize.GIGA ? GIGA_BUOY_CAP : MEGA_BUOY_CAP;
+        return Math.min(cap, BUOYS_PER_PLAYER * Math.max(1, humanCount()));
+    }
+
+    // About one new buoy per player every BUOY_SPAWN_MS.
+    private long hugeBuoySpawnMs() {
+        return BUOY_SPAWN_MS / Math.max(1, Math.min(6, humanCount()));
+    }
+
+    /** A random human afloat on the lake, or null. */
+    private BoatState randomHuman() {
+        List<BoatState> humans = new ArrayList<>();
+        for (BoatState b : boats.values()) {
+            if (!b.isBot() && !b.isSunk()) {
+                humans.add(b);
+            }
+        }
+        return humans.isEmpty() ? null : humans.get(ThreadLocalRandom.current().nextInt(humans.size()));
+    }
+
+    /** Open water between {@code minD} and {@code maxD} from (x, y), or null if none was found. */
+    private double[] freeSpotNear(double x, double y, double minD, double maxD) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        for (int i = 0; i < 40; i++) {
+            double a = r.nextDouble() * TWO_PI;
+            double d = minD + r.nextDouble() * (maxD - minD);
+            double px = x + Math.cos(a) * d;
+            double py = y + Math.sin(a) * d;
+            if (px > 2 && py > 2 && px < worldWidth - 2 && py < worldHeight - 2
+                && keelTerrain.sdfAt(px, py) >= SPAWN_CLEARANCE) {
+                return new double[] {px, py};
+            }
+        }
+        return null;
+    }
+
+    private double[] joinSpot() {
+        BoatState other = randomHuman();
+        double[] spot = other == null ? null : freeSpotNear(other.getX(), other.getY(), JOIN_NEAR_MIN, JOIN_NEAR_MAX);
+        if (spot == null && !docks.isEmpty()) {
+            double[] dock = docks.get(ThreadLocalRandom.current().nextInt(docks.size()));
+            spot = freeSpotNear(dock[0], dock[1], 1.5, 8);
+        }
+        return spot != null ? spot : randomFreePosition();
+    }
+
+    private double[] botSpawnSpot() {
+        BoatState human = randomHuman();
+        double[] spot = human == null ? null : freeSpotNear(human.getX(), human.getY(), BOT_SPAWN_MIN, BOT_SPAWN_MAX);
+        return spot != null ? spot : randomFreePosition();
+    }
+
+    private double[] wanderSpot(BoatState bot) {
+        BoatState human = nearestEnemy(bot);
+        double[] spot = human == null ? freeSpotNear(bot.getX(), bot.getY(), 10, WANDER_RADIUS)
+            : freeSpotNear(human.getX(), human.getY(), 0, WANDER_RADIUS);
+        return spot != null ? spot : randomFreePosition();
+    }
+
+    private List<List<double[]>> routesNear(BoatState bot) {
+        List<List<double[]>> out = new ArrayList<>();
+        for (List<double[]> route : map.routes()) {
+            double[] a = route.get(0);
+            double[] b = route.get(route.size() - 1);
+            double near = Math.min(Math.hypot(a[0] - bot.getX(), a[1] - bot.getY()),
+                Math.hypot(b[0] - bot.getX(), b[1] - bot.getY()));
+            if (near <= PATROL_REACH) {
+                out.add(route);
+            }
+        }
+        return out;
+    }
+
+    /** The {@code n} spots ({x, y, ...}) nearest to the boat, nearest first. */
+    private static List<double[]> nearest(List<double[]> spots, BoatState boat, int n) {
+        if (spots.size() <= 1) {
+            return spots;
+        }
+        List<double[]> sorted = new ArrayList<>(spots);
+        sorted.sort(java.util.Comparator.comparingDouble(s -> Math.hypot(s[0] - boat.getX(), s[1] - boat.getY())));
+        return sorted.subList(0, Math.min(n, sorted.size()));
+    }
+
+    private double[] buoySpot() {
+        BoatState human = randomHuman();
+        double[] spot = human == null ? null : freeSpotNear(human.getX(), human.getY(), BUOY_NEAR_MIN, BUOY_NEAR_MAX);
+        if (spot == null) {
+            spot = randomFreePosition();
+        }
+        return new double[] {round2(spot[0]), round2(spot[1])};
+    }
+
+    private void recycleFarBuoys() {
+        if (buoys.isEmpty()) {
+            return;
+        }
+        List<BuoyDto> kept = new ArrayList<>(buoys.size());
+        for (BuoyDto buoy : buoys) {
+            for (BoatState b : boats.values()) {
+                if (!b.isBot() && Math.hypot(b.getX() - buoy.x(), b.getY() - buoy.y()) <= BUOY_KEEP_RANGE) {
+                    kept.add(buoy);
+                    break;
+                }
+            }
+        }
+        if (kept.size() != buoys.size()) {
+            buoys = kept;
+        }
     }
 
 }

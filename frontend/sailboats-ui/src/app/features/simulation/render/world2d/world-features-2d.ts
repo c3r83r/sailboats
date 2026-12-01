@@ -443,24 +443,46 @@ export function drawLighthouseCharacters(
   ctx.restore();
 }
 
+/**
+ * Below this zoom (only a mega / giga lake zooms out that far; a large one
+ * stops at 0.1) labels are decluttered: a name that would overlap one already
+ * drawn is left out (towns before villages), lagoon names are left out.
+ */
+export const FAR_LABEL_ZOOM = 0.1;
+
 /** Port names above each town; fade out when zoomed right in. */
 export function drawPortNames(ctx: CanvasRenderingContext2D, towns: readonly TownLayout[], v: WorldView2D): void {
   const alpha = Math.max(0, Math.min(0.9, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.9));
   if (alpha <= 0.02) {
     return;
   }
+  const declutter = v.zoom < FAR_LABEL_ZOOM;
+  const order = declutter ? [...towns].sort((a, b) => b.size - a.size) : towns;
+  const taken: number[] = []; // x0, y0, x1, y1 of the labels drawn
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
   ctx.shadowBlur = 3;
-  for (const town of towns) {
+  for (const town of order) {
     if (!onScreen(v, town.plazaX, town.plazaY, town.radius, 80)) {
       continue;
     }
     const x = sx(v, town.plazaX);
     const y = sy(v, town.plazaY) - Math.min(60, town.radius * v.ppu * 0.7) - 6;
-    ctx.font = `${town.kind === 'town' ? '700' : '600'} ${town.kind === 'town' ? 13 : 12}px "Segoe UI", system-ui, sans-serif`;
+    const size = town.kind === 'town' ? 13 : 12;
+    if (declutter) {
+      const half = (town.name.length * size * 0.3) + 4;
+      let free = true;
+      for (let k = 0; k < taken.length && free; k += 4) {
+        free = x + half < taken[k] || x - half > taken[k + 2] || y < taken[k + 1] || y - size - 2 > taken[k + 3];
+      }
+      if (!free) {
+        continue;
+      }
+      taken.push(x - half, y - size - 2, x + half, y);
+    }
+    ctx.font = `${town.kind === 'town' ? '700' : '600'} ${size}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillStyle = `rgba(255, 246, 220, ${alpha})`;
     ctx.fillText(town.name, x, y);
   }
@@ -502,7 +524,7 @@ export function drawLagoonRims(ctx: CanvasRenderingContext2D, lagoons: readonly 
  */
 export function drawLagoonNames(ctx: CanvasRenderingContext2D, lagoons: readonly Lagoon[], v: WorldView2D): void {
   const alpha = Math.max(0, Math.min(0.75, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.75));
-  if (alpha <= 0.02 || !lagoons.length) {
+  if (alpha <= 0.02 || !lagoons.length || v.zoom < FAR_LABEL_ZOOM) {
     return;
   }
   ctx.save();

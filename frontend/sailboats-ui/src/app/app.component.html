@@ -11,7 +11,7 @@
       </div>
       <div class="browser-cols">
         <div class="browser-col" *ngFor="let col of sizeColumns">
-          <h3>{{ col.label }}</h3>
+          <h3 [title]="col.hint">{{ col.label }}</h3>
           <ul class="lake-list">
             <li
               *ngFor="let l of lakesOf(col.size); trackBy: trackByLakeId"
@@ -33,6 +33,7 @@
         <h2>Nowy akwen — {{ createSizeLabel }}</h2>
         <button type="button" class="browser-close" (click)="backToBrowser()">✕</button>
       </div>
+      <p class="create-hint">{{ createSizeHint }}</p>
       <label class="create-row create-name">
         <span>Nazwa</span>
         <input

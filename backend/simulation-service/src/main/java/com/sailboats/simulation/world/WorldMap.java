@@ -50,11 +50,14 @@ public final class WorldMap {
         double width = size.getWorldWidth();
         double height = size.getWorldHeight();
         TerrainGenerator.Result terrain = TerrainGenerator.generate(seed, width, height, params(size));
-        HarborPlanner.Plan plan = HarborPlanner.plan(seed, terrain, width, height);
+        HarborPlanner.Plan plan = HarborPlanner.plan(seed, terrain, width, height, size.isArchipelago());
         TerrainGrid grid = terrain.grid();
 
-        // Coastline polygons for clients: simplified, largest first.
-        double tolerance = grid.cell() * 0.3;
+        // Coastline polygons for clients: simplified, largest first. The coarse
+        // grids of the archipelago lakes keep the outline within an absolute
+        // tolerance, so the 2D coast stays where the physics has it.
+        double tolerance = size.isArchipelago() ? Math.min(grid.cell() * 0.3, ARCHIPELAGO_COAST_TOLERANCE)
+            : grid.cell() * 0.3;
         List<List<double[]>> rings = new ArrayList<>(terrain.coastlines());
         rings.sort(Comparator.comparingDouble(Coastline::area).reversed());
         List<IslandDto> islands = new ArrayList<>(rings.size());
@@ -92,13 +95,27 @@ public final class WorldMap {
         return new WorldMap(grid, List.copyOf(islands), dto, plan.ports(), plan.waterways(), terrain.lagoons());
     }
 
+    /**
+     * Grid resolution and terrain knobs per size. The fBm lakes grow their cell
+     * with the lake (~180-220 nodes across). The archipelago lakes keep the grid
+     * bounded instead (480 / 600 nodes across: 130k / 204k nodes) - their coasts
+     * are smooth by construction, so a coarser cell still traces them cleanly,
+     * and memory, generation time and the geography payload stay in check.
+     */
     static TerrainGenerator.Params params(LakeSize size) {
         return switch (size) {
             case SMALL -> new TerrainGenerator.Params(size.getWorldWidth() / 180, 7, 0.10, 3.0, 1.2);
             case MEDIUM -> new TerrainGenerator.Params(size.getWorldWidth() / 200, 14, 0.13, 5.0, 3.0);
             case LARGE -> new TerrainGenerator.Params(size.getWorldWidth() / 220, 26, 0.14, 10.0, 12.0);
+            case MEGA -> new TerrainGenerator.Params(size.getWorldWidth() / 480, 0, 0.08, 30.0, 12.0,
+                new Archipelago.Spec(3, 4, 2, 4, 12.0));
+            case GIGA -> new TerrainGenerator.Params(size.getWorldWidth() / 600, 0, 0.075, 60.0, 60.0,
+                new Archipelago.Spec(5, 6, 3, 5, 25.0));
         };
     }
+
+    /** Most the client's coastline polygon may deviate from the traced one on the archipelago lakes. */
+    static final double ARCHIPELAGO_COAST_TOLERANCE = 0.25;
 
     public TerrainGrid terrain() {
         return terrain;
