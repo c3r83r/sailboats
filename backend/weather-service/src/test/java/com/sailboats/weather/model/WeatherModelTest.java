@@ -232,9 +232,9 @@ class WeatherModelTest {
             model.update(at(mid));
             assertThat(model.latest().state().windKnots()).as("seed %d %s", seed, night.regime())
                 .isCloseTo(planned, offset(0.02))
-                .isLessThan(nominal * 0.7);
+                .isLessThan(nominal * 0.8); // night floor 75% of the regime wind
             ForecastEntryDto block = model.latest().forecast().entries().get(0);
-            assertThat(block.windKnots()).as("forecast, seed %d", seed).isLessThan(nominal * 0.75);
+            assertThat(block.windKnots()).as("forecast, seed %d", seed).isLessThan(nominal * 0.8);
             checked++;
         }
         assertThat(checked).isGreaterThanOrEqualTo(3);

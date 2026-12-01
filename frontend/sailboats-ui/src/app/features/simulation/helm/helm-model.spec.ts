@@ -97,4 +97,16 @@ describe('helm model', () => {
     expect(computeDrive(sheeted, 0, 90).heelLoad).toBeGreaterThan(0.5); // beam reach, over-sheeted: heels
     expect(computeDrive(sheeted, 90, 270).heelLoad).toBe(0); // head to wind: both sails flog
   });
+
+  it('loses drive monotonically as a sail is sheeted past its optimum', () => {
+    const beta = 90;
+    const best = optimalSheet(beta);
+    let last = Infinity;
+    for (let sheet = best; sheet <= 1.0001; sheet += 0.01) {
+      const t = evaluateSail(1, Math.min(1, sheet), beta).thrust;
+      expect(t).toBeLessThanOrEqual(last + 1e-9);
+      last = t;
+    }
+    expect(last).toBeGreaterThan(0); // a stalled sail still pulls a little
+  });
 });

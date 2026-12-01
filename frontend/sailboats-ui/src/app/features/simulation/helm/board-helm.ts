@@ -32,6 +32,8 @@ const KITE_STEER_RATE = 7; // bar tilt per second
 const KITE_STEER_RETURN = 9;
 const BAR_RATE = 1.0;
 export const DEFAULT_BAR = 0.6;
+/** Window position (fraction of the edge) the kite is redirected to when Q/E are held in the air. */
+const REDIRECT_POS = 0.65;
 
 export interface BoardKeys {
   left: boolean;
@@ -54,6 +56,8 @@ export interface BoardContext {
   kind: BoardKind;
   /** Rider on foot (server state): W/S walk, A/D turn on the spot. */
   walking?: boolean;
+  /** In the air (server state): Q/E choose the side the kite is redirected to. */
+  airborne?: boolean;
 }
 
 /** Heading relative to the downwind direction, (-180, 180] (server: signedDelta(heading, windDir)). */
@@ -152,10 +156,13 @@ function steerKiteBar(
   } else {
     kiteSteer = approach(kiteSteer, 0, KITE_STEER_RETURN * ctx.dt);
   }
+  // In the air Q/E pick the redirect side for the landing; otherwise the
+  // autopilot spot is the power zone on the side we travel.
+  const redirect = ctx.airborne && keys.q !== keys.e ? (keys.q ? -REDIRECT_POS : REDIRECT_POS) : null;
   return {
     kiteSteer,
     kiteAuto: ctx.autoTrim && !keys.q && !keys.e,
-    kitePos: optimalKitePos(ctx.headingDeg, ctx.windDirectionDeg),
+    kitePos: redirect ?? optimalKitePos(ctx.headingDeg, ctx.windDirectionDeg),
   };
 }
 

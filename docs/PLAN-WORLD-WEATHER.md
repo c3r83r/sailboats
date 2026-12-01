@@ -134,7 +134,7 @@ interface ForecastEntry { fromMinutes: number; toMinutes: number; regime: string
      sygnał sztormu, s. 143; poprzedza zwykle przelotne opady, burzę albo sztorm). Wzrost
      symetrycznie.
    - **Dobowy cykl termiki** (s. 130): w `calm`/`fair`/`breezy` wiatr rośnie od porannej ciszy do
-     maksimum ok. 13–14, a wieczorem słabnie. W nocy zostaje 55–75% wiatru reżimu, w szczycie do
+     maksimum ok. 13–14, a wieczorem słabnie. W nocy i rano zostaje 75% wiatru reżimu, w szczycie do
      ok. 115%. Chmury (zachmurzenie, altostratus) osłabiają grzanie. Cykl jest w osi czasu, więc stan
      i prognoza go dzielą. Pogoda stała ma stały wiatr.
 3. **Pole wiatru `windAt(x, y, t)`.** Składowe:

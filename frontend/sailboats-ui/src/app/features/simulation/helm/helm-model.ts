@@ -15,6 +15,9 @@ export const KNOTS_PER_UNIT = 4;
 /** Below this deploy fraction a sail counts as furled. */
 const SAIL_UP = 0.05;
 
+/** Drive of a stalled (over-sheeted) sail, as a fraction of its area. */
+const STALL_THRUST = 0.2;
+
 // Control rates (per second).
 const RUDDER_RATE = 2.2;
 const RUDDER_RETURN = 3.2;
@@ -85,12 +88,14 @@ export function evaluateSail(deploy: number, sheet: number, beta: number, noGoDe
   if (diff > 0.28) {
     // Hauled past the optimum: stalls, big drag, little thrust.
     const stallArea = deploy * 0.4;
-    return { power: stallArea * projection, thrust: stallArea * 0.5, state: 'stall' };
+    return { power: stallArea * projection, thrust: deploy * STALL_THRUST, state: 'stall' };
   }
   // Sweet spot: working area = deploy (reef) x how close the sheet is to the
   // optimum. Angle independent on purpose; the server polar shapes the speed.
+  // Over-sheeted it never drops below the stalled sail's drive, so the curve
+  // falls monotonically into the stall instead of dipping to zero first.
   const quality = 1 - Math.abs(diff) / 0.25;
-  const area = deploy * clamp(quality, 0, 1);
+  const area = diff > 0 ? Math.max(deploy * clamp(quality, 0, 1), deploy * STALL_THRUST) : deploy * clamp(quality, 0, 1);
   return { power: area * (0.5 + 0.5 * projection), thrust: area, state: 'trim' };
 }
 

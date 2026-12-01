@@ -312,7 +312,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const b = this.boardInfo;
     if (kind && b.airborne) {
       return kind === 'kite'
-        ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy i miękko wylądujesz.'
+        ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy (Q/E wybiera stronę) i miękko wylądujesz.'
         : 'W powietrzu! Q = maszt do przodu (opuszcza dziób), E = do tyłu (podnosi). Ląduj lekko na rufę, nie na dziób.';
     }
     if (kind === 'kite' && b.landing === 'crash') {
@@ -1025,6 +1025,7 @@ export class AppComponent implements OnInit, OnDestroy {
           autoTrim: this.autoTrim,
           kind: board,
           walking: this.boardInfo.walking || this.boardInfo.swimming,
+          airborne: this.boardInfo.airborne,
         },
       );
       const jump = this.pressed.has(' ') || performance.now() < this.jumpUntil;

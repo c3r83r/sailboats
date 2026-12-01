@@ -11,8 +11,8 @@ public enum Regime {
     // nimbostratus). "floor" is the wind left at night by the diurnal thermal
     // cycle (1 = none, see WeatherTimeline#diurnal).
     //          wind  gusty cloud  rain  storm fog   hPa   stratus alto  cirrus conv  floor minDur maxDur
-    CALM(        3.0, 0.15, 0.10, 0.00, 0.00, 0.05, 1024, 0.00, 0.05, 0.25,  0.0, 0.55,   40, 120),
-    FAIR(        6.0, 0.25, 0.30, 0.00, 0.00, 0.00, 1018, 0.00, 0.05, 0.30,  0.0, 0.60,   60, 180),
+    CALM(        3.0, 0.15, 0.10, 0.00, 0.00, 0.05, 1024, 0.00, 0.05, 0.25,  0.0, 0.75,   40, 120),
+    FAIR(        6.0, 0.25, 0.30, 0.00, 0.00, 0.00, 1018, 0.00, 0.05, 0.30,  0.0, 0.75,   60, 180),
     BREEZY(      9.0, 0.35, 0.35, 0.00, 0.00, 0.00, 1012, 0.05, 0.15, 0.45,  0.0, 0.75,   45, 150),
     // Warm front (podręcznik s. 134-136): nimbostratus, continuous rain, steady wind.
     OVERCAST(    7.0, 0.15, 0.90, 0.50, 0.00, 0.10, 1007, 0.75, 0.85, 0.15,  0.0, 1.00,   40, 120),

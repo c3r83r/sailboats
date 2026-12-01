@@ -1240,6 +1240,11 @@ public class LakeWorld {
         boat.setHeel(boat.getHeel() * 0.9);
         if (landing != null) {
             BoardJumps.land(boat, now, landing);
+            if (kite && !landing.crashed()) {
+                // Landed: dive the kite back into the power zone to ride away.
+                double az = boat.getKiteAngle();
+                boat.setKiteHeading(az < 0 ? 135 : -135);
+            }
         }
     }
 

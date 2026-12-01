@@ -99,4 +99,11 @@ describe('board helm', () => {
     expect(riding.walk).toBe(0);
     expect(riding.main.sheet).toBeGreaterThan(0.4);
   });
+
+  it('in the air Q/E choose the side the kite is redirected to', () => {
+    const ctx = { dt: 0.05, headingDeg: 0, windDirectionDeg: WIND, autoTrim: false, kind: 'kite' as const, airborne: true };
+    expect(stepBoard({ ...up }, { ...NO_KEYS, e: true }, ctx).kitePos).toBeCloseTo(0.65);
+    expect(stepBoard({ ...up }, { ...NO_KEYS, q: true }, ctx).kitePos).toBeCloseTo(-0.65);
+    expect(stepBoard({ ...up }, NO_KEYS, ctx).kitePos).toBeCloseTo(optimalKitePos(0, WIND), 5);
+  });
 });

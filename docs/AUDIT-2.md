@@ -71,8 +71,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **Charakterystyki latarń** (s. 66): Fl/Fl(3)/Oc/Fl(4), w dzień nie świecą. Zostaje: rytmiczne światła
   znaków bocznych nocą, stożek przy żaglach i silniku naraz, światła jednostek w 2D, stare komentarze
   „+Z = lewa burta” w modelach 3D (w rzeczywistości +Z to prawa burta).
-- [ ] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
-  `LakeWorld`~~ (zrobione), niemonotoniczne `evaluateSail` (zostaje).
+- [x] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
+  `LakeWorld`~~ (zrobione), ~~niemonotoniczne `evaluateSail`~~ (zrobione).
 - [ ] **Testy:** ~~NaN/Inf w nowych polach sterowania dla każdej jednostki~~ i ~~reset stanu przy
   zmianie jednostki~~ (`InputSanityTest`); zostaje spec `ChaseCamera`.
 
@@ -92,6 +92,6 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **P2: wiatr pozorny w KiteFlight:** jednostki prędkości i wiatru są pomieszane; przesunięcie
   nie jest zerowane na plaży ani w wodzie.
 - [x] **P2: moc w HUD i cel autopilota ignorują przesunięcie okna i gradient.**
-- [ ] **P2: kierunku przekierowania przy lądowaniu nie da się wybrać** (podpowiedź do poprawy albo Q/E w locie).
-- [ ] **P2: drobne:** martwy `el=10` przy ponownym starcie, `kiteHeading=0` po lądowaniu, zaokrąglanie
+- [x] **P2: kierunku przekierowania przy lądowaniu nie da się wybrać** (podpowiedź do poprawy albo Q/E w locie).
+- [x] **P2: drobne:** martwy `el=10` przy ponownym starcie, `kiteHeading=0` po lądowaniu, zaokrąglanie
   progu wiatru w podpowiedzi.

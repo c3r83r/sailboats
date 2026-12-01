@@ -103,9 +103,9 @@ class WeatherTimelineTest {
         assertThat(peakHour).isBetween(13.0, 14.0);
         double morning = WeatherTimeline.diurnal(Regime.FAIR, 7, 0.3);
         double evening = WeatherTimeline.diurnal(Regime.FAIR, 20, 0.3);
-        assertThat(peak).isGreaterThan(morning * 1.5);
+        assertThat(peak).isGreaterThan(morning * 1.4);
         assertThat(evening).isCloseTo(morning, offset(1e-9));
-        assertThat(WeatherTimeline.diurnal(Regime.CALM, 3, 0.1)).isLessThan(0.6);
+        assertThat(WeatherTimeline.diurnal(Regime.CALM, 3, 0.1)).isCloseTo(0.75, offset(0.01));
         // Clouds cut the heating.
         assertThat(WeatherTimeline.diurnal(Regime.FAIR, 13.5, 0.9)).isLessThan(WeatherTimeline.diurnal(Regime.FAIR, 13.5, 0.1));
         // Fronts do not care about the time of day.
