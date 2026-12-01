@@ -106,8 +106,22 @@ public class LakeWorld {
     private static final double BOARD_PIVOT_RATE = 45;
     private static final double SWIM_SPEED = 0.12;
     private static final double RAKE_MIN_DRIVE = 0.3;
+    // Kite: keeps flying in lulls down to this fraction of the launch minimum, for
+    // up to the grace time below it; lands at this window-edge spot (deg).
+    private static final double KITE_KEEP_FRACTION = 0.7;
+    private static final long KITE_LULL_GRACE_MS = 2500;
+    private static final double KITE_LANDING_AZ = 82;
+    private static final double KITE_LANDING_EL = 10;
     // A kite pulling harder than this drags a rider standing on the sand.
     private static final double BEACH_DRAG_PULL = 1.2;
+    // Rudder: best at up to ~45 deg; beyond it brakes (fraction of the target speed
+    // at full lock) and turns less. Bots stay at the optimum.
+    private static final double RUDDER_OPTIMUM_DEG = 45;
+    private static final double RUDDER_OVERSTEER_BRAKE = 0.35;
+    private static final double RUDDER_OVERSTEER_TURN = 0.6;
+    private static final double BOT_MAX_RUDDER = RUDDER_OPTIMUM_DEG / 60.0;
+    // Slowing down happens at this fraction of the speed-up response (momentum).
+    private static final double COAST_RESPONSE = 0.35;
     // Heel: free up to this angle, then the drive falls off as cos^2 of the excess.
     private static final double HEEL_FREE_DEG = 12;
     // Ballasted keelboats: heel saturates toward this limit; past BROACH_HEEL_DEG
@@ -650,12 +664,22 @@ public class LakeWorld {
             double overHeel = Math.toRadians(Math.max(0, Math.abs(boat.getHeel()) - HEEL_FREE_DEG));
             targetSpeed *= Math.pow(Math.cos(Math.min(overHeel, Math.PI / 2)), 2);
 
-            double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * vessel.speedResponse();
+            // Over-steering (past ~45 deg) brakes hard and hardly turns any faster
+            // (podręcznik s. 38).
+            double rudderDeg = Math.abs(boat.getRudder()) * MAX_RUDDER_DEG;
+            double overSteer = Math.max(0, (rudderDeg - RUDDER_OPTIMUM_DEG) / (MAX_RUDDER_DEG - RUDDER_OPTIMUM_DEG));
+            double flowNow = Math.min(1.0, boat.getSpeed() / TURN_SPEED_REF);
+            targetSpeed *= 1 - RUDDER_OVERSTEER_BRAKE * overSteer * flowNow;
+            // A hull carries its way: it slows more gently than it speeds up, so a
+            // brisk tack keeps much of its speed (s. 47).
+            double response = targetSpeed < boat.getSpeed()
+                ? vessel.speedResponse() * COAST_RESPONSE : vessel.speedResponse();
+            double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * response;
             nextSpeed = Math.max(0, Math.min(vessel.maxSpeed(), nextSpeed));
 
             double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
             double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
-            double turn = vessel.turnGain() * Math.sin(2 * rudderRad) * flow;
+            double turn = vessel.turnGain() * Math.sin(2 * rudderRad) * flow * (1 - RUDDER_OVERSTEER_TURN * overSteer);
             double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 
             double rudderBrake = 1.0 - RUDDER_DRAG * Math.abs(Math.sin(rudderRad)) * flow;
@@ -790,8 +814,30 @@ public class LakeWorld {
         // Raising / dropping the rig follows the rider's wish, with a delay up.
         // On the sand the rig / kite simply lies there.
         boolean ashore = terrain.sdfAt(boat.getX(), boat.getY()) < 0;
-        boolean enoughWind = !kite || localKnots >= v.minWindKnots();
-        if (!boat.isRigWantedUp() || !enoughWind || (ashore && !kite)) {
+        // A kite launches at the minimum wind but, once flying, stays up in lulls
+        // down to ~70% of it (more easily high up, where it blows harder; book
+        // s. 48) and drops only after a few seconds below that.
+        boolean enoughWind = true;
+        if (kite) {
+            boolean flying = !boat.isRigDown();
+            double gradient = (0.85 + 0.3 * Math.sin(Math.toRadians(boat.getKiteElevation()))) / 1.02;
+            double needed = flying ? v.minWindKnots() * KITE_KEEP_FRACTION / gradient : v.minWindKnots();
+            if (localKnots >= needed) {
+                boat.setLowWindSince(0);
+            } else if (!flying) {
+                enoughWind = false;
+            } else {
+                if (boat.getLowWindSince() == 0) {
+                    boat.setLowWindSince(now);
+                }
+                enoughWind = now - boat.getLowWindSince() < KITE_LULL_GRACE_MS;
+            }
+        }
+        // Landing a kite: the rider first brings it to the edge of the window,
+        // then lays it on the water (book s. 21, 33).
+        boolean landingKite = kite && !boat.isRigWantedUp() && !boat.isRigDown() && enoughWind && !ashore
+            && !boat.isAirborne() && !kiteAtLandingSpot(boat);
+        if ((!boat.isRigWantedUp() && !landingKite) || !enoughWind || (ashore && !kite)) {
             boat.setRigDown(true);
             boat.setRigUpAt(0);
         } else if (boat.isRigDown()) {
@@ -849,11 +895,22 @@ public class LakeWorld {
                 } else {
                     double steer = boat.getKiteSteer();
                     double slow = 1;
-                    if (boat.isZenith() || boat.isKiteAuto()) {
+                    if (landingKite) {
+                        // Bring it down at the window edge on its current side.
+                        double side = boat.getKiteAngle() >= 0 ? 1 : -1;
+                        double[] pilot = KiteFlight.autopilot(boat, side * KITE_LANDING_AZ, KITE_LANDING_EL);
+                        steer = pilot[0];
+                        slow = Math.max(0.5, pilot[1]);
+                    } else if (boat.isZenith() || boat.isKiteAuto()) {
                         double targetAz = boat.isZenith() ? 0
                             : clampFinite(boat.getKitePosTarget() * KITE_EDGE_DEG + boat.getKiteShift(), -85, 85);
+                        // In a blow the autopilot flies higher, out of the power zone,
+                        // before the pull gets dangerous.
+                        double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
+                        double load = windUnits * bar / VesselClass.KITE_OVERPOWER;
+                        double rideEl = KITE_RIDE_ELEVATION + 35 * clampFinite((load - 0.7) / 0.35, 0, 1);
                         double[] pilot = KiteFlight.autopilot(boat, targetAz,
-                            boat.isZenith() ? 90 : KITE_RIDE_ELEVATION);
+                            boat.isZenith() ? 90 : rideEl);
                         steer = pilot[0];
                         slow = pilot[1];
                     }
@@ -1085,6 +1142,10 @@ public class LakeWorld {
                 boat.setY(clampAxis(ny, worldHeight));
             }
         }
+    }
+
+    private static boolean kiteAtLandingSpot(BoatState boat) {
+        return Math.abs(boat.getKiteAngle()) >= KITE_LANDING_AZ - 6 && boat.getKiteElevation() <= KITE_LANDING_EL + 6;
     }
 
     /** Deep water drifts a board; here the rider can stand on the bottom. */
@@ -1495,7 +1556,7 @@ public class LakeWorld {
             // then sheet in once it has fallen off far enough to drive.
             bot.setSailTrim(offWind < BOT_RECOVER_DRIVE_DEG ? 0.0 : 0.9);
             double err = signedDelta(reach, bot.getHeading());
-            bot.setRudder(Math.max(-1.0, Math.min(1.0, err / 45.0)));
+            bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
             if (bot.getSpeed() >= BOT_RECOVER_EXIT_SPEED && offWind >= BOT_NOGO_DEG) {
                 brain.recovering = false;
             }
@@ -1539,7 +1600,7 @@ public class LakeWorld {
         targetHeading = avoidIrons(targetHeading, windFrom, brain);
 
         double err = signedDelta(targetHeading, bot.getHeading());
-        bot.setRudder(Math.max(-1.0, Math.min(1.0, err / 45.0)));
+        bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
         // Autotrim: keep the sheets perfectly set so the bot always sails the full
         // speed polar for its point of sail (the polar already shapes drive by
         // angle, so optimal trim is full draught) - but reef in strong wind so the

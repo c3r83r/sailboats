@@ -90,4 +90,11 @@ describe('helm model', () => {
     expect(computeDrive(controls, 0, WIND, false).sailTrim).toBeCloseTo(1);
     expect(computeDrive(controls, 0, WIND, false).jibState).toBe('down');
   });
+
+  it('loads (heels) the boat only with sails that draw, not with flogging ones', () => {
+    const c = { ...freshControls(), anchored: false };
+    const sheeted = { ...c, main: { deploy: 1, sheet: 0.9, side: 0 }, jib: { deploy: 1, sheet: 0.9, side: 0 } };
+    expect(computeDrive(sheeted, 0, 90).heelLoad).toBeGreaterThan(0.5); // beam reach, over-sheeted: heels
+    expect(computeDrive(sheeted, 90, 270).heelLoad).toBe(0); // head to wind: both sails flog
+  });
 });

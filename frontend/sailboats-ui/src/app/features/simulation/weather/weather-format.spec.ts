@@ -5,7 +5,7 @@ describe('weather format', () => {
     expect(beaufort(0)).toBe(0);
     expect(beaufort(10)).toBe(3);
     expect(beaufort(15)).toBe(4);
-    expect(beaufort(displayKnots(13))).toBe(7); // a game "gale"
+    expect(beaufort(displayKnots(14.5))).toBe(8); // a game "gale" is a real 8 B gale (podręcznik s. 145)
     expect(beaufort(70)).toBe(12);
   });
 

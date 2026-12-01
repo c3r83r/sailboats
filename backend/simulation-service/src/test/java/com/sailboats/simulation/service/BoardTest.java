@@ -459,4 +459,24 @@ class BoardTest {
         assertThat(boat.isSwimming()).isTrue();
         assertThat(boat.getX()).as("swam forward").isGreaterThan(3.25);
     }
+
+    @Test
+    void aFlyingKiteRidesOutAShortLull() {
+        LakeWorld world = lake();
+        BoatState boat = kiteUp(world, -30, 35, 90);
+        // 5 game knots: below the 6 kn launch minimum, above the ~4.2 kn keep-flying limit.
+        run(world, boat, T0, 100, 5, 0.2, t -> kite(0.6, RIDE_POS, false, false));
+        assertThat(boat.isKiteUp()).isTrue();
+    }
+
+    @Test
+    void layingTheKiteDownFlysItToTheWindowEdgeFirst() {
+        LakeWorld world = lake();
+        BoatState boat = kiteUp(world, -20, 30, 0);
+        long now = run(world, boat, T0, 2, 10, 0.2, t -> new ControlInput(ID, 0, 0.6, 0, false, 0, 0, true, false, false, 0, 0, false));
+        assertThat(boat.isRigDown()).as("not dropped in the power zone").isFalse();
+        run(world, boat, now, 200, 10, 0.2, t -> new ControlInput(ID, 0, 0.6, 0, false, 0, 0, true, false, false, 0, 0, false));
+        assertThat(boat.isRigDown()).as("landed at the edge").isTrue();
+        assertThat(boat.isCapsized()).isFalse();
+    }
 }

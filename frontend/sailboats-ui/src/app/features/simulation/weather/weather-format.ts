@@ -19,7 +19,7 @@ export function beaufort(knots: number): number {
 }
 
 export const REGIME_LABELS: Record<WeatherRegime, string> = {
-  calm: 'Bezwietrznie',
+  calm: 'Słaby wiatr',
   fair: 'Słonecznie',
   breezy: 'Wietrznie',
   overcast: 'Pochmurno',

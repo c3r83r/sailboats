@@ -134,10 +134,11 @@ export function computeDrive(
     // applies the point-of-sail polar, so this stays angle-free.
     sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1) : clamp(main.thrust, 0, 1),
     // How hard the sails are loaded (area x sheet): keeps rising past the
-    // drive optimum, because an over-sheeted sail still heels the boat.
+    // drive optimum, because an over-sheeted sail still heels the boat. A
+    // flogging (luffing) or furled sail carries no load (podręcznik s. 34).
     heelLoad: hasJib
-      ? clamp(controls.main.deploy * controls.main.sheet * 0.62 + controls.jib.deploy * controls.jib.sheet * 0.38, 0, 1)
-      : clamp(controls.main.deploy * controls.main.sheet, 0, 1),
+      ? clamp(sailLoad(controls.main, main.state) * 0.62 + sailLoad(controls.jib, jib.state) * 0.38, 0, 1)
+      : clamp(sailLoad(controls.main, main.state), 0, 1),
     mainThrust: main.thrust,
     jibThrust: jib.thrust,
     mainPower: main.power,
@@ -146,6 +147,10 @@ export function computeDrive(
     jibState: jib.state,
     pointOfSail: classifyPointOfSail(beta),
   };
+}
+
+function sailLoad(sail: SailControl, state: SailVisualState): number {
+  return state === 'luff' || state === 'down' ? 0 : sail.deploy * sail.sheet;
 }
 
 /** Visual heel -1..+1 (positive = to starboard) from the rig force. */

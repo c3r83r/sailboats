@@ -24,10 +24,10 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 ## P1: jachty (podręcznik)
 
 - [x] **Przechył nie hamuje** (s. 35). Poprawka: `targetSpeed *= cos²(max(0, |heel| − 12°))`.
-- [ ] **Łopoczący żagiel przechyla łódź** (s. 34). Poprawka: `heelLoad` liczyć tylko z żagli, które pracują.
-- [ ] **Ster** (s. 38: optimum 35–45°, większe wychylenie mocno hamuje i wolno skręca). Poprawka:
+- [x] **Łopoczący żagiel przechyla łódź** (s. 34). Poprawka: `heelLoad` liczyć tylko z żagli, które pracują.
+- [x] **Ster** (s. 38: optimum 35–45°, większe wychylenie mocno hamuje i wolno skręca). Poprawka:
   kara rośnie powyżej 45°, a boty wychylają ster najwyżej o 45°.
-- [ ] **Zwrot przez sztag zabija prędkość** (s. 47). Poprawka: łódź wytraca prędkość wolniej, niż ją zbiera.
+- [x] **Zwrot przez sztag zabija prędkość** (s. 47). Poprawka: łódź wytraca prędkość wolniej, niż ją zbiera.
 - [ ] **Brak zrównoważenia żaglowego** (s. 37–38). Poprawka: różnica ciągu grot/fok tworzy moment,
   który ostrzy albo odpada.
 - [ ] **Wiatr pozorny w przechyle i trymie** (s. 31, 35).
@@ -36,8 +36,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 ## P1: pogoda i nawigacja
 
 - [ ] **Tendencja ciśnienia** (s. 141, 144): progi HUD w skali gry albo mniejsze amplitudy.
-- [ ] **Etykiety a skala Beauforta** (s. 145): „Bezwietrznie” to 2–3°B, a „Sztorm” 7°B. Poprawka:
-  nowe nazwy reżimów i nazwa °B w panelu.
+- [x] **Etykiety a skala Beauforta** (s. 145): „Bezwietrznie” to 2–3°B, a „Sztorm” 7°B. Zrobione:
+  „Sztorm” ma teraz prawdziwe 8°B (14,5 kn gry, ok. 36 kn), a reżim CALM nazywa się „Słaby wiatr”.
 - [ ] **Fronty** (s. 134–137): ciepły to Ci → Cs → As → Ns i opad ciągły, przelotne opady to Cb;
   cirrusy zapowiadają front.
 - [ ] **Napływ do Cb** (s. 138; kite s. 39): przed nadejściem chmury wiatr wieje w jej stronę.
@@ -80,11 +80,11 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
   prędkości.
 - [x] **P0: głęboka woda, pędnik lub latawiec w wodzie i za słaby wiatr = brak wyjścia** (s. 52, 54:
   bodydrag, selfrescue). Poprawka: pływanie wpław (W/S, A/D), flaga `swimming`, właściwe podpowiedzi.
-- [ ] **P1: latawiec spada przy każdym chwilowym spadku poniżej progu.** Poprawka: histereza (start
+- [x] **P1: latawiec spada przy każdym chwilowym spadku poniżej progu.** Poprawka: histereza (start
   od progu, utrzymanie od ok. 70% progu, wyżej łatwiej, s. 48) z kilkoma sekundami tolerancji.
-- [ ] **P1: G kładzie latawiec natychmiast z każdego miejsca okna** (s. 21: lądowanie z krawędzi).
+- [x] **P1: G kładzie latawiec natychmiast z każdego miejsca okna** (s. 21: lądowanie z krawędzi).
   Poprawka: autopilot sprowadza go najpierw na krawędź.
-- [ ] **P1: autopilot przy barze wciągniętym w silnym wietrze wywraca co kilka sekund.** Poprawka:
+- [x] **P1: autopilot przy barze wciągniętym w silnym wietrze wywraca co kilka sekund.** Poprawka:
   autopilot podnosi latawiec przy dużej mocy; podpowiedź o wywrotce musi wygrywać z „startuje z wody”.
 - [ ] **P2: wiatr pozorny w KiteFlight:** jednostki prędkości i wiatru są pomieszane; przesunięcie
   nie jest zerowane na plaży ani w wodzie.

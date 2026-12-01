@@ -95,6 +95,8 @@ public class BoatState {
     private boolean walking;
     private boolean ashore;
     private boolean swimming;
+    // Kite: since when the wind has been too light to keep it flying (0 = fine).
+    private long lowWindSince;
     private double walkInput;
     // Kite flight: where its leading edge points on the window (deg, 0 = up to
     // the zenith, +90 = rider's right), bar tilt, autopilot, and how far the
