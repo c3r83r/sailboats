@@ -196,6 +196,31 @@ export interface Buoy {
   y: number;
 }
 
+/**
+ * A buoy a player dropped as a navigation aid (no physics; separate from the
+ * health buoys). Shared marks (up to 3 per player, numbered 1..3 = I, II, III)
+ * are seen by everyone on the lake with the owner's name; private ones (up to
+ * 10, numbered 1..10) only by their owner. They go when the owner leaves the lake.
+ */
+export interface Mark {
+  id: string;
+  /** Boat id of the player who placed it. */
+  ownerId: string;
+  ownerName: string;
+  x: number;
+  y: number;
+  number: number;
+  shared: boolean;
+}
+
+/** Player marks, sent only in a frame where they changed (and on joining a lake). */
+export interface MarksUpdate {
+  /** Every shared mark on the lake (the player's own included). */
+  shared: Mark[];
+  /** The player's own private marks. */
+  mine: Mark[];
+}
+
 export interface IslandPoint {
   x: number;
   y: number;
@@ -330,6 +355,8 @@ export interface SimulationSnapshot {
   weather?: WeatherState;
   forecast?: Forecast;
   lightning?: LightningStrike[];
+  /** Present only when the marks changed (keep the last ones otherwise). */
+  marks?: MarksUpdate;
   yourBoatId?: string;
   worldWidth?: number;
   worldHeight?: number;
@@ -357,6 +384,9 @@ export interface SimulationState {
   forecast: Forecast | null;
   /** Strikes from the latest snapshot that carried any (renderers flash new ids). */
   lightning: LightningStrike[];
+  /** Player marks from the last snapshot that carried them: everyone's shared ones and our private ones. */
+  sharedMarks: Mark[];
+  myMarks: Mark[];
   playerBoatId: string | null;
   windDirection: number;
   windStrength: number;

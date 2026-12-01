@@ -78,8 +78,22 @@ public class SimulationEngine {
     private long lastErrorLogAt;
     private int suppressedErrors;
 
-    /** Snapshots of every lake for one tick, plus the lake list when it was refreshed. */
-    public record TickResult(Map<String, SimulationSnapshotDto> snapshots, List<LakeSummary> lakes) {
+    /**
+     * Snapshots of every lake for one tick, plus the lake list when it was
+     * refreshed and each lake's player marks (by lake id; sent only on change).
+     */
+    public record TickResult(Map<String, SimulationSnapshotDto> snapshots, List<LakeSummary> lakes,
+                             Map<String, MarkBoard> marks) {
+
+        public TickResult(Map<String, SimulationSnapshotDto> snapshots, List<LakeSummary> lakes) {
+            this(snapshots, lakes, Map.of());
+        }
+
+        /** The marks of one lake (empty for a lake this tick did not cover). */
+        public MarkBoard marksOf(String lakeId) {
+            MarkBoard board = marks == null || lakeId == null ? null : marks.get(lakeId);
+            return board == null ? MarkBoard.EMPTY : board;
+        }
     }
 
     /** Lightweight summary of an active lake for the browser UI. */
@@ -154,18 +168,20 @@ public class SimulationEngine {
             long now = simTimeMs;
             int total = worlds.size();
             Map<String, SimulationSnapshotDto> snapshots = new HashMap<>(total * 2);
+            Map<String, MarkBoard> marks = new HashMap<>(total * 2);
             for (LakeWorld world : worlds.values()) {
                 SimulationSnapshotDto snap = world.tick(now, weatherFeed.latest(world.getLakeId())).toBuilder()
                     .lakeTotal(total)
                     .build();
                 snapshots.put(world.getLakeId(), snap);
+                marks.put(world.getLakeId(), world.markBoard());
             }
             List<LakeSummary> lakes = null;
             if (now - lakesRefreshedAt >= LAKE_LIST_REFRESH_MS) {
                 lakesRefreshedAt = now;
                 lakes = listLakeSummaries();
             }
-            TickResult result = new TickResult(snapshots, lakes);
+            TickResult result = new TickResult(snapshots, lakes, marks);
             for (Consumer<TickResult> listener : listeners) {
                 listener.accept(result);
             }
@@ -259,6 +275,28 @@ public class SimulationEngine {
         LakeWorld world = worldOf(boatId);
         if (world != null) {
             world.fire(boatId, side, power);
+        }
+    }
+
+    /** Drop a mark at (x, y), or at the boat when both are null. */
+    public void placeMark(String boatId, boolean shared, Double x, Double y) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.placeMark(boatId, shared, x, y);
+        }
+    }
+
+    public void removeMark(String boatId, String markId) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.removeMark(boatId, markId);
+        }
+    }
+
+    public void clearMarks(String boatId, boolean shared) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.clearMarks(boatId, shared);
         }
     }
 

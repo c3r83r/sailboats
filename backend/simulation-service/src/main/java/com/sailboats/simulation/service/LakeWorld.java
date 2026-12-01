@@ -292,6 +292,17 @@ public class LakeWorld {
     // A boat that took damage this recently cannot switch (no escaping a fight).
     static final long VESSEL_SWITCH_LOCK_MS = 10_000;
 
+    // Buoys the players drop (navigation aids, tick thread only); requests from
+    // WebSocket threads queue up in arrival order, a player leaving included.
+    private final PlayerMarks marks = new PlayerMarks();
+    private final Queue<MarkOrder> pendingMarks = new ConcurrentLinkedQueue<>();
+
+    private enum MarkOp { PLACE, REMOVE, CLEAR, FORGET }
+
+    // x / y null = at the boat.
+    private record MarkOrder(MarkOp op, String boatId, boolean shared, Double x, Double y, String markId) {
+    }
+
     private final WorldMap map;
     private final TerrainGrid terrain;
     // The same terrain for keelboats: lagoon shoals count as shore.
@@ -455,6 +466,8 @@ public class LakeWorld {
     public void removeBoat(String boatId) {
         boats.remove(boatId);
         pendingControls.remove(boatId);
+        // Leaving the lake takes the player's marks along (applied on the next tick).
+        pendingMarks.add(new MarkOrder(MarkOp.FORGET, boatId, false, null, null, null));
     }
 
     /** Queue the latest helm input for a boat (applied on the next tick). */
@@ -476,6 +489,35 @@ public class LakeWorld {
         if (side != null && boats.containsKey(boatId)) {
             pendingFire.add(new FireOrder(boatId, side, power));
         }
+    }
+
+    /**
+     * Queue a mark drop at (x, y), or at the boat when both are null (applied on
+     * the next tick; a spot on land or outside the lake is ignored).
+     */
+    public void placeMark(String boatId, boolean shared, Double x, Double y) {
+        if (boats.containsKey(boatId)) {
+            pendingMarks.add(new MarkOrder(MarkOp.PLACE, boatId, shared, x, y, null));
+        }
+    }
+
+    /** Queue the removal of one of the player's own marks. */
+    public void removeMark(String boatId, String markId) {
+        if (markId != null && boats.containsKey(boatId)) {
+            pendingMarks.add(new MarkOrder(MarkOp.REMOVE, boatId, false, null, null, markId));
+        }
+    }
+
+    /** Queue the removal of all the player's private (or all their shared) marks. */
+    public void clearMarks(String boatId, boolean shared) {
+        if (boats.containsKey(boatId)) {
+            pendingMarks.add(new MarkOrder(MarkOp.CLEAR, boatId, shared, null, null, null));
+        }
+    }
+
+    /** The players' marks as of the last tick (tick thread). */
+    public MarkBoard markBoard() {
+        return marks.board();
     }
 
     private void applyPendingInput() {
@@ -536,6 +578,47 @@ public class LakeWorld {
             respawn(boat);
             boat.setHealth(health);
         }
+        MarkOrder markOrder;
+        while ((markOrder = pendingMarks.poll()) != null) {
+            applyMarkOrder(markOrder);
+        }
+    }
+
+    // Must run on the tick thread (see applyPendingInput).
+    private void applyMarkOrder(MarkOrder order) {
+        switch (order.op()) {
+            case PLACE -> {
+                BoatState boat = boats.get(order.boatId());
+                if (boat == null || boat.isBot()) {
+                    return;
+                }
+                Double x = order.x();
+                Double y = order.y();
+                if (x == null && y == null) {
+                    x = boat.getX(); // dropped over the side
+                    y = boat.getY();
+                } else if (x == null || y == null) {
+                    return;
+                }
+                // Finite first: Math.round turns NaN into 0, a valid spot.
+                if (!Double.isFinite(x) || !Double.isFinite(y)) {
+                    return;
+                }
+                double mx = round3(x);
+                double my = round3(y);
+                if (markSpotOk(mx, my)) {
+                    marks.place(boat.getBoatId(), boat.getName(), order.shared(), mx, my);
+                }
+            }
+            case REMOVE -> marks.remove(order.boatId(), order.markId());
+            case CLEAR -> marks.clear(order.boatId(), order.shared());
+            case FORGET -> marks.forget(order.boatId());
+        }
+    }
+
+    // Marks float: inside the lake and on water (a lagoon shoal is water too).
+    private boolean markSpotOk(double x, double y) {
+        return x >= 0 && x <= worldWidth && y >= 0 && y <= worldHeight && terrain.sdfAt(x, y) >= 0;
     }
 
     private static double clampFinite(double value, double min, double max) {

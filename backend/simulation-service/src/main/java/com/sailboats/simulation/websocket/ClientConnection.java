@@ -42,6 +42,10 @@ final class ClientConnection {
     final TokenBucket lakeOps = new TokenBucket(LAKE_OP_BURST, LAKE_OPS_PER_SECOND);
     // Vessel switches have their own budget (they must not eat the lake-change one).
     final TokenBucket vesselOps = new TokenBucket(2, 0.5);
+    // Placing / removing / clearing marks: a few clicks in a row, then 2 a second.
+    static final double MARK_OP_BURST = 5;
+    static final double MARK_OPS_PER_SECOND = 2;
+    final TokenBucket markOps = new TokenBucket(MARK_OP_BURST, MARK_OPS_PER_SECOND);
 
     private final long stallTimeoutMs;
     private final AtomicBoolean sending = new AtomicBoolean(false);
@@ -52,6 +56,15 @@ final class ClientConnection {
 
     /** Lake whose (static) islands this client already received; tick thread only. */
     String islandsSentFor;
+
+    /**
+     * Lake and versions of the player marks this client already received
+     * (see {@code MarkBoard}); tick thread only. A frame that was not accepted
+     * does not count, so the marks go out again with the next one.
+     */
+    String marksSentFor;
+    long sharedMarksSent = -1;
+    long myMarksSent = -1;
 
     ClientConnection(WebSocketSession session, String boatId, String userId, String quotedBoatId, long stallTimeoutMs) {
         this.session = session;

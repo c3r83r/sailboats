@@ -159,6 +159,21 @@ export class SimulationWsService {
     this.send({ type: 'chooseVessel', vessel });
   }
 
+  /** Drop a mark at (x, y) (2D click), or over the side of our boat without a spot (3D, B key). */
+  sendPlaceMark(shared: boolean, x?: number, y?: number): void {
+    const at = x !== undefined && y !== undefined && Number.isFinite(x) && Number.isFinite(y);
+    this.send(at ? { type: 'placeMark', shared, x, y } : { type: 'placeMark', shared });
+  }
+
+  sendRemoveMark(id: string): void {
+    this.send({ type: 'removeMark', id });
+  }
+
+  /** Remove all our private (`shared` false) or all our shared marks. */
+  sendClearMarks(shared: boolean): void {
+    this.send({ type: 'clearMarks', shared });
+  }
+
   private send(payload: object): void {
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(payload));

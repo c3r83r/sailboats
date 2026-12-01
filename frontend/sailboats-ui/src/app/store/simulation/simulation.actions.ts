@@ -12,6 +12,11 @@ export const SimulationActions = createActionGroup({
     Fire: props<{ side: FireSide; power: number }>(),
     'Join Lake': props<{ lakeId: string }>(),
     'Choose Vessel': props<{ vessel: VesselClass }>(),
+    /** Drop a mark at (x, y), or over the side of the boat without them. */
+    'Place Mark': props<{ shared: boolean; x?: number; y?: number }>(),
+    'Remove Mark': props<{ id: string }>(),
+    /** Remove all of our private (or all our shared) marks. */
+    'Clear Marks': props<{ shared: boolean }>(),
     'Create Lake': props<{
       size: LakeSize;
       bots: boolean;
