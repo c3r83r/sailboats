@@ -1,4 +1,4 @@
-import { beaufort, clock, displayKnots, settingsLabel, windFromName } from './weather-format';
+import { beaufort, clock, displayKnots, pressureTendency, settingsLabel, windFromName } from './weather-format';
 
 describe('weather format', () => {
   it('maps knots to the Beaufort scale', () => {
@@ -15,6 +15,19 @@ describe('weather format', () => {
     expect(windFromName(270)).toBe('S');
     expect(windFromName(0)).toBe('W'); // blowing east, from the west
     expect(windFromName(180)).toBe('E');
+  });
+
+  it('reads the barometer tendency on the game scale', () => {
+    // An ordinary change of weather (fair -> breezy, ~-6 hPa per game hour) is a plain fall ...
+    expect(pressureTendency(-1.5)).toBe('steady');
+    expect(pressureTendency(-4.9)).toBe('steady');
+    expect(pressureTendency(-6)).toBe('fall');
+    // ... while a front ahead of a gale (-16..-27) reads as a fast fall.
+    expect(pressureTendency(-12)).toBe('fast_fall');
+    expect(pressureTendency(-22)).toBe('fast_fall');
+    expect(pressureTendency(5)).toBe('rise');
+    expect(pressureTendency(15)).toBe('fast_rise');
+    expect(pressureTendency(NaN)).toBe('steady');
   });
 
   it('formats the game clock', () => {

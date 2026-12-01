@@ -10,6 +10,7 @@ import com.sailboats.common.dto.WeatherStateDto;
 import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.service.LakeWorld;
 import java.util.List;
+import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.Test;
 
 class LocalWeatherTest {
@@ -53,6 +54,63 @@ class LocalWeatherTest {
         // Sideways, the outflow turns the wind away from the cell.
         double east = w.windAt(14 + 4, 8).dirDeg();
         assertThat(east).isLessThan(90);
+    }
+
+    /** x-component (toward +x) of a wind sample. */
+    private static double u(LocalWeather.WindSample s) {
+        return Math.cos(Math.toRadians(s.dirDeg())) * s.knots();
+    }
+
+    private static CloudCellDto cb(double life) {
+        // r = 4 at (40, 40), drifting east (+x).
+        return new CloudCellDto("cb", "cumulonimbus", 40, 40, 4, 6, 30, 0.2, 0, life, life);
+    }
+
+    @Test
+    void approachingCumulonimbusDrawsTheWindTowardIt() {
+        // Podręcznik s. 138: ahead of a big Cb the wind blows toward the cloud.
+        LocalWeather w = new LocalWeather(90, 84);
+        long now = 6_000_000;
+        w.beginTick(now, weather(now, "thunderstorm", 4, 0.0, List.of(cb(1)), List.of()));
+        assertThat(w.phaseOf("cb")).isEqualTo(LocalWeather.Phase.MATURE);
+        // Ambient wind blows toward +y; 2.5 radii ahead of the cell it gains a
+        // component back toward the cell (-x) ...
+        assertThat(u(w.windAt(40 + 2.5 * 4, 40))).isLessThan(-1.5);
+        // ... but not behind it, nor far ahead.
+        assertThat(w.windAt(40 - 2.5 * 4, 40).dirDeg()).isCloseTo(90, Offset.offset(0.5));
+        assertThat(w.windAt(40 + 4.5 * 4, 40).dirDeg()).isCloseTo(90, Offset.offset(0.5));
+        // Closer in, the gust front blows out of the cell, hardest ahead of it.
+        double outAhead = u(w.windAt(40 + 1.2 * 4, 40));
+        double outBehind = u(w.windAt(40 - 1.2 * 4, 40));
+        assertThat(outAhead).isGreaterThan(3);
+        assertThat(outBehind).isLessThan(0);
+        assertThat(outAhead).isGreaterThan(-outBehind * 1.5);
+    }
+
+    @Test
+    void growingCumulonimbusOnlyDrawsAirIn() {
+        LocalWeather w = new LocalWeather(90, 84);
+        long now = 7_000_000;
+        w.beginTick(now, weather(now, "showers", 4, 0.0, List.of(cb(0.5)), List.of()));
+        w.beginTick(now + 1000, weather(now + 1000, "showers", 4, 0.0, List.of(cb(0.6)), List.of()));
+        assertThat(w.phaseOf("cb")).isEqualTo(LocalWeather.Phase.GROWING);
+        // No gust front yet: under the edge of the cell the wind is the ambient one.
+        LocalWeather.WindSample under = w.windAt(40, 40 + 4);
+        assertThat(under.knots()).isCloseTo(4, Offset.offset(0.01));
+        assertThat(under.dirDeg()).isCloseTo(90, Offset.offset(0.5));
+        // The updraft already pulls air in ahead of it.
+        assertThat(u(w.windAt(40 + 2.5 * 4, 40))).isLessThan(-0.5);
+    }
+
+    @Test
+    void dissipatingCumulonimbusOnlyBlowsOut() {
+        LocalWeather w = new LocalWeather(90, 84);
+        long now = 8_000_000;
+        w.beginTick(now, weather(now, "showers", 4, 0.0, List.of(cb(1)), List.of()));
+        w.beginTick(now + 1000, weather(now + 1000, "showers", 4, 0.0, List.of(cb(0.8)), List.of()));
+        assertThat(w.phaseOf("cb")).isEqualTo(LocalWeather.Phase.DECAYING);
+        assertThat(w.windAt(40 + 2.5 * 4, 40).dirDeg()).isCloseTo(90, Offset.offset(0.5));
+        assertThat(u(w.windAt(40 + 1.2 * 4, 40))).isGreaterThan(2);
     }
 
     @Test

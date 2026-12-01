@@ -2,12 +2,16 @@ import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { Forecast, ForecastEntry, WeatherState } from '../../../../store/simulation/simulation.models';
 import {
+  PressureTendency,
   REGIME_ICONS,
   REGIME_LABELS,
+  TENDENCY_ARROWS,
+  TENDENCY_LABELS,
   WARNING_LABELS,
   beaufort,
   clock,
   displayKnots,
+  pressureTendency,
   windFromName,
 } from '../../weather/weather-format';
 
@@ -54,9 +58,15 @@ interface ForecastRow {
             <small>porywy {{ gustDisplay(w) | number: '1.0-0' }} kn</small>
           </dd>
           <dt>Ciśnienie</dt>
-          <dd [class.falling]="w.pressureTrend < -1.5">
+          <dd
+            [class.falling]="tendency(w.pressureTrend) === 'fast_fall'"
+            [attr.title]="tendency(w.pressureTrend) === 'fast_fall' ? 'Szybki spadek ciśnienia zapowiada front: szkwały, burzę albo sztorm' : null"
+          >
             {{ w.pressure | number: '1.0-0' }} hPa
-            <small>{{ trendArrow(w.pressureTrend) }} {{ w.pressureTrend | number: '1.1-1' }} hPa/h</small>
+            <small>
+              {{ trendArrow(w.pressureTrend) }} {{ tendencyLabel(w.pressureTrend) }}
+              ({{ w.pressureTrend | number: '1.0-0' }} hPa/h)
+            </small>
           </dd>
           <dt>Fala</dt>
           <dd>{{ w.waveHeight | number: '1.1-1' }} m · okres {{ w.wavePeriod | number: '1.0-0' }} s</dd>
@@ -258,11 +268,17 @@ export class WeatherPanelComponent {
     return WARNING_LABELS[warning] ?? warning;
   }
 
+  /** Barometer tendency on the game scale (fronts pass in minutes of game time). */
+  tendency(trend: number): PressureTendency {
+    return pressureTendency(trend);
+  }
+
   trendArrow(trend: number): string {
-    if (trend <= -1.5) return '⇊';
-    if (trend < -0.3) return '↘';
-    if (trend > 0.3) return '↗';
-    return '→';
+    return TENDENCY_ARROWS[pressureTendency(trend)];
+  }
+
+  tendencyLabel(trend: number): string {
+    return TENDENCY_LABELS[pressureTendency(trend)];
   }
 
   visibilityLabel(visibility: number): string {

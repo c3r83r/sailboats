@@ -6,15 +6,22 @@ package com.sailboats.weather.model;
  * the fleet). Durations are in game minutes.
  */
 public enum Regime {
-    //          wind  gusty cloud  rain  storm fog   hPa   stratus alto  cirrus minDur maxDur
-    CALM(        3.0, 0.15, 0.10, 0.00, 0.00, 0.05, 1024, 0.00, 0.05, 0.25,   40, 120),
-    FAIR(        6.0, 0.25, 0.30, 0.00, 0.00, 0.00, 1018, 0.00, 0.05, 0.30,   60, 180),
-    BREEZY(      9.0, 0.35, 0.35, 0.00, 0.00, 0.00, 1012, 0.05, 0.15, 0.45,   45, 150),
-    OVERCAST(    7.0, 0.25, 0.85, 0.15, 0.00, 0.10, 1007, 0.55, 0.80, 0.20,   40, 120),
-    SHOWERS(     8.0, 0.45, 0.60, 0.45, 0.25, 0.00, 1004, 0.15, 0.40, 0.20,   30,  90),
-    THUNDERSTORM(9.0, 0.60, 0.80, 0.80, 1.00, 0.00, 1000, 0.25, 0.55, 0.10,   20,  50),
-    GALE(       14.5, 0.50, 0.90, 0.55, 0.10, 0.00,  990, 0.80, 0.70, 0.00,   40, 100),
-    FOG(         2.0, 0.10, 0.95, 0.00, 0.00, 0.90, 1020, 0.95, 0.10, 0.00,   30,  90);
+    // Rain is the lake-wide intensity; "conv" is the share of it falling as
+    // showers from convective cells (the rest is layered, steady rain from
+    // nimbostratus). "floor" is the wind left at night by the diurnal thermal
+    // cycle (1 = none, see WeatherTimeline#diurnal).
+    //          wind  gusty cloud  rain  storm fog   hPa   stratus alto  cirrus conv  floor minDur maxDur
+    CALM(        3.0, 0.15, 0.10, 0.00, 0.00, 0.05, 1024, 0.00, 0.05, 0.25,  0.0, 0.55,   40, 120),
+    FAIR(        6.0, 0.25, 0.30, 0.00, 0.00, 0.00, 1018, 0.00, 0.05, 0.30,  0.0, 0.60,   60, 180),
+    BREEZY(      9.0, 0.35, 0.35, 0.00, 0.00, 0.00, 1012, 0.05, 0.15, 0.45,  0.0, 0.75,   45, 150),
+    // Warm front (podręcznik s. 134-136): nimbostratus, continuous rain, steady wind.
+    OVERCAST(    7.0, 0.15, 0.90, 0.50, 0.00, 0.10, 1007, 0.75, 0.85, 0.15,  0.0, 1.00,   40, 120),
+    // Showers fall from cumulonimbus in cold, unstable air (s. 137-138), not from a warm front.
+    SHOWERS(     8.0, 0.45, 0.60, 0.45, 0.25, 0.00, 1004, 0.15, 0.25, 0.25,  1.0, 1.00,   30,  90),
+    THUNDERSTORM(9.0, 0.60, 0.80, 0.80, 1.00, 0.00, 1000, 0.25, 0.55, 0.10,  1.0, 1.00,   20,  50),
+    // Cold front: towering cumulonimbus and squalls rather than a low stratus deck.
+    GALE(       14.5, 0.50, 0.90, 0.55, 0.10, 0.00,  990, 0.30, 0.60, 0.00,  0.8, 1.00,   40, 100),
+    FOG(         2.0, 0.10, 0.95, 0.00, 0.00, 0.90, 1020, 0.95, 0.10, 0.00,  0.0, 1.00,   30,  90);
 
     final double windKnots;
     final double gustiness;
@@ -26,11 +33,14 @@ public enum Regime {
     final double stratus;
     final double altostratus;
     final double cirrus;
+    final double convective;
+    final double thermalFloor;
     final double minMinutes;
     final double maxMinutes;
 
     Regime(double windKnots, double gustiness, double cloudCover, double rain, double storm, double fog,
-           double pressure, double stratus, double altostratus, double cirrus, double minMinutes, double maxMinutes) {
+           double pressure, double stratus, double altostratus, double cirrus, double convective, double thermalFloor,
+           double minMinutes, double maxMinutes) {
         this.windKnots = windKnots;
         this.gustiness = gustiness;
         this.cloudCover = cloudCover;
@@ -41,6 +51,8 @@ public enum Regime {
         this.stratus = stratus;
         this.altostratus = altostratus;
         this.cirrus = cirrus;
+        this.convective = convective;
+        this.thermalFloor = thermalFloor;
         this.minMinutes = minMinutes;
         this.maxMinutes = maxMinutes;
     }
@@ -50,9 +62,17 @@ public enum Regime {
         return this == THUNDERSTORM || this == GALE;
     }
 
-    /** Arrival ahead of a warm front: wind backs and the sky lowers gradually. */
+    /**
+     * Arrival of a warm front: wind backs and the sky lowers gradually
+     * (cirrus, cirrostratus, altostratus, then nimbostratus with steady rain).
+     */
     boolean warmFront() {
-        return this == OVERCAST || this == SHOWERS;
+        return this == OVERCAST;
+    }
+
+    /** Showers come with cold, unstable air behind a trough: the wind veers a little. */
+    boolean showery() {
+        return this == SHOWERS;
     }
 
     boolean wet() {

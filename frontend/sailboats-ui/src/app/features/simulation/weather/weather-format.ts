@@ -52,6 +52,44 @@ export const WARNING_LABELS: Record<string, string> = {
   fog: 'Mgła — ograniczona widoczność',
 };
 
+/**
+ * Barometer tendency thresholds in hPa per game hour. The model's fronts sweep
+ * 10-30 hPa within minutes of game time (a game hour lasts ten real minutes),
+ * so real-world thresholds (~2 hPa/h is a fast fall) would fire on every change
+ * of weather. On the game scale a fast fall comes before showers, a storm or a
+ * gale (podręcznik s. 143: a fast fall announces a gale). Kept in sync with
+ * WeatherModelTest.
+ */
+export const PRESSURE_CHANGE = 5;
+export const PRESSURE_FAST_CHANGE = 12;
+
+export type PressureTendency = 'fast_fall' | 'fall' | 'steady' | 'rise' | 'fast_rise';
+
+export function pressureTendency(trend: number): PressureTendency {
+  if (!Number.isFinite(trend)) return 'steady';
+  if (trend <= -PRESSURE_FAST_CHANGE) return 'fast_fall';
+  if (trend <= -PRESSURE_CHANGE) return 'fall';
+  if (trend >= PRESSURE_FAST_CHANGE) return 'fast_rise';
+  if (trend >= PRESSURE_CHANGE) return 'rise';
+  return 'steady';
+}
+
+export const TENDENCY_LABELS: Record<PressureTendency, string> = {
+  fast_fall: 'spada szybko',
+  fall: 'spada',
+  steady: 'stałe',
+  rise: 'rośnie',
+  fast_rise: 'rośnie szybko',
+};
+
+export const TENDENCY_ARROWS: Record<PressureTendency, string> = {
+  fast_fall: '⇊',
+  fall: '↘',
+  steady: '→',
+  rise: '↗',
+  fast_rise: '⇈',
+};
+
 /** Order used in the "fixed weather" picker. */
 export const REGIME_ORDER: WeatherRegime[] = [
   'fair',

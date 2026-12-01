@@ -35,13 +35,13 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 
 ## P1: pogoda i nawigacja
 
-- [ ] **Tendencja ciśnienia** (s. 141, 144): progi HUD w skali gry albo mniejsze amplitudy.
+- [x] **Tendencja ciśnienia** (s. 141, 144): progi HUD w skali gry albo mniejsze amplitudy.
 - [x] **Etykiety a skala Beauforta** (s. 145): „Bezwietrznie” to 2–3°B, a „Sztorm” 7°B. Zrobione:
   „Sztorm” ma teraz prawdziwe 8°B (14,5 kn gry, ok. 36 kn), a reżim CALM nazywa się „Słaby wiatr”.
-- [ ] **Fronty** (s. 134–137): ciepły to Ci → Cs → As → Ns i opad ciągły, przelotne opady to Cb;
+- [x] **Fronty** (s. 134–137): ciepły to Ci → Cs → As → Ns i opad ciągły, przelotne opady to Cb;
   cirrusy zapowiadają front.
-- [ ] **Napływ do Cb** (s. 138; kite s. 39): przed nadejściem chmury wiatr wieje w jej stronę.
-- [ ] **Dobowy cykl termiki** (s. 130).
+- [x] **Napływ do Cb** (s. 138; kite s. 39): przed nadejściem chmury wiatr wieje w jej stronę.
+- [x] **Dobowy cykl termiki** (s. 130).
 - [x] **Cień wiatrowy skalowany wysokością przeszkody** (kite s. 50: 8–20×H); mierzeja nie zasłania laguny.
 - [x] **Venturi tylko między wysokimi przeszkodami** (kite s. 49).
 - [ ] **Oznakowanie szlaków** (s. 53, 65–68): jeden system i jeden kierunek na szlak; dziś kolory
