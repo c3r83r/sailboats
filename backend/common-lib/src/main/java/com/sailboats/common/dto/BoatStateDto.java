@@ -19,6 +19,12 @@ public record BoatStateDto(
     int deaths,
     boolean bot,
     double heel,
-    boolean capsized
+    boolean capsized,
+    // True wind at the boat (direction it blows toward, knots), incl. gusts,
+    // storm outflow and terrain shelter.
+    double windDir,
+    double windKnots,
+    // Anchored at a harbour quay: the hull is being repaired.
+    boolean repairing
 ) {
 }
