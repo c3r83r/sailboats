@@ -184,7 +184,8 @@ public class LakeWorld {
     // instead of tracking someone clear across the lake.
     private static final double BOT_SIGHT_RANGE = 11.0;
     private static final double BOT_FIRE_RANGE = 5.0;
-    private static final double BOT_NOGO_DEG = 42.0;
+    // Bots treat this much past the vessel's no-go edge as "in irons".
+    private static final double BOT_NOGO_MARGIN_DEG = 8.0;
     // How far ahead a bot looks for hazards, how close it keeps to landmasses and
     // how wide a buffer it leaves around the lake edge before bearing away. These
     // are deliberately generous so bots peel off well before grazing a shore.
@@ -1575,7 +1576,8 @@ public class LakeWorld {
         // off and rebuild speed on a reach BEFORE sailing normally again. The state
         // is sticky (commit to one side, power up past BOT_RECOVER_EXIT_SPEED) so
         // the bot does not claw straight back up and stall over and over.
-        if (!brain.recovering && bot.getSpeed() < BOT_IRONS_SPEED && offWind < BOT_NOGO_DEG) {
+        double noGo = bot.getVessel().noGoDeg() + BOT_NOGO_MARGIN_DEG;
+        if (!brain.recovering && bot.getSpeed() < BOT_IRONS_SPEED && offWind < noGo) {
             brain.recovering = true;
             brain.recoverSide = signedOff >= 0 ? 1.0 : -1.0;
         }
@@ -1586,7 +1588,7 @@ public class LakeWorld {
             bot.setSailTrim(offWind < BOT_RECOVER_DRIVE_DEG ? 0.0 : 0.9);
             double err = signedDelta(reach, bot.getHeading());
             bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
-            if (bot.getSpeed() >= BOT_RECOVER_EXIT_SPEED && offWind >= BOT_NOGO_DEG) {
+            if (bot.getSpeed() >= BOT_RECOVER_EXIT_SPEED && offWind >= noGo) {
                 brain.recovering = false;
             }
             return;
@@ -1626,7 +1628,7 @@ public class LakeWorld {
         targetHeading = steerClear(bot, targetHeading);
 
         // Never steer straight into the no-go zone; bear off to close-hauled.
-        targetHeading = avoidIrons(targetHeading, windFrom, brain);
+        targetHeading = avoidIrons(targetHeading, windFrom, brain, bot.getVessel().bestUpwindDeg());
 
         double err = signedDelta(targetHeading, bot.getHeading());
         bot.setRudder(Math.max(-BOT_MAX_RUDDER, Math.min(BOT_MAX_RUDDER, err / 45.0)));
@@ -1705,9 +1707,10 @@ public class LakeWorld {
         return Math.toDegrees(Math.atan2(dy, dx));
     }
 
-    private double avoidIrons(double heading, double windFrom, BotBrain brain) {
+    /** Keeps the course out of the no-go zone, close-hauled at the vessel's best VMG angle. */
+    private double avoidIrons(double heading, double windFrom, BotBrain brain, double closeHauled) {
         double diff = signedDelta(heading, windFrom);
-        if (Math.abs(diff) < BOT_NOGO_DEG) {
+        if (Math.abs(diff) < closeHauled) {
             // Pick a tack, but commit to it: only switch sides once the desired
             // heading is well onto the other tack, so the bot stops flip-flopping
             // around dead-upwind (which read as a string of failed tacks).
@@ -1722,7 +1725,7 @@ public class LakeWorld {
                 side = brain.tackSide; // hold the current tack
             }
             brain.tackSide = side;
-            return normalizeHeading(windFrom + side * BOT_NOGO_DEG);
+            return normalizeHeading(windFrom + side * closeHauled);
         }
         return normalizeHeading(heading);
     }

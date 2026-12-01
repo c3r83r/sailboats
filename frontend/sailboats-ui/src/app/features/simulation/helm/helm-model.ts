@@ -47,8 +47,11 @@ export function optimalSheet(beta: number): number {
   return clamp(1 - (beta - 30) / 130, 0, 1);
 }
 
-export function classifyPointOfSail(beta: number): PointOfSail {
-  if (beta < 30) return 'irons'; // W LINII WIATRU
+/** Default no-go edge when the vessel is unknown (deg off the wind). */
+export const DEFAULT_NO_GO_DEG = 30;
+
+export function classifyPointOfSail(beta: number, noGoDeg = DEFAULT_NO_GO_DEG): PointOfSail {
+  if (beta < noGoDeg) return 'irons'; // W LINII WIATRU
   if (beta < 50) return 'closehaul'; // OSTRY BAJDEWIND
   if (beta < 75) return 'close'; // BAJDEWIND
   if (beta < 105) return 'beam'; // POLWIATR
@@ -64,11 +67,11 @@ export interface SailResult {
 }
 
 /** Per-sail trim model: visual state, forward drive (thrust) and lateral power (heel). */
-export function evaluateSail(deploy: number, sheet: number, beta: number): SailResult {
+export function evaluateSail(deploy: number, sheet: number, beta: number, noGoDeg = DEFAULT_NO_GO_DEG): SailResult {
   if (deploy < SAIL_UP) {
     return { power: 0, thrust: 0, state: 'down' };
   }
-  if (beta < 32) {
+  if (beta < noGoDeg) {
     // In irons: the sail can only flog.
     return { power: 0, thrust: 0, state: 'luff' };
   }
@@ -112,9 +115,10 @@ export function computeDrive(
   headingDeg: number,
   windDirectionDeg: number,
   hasJib = true,
+  noGoDeg = DEFAULT_NO_GO_DEG,
 ): DriveResult {
   const beta = betaOf(headingDeg, windDirectionDeg);
-  const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta);
+  const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta, noGoDeg);
 
   // Jib: self-tacking on most points of sail. Dead downwind it is blanketed by
   // the main and luffs unless winged out to windward ("na motyla").
@@ -126,7 +130,7 @@ export function computeDrive(
     const area = controls.jib.deploy;
     jib = winged ? { power: area * 0.5, thrust: area * 0.9, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
   } else {
-    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta);
+    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
   }
 
   return {
@@ -145,7 +149,7 @@ export function computeDrive(
     jibPower: jib.power,
     mainState: main.state,
     jibState: jib.state,
-    pointOfSail: classifyPointOfSail(beta),
+    pointOfSail: classifyPointOfSail(beta, noGoDeg),
   };
 }
 

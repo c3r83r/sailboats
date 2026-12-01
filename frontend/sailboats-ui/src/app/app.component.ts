@@ -1058,7 +1058,7 @@ export class AppComponent implements OnInit, OnDestroy {
       sailTrim = d.sailTrim;
       heelLoad = d.heelLoad;
     } else {
-      const drive = computeDrive(this.controls, this.playerHeading, this.helmWindDir, this.vessel.hasJib);
+      const drive = computeDrive(this.controls, this.playerHeading, this.helmWindDir, this.vessel.hasJib, this.vessel.noGoDeg);
       this.mainThrust = drive.mainThrust;
       this.jibThrust = drive.jibThrust;
       this.mainState = drive.mainState;

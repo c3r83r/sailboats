@@ -20,6 +20,8 @@ export interface VesselSpec {
   engine: boolean;
   /** Heel at which it capsizes (deg); none = ballasted keelboat, rounds up instead. */
   capsizeDeg?: number;
+  /** Edge of the no-go zone, deg off the wind (= the server polar's first non-zero angle). */
+  noGoDeg: number;
   /** Cannons per side (0 = unarmed). */
   gunsPerSide: number;
   /** Minimum true wind in display knots to sail at all (kite), else 0. */
@@ -33,6 +35,7 @@ export interface VesselSpec {
 export const VESSELS: Record<VesselClass, VesselSpec> = {
   sloop: {
     id: 'sloop',
+    noGoDeg: 28,
     name: 'Jacht',
     short: 'Jacht',
     description: 'Uniwersalny slup z grotem i fokiem. Dobry na każdą pogodę, dwie armaty na burtę.',
@@ -48,6 +51,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   schooner: {
     id: 'schooner',
+    noGoDeg: 32,
     name: 'Dwumasztowiec',
     short: 'Szkuner',
     description:
@@ -64,6 +68,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   omega: {
     id: 'omega',
+    noGoDeg: 30,
     capsizeDeg: 46,
     name: 'Omega',
     short: 'Omega',
@@ -81,6 +86,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   windsurf: {
     id: 'windsurf',
+    noGoDeg: 40,
     capsizeDeg: 50,
     name: 'Windsurfing',
     short: 'Windsurf',
@@ -98,6 +104,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
   },
   kite: {
     id: 'kite',
+    noGoDeg: 34,
     capsizeDeg: 55,
     name: 'Kitesurfing',
     short: 'Kite',

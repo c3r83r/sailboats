@@ -144,4 +144,14 @@ class VesselTest {
         assertThat(board.getHealth()).isEqualTo(100.0);
         assertThat(board.isSunk()).isFalse();
     }
+
+    @Test
+    void eachVesselHasOneNoGoAngleAndABestUpwindAngle() {
+        for (VesselClass v : VesselClass.values()) {
+            assertThat(v.polar(v.noGoDeg())).as(v + " no drive at the no-go edge").isZero();
+            assertThat(v.polar(v.noGoDeg() + 2)).as(v + " drives just past it").isPositive();
+            assertThat(v.bestUpwindDeg()).as(v + " best VMG angle").isBetween(v.noGoDeg() + 5, 70.0);
+        }
+        assertThat(VesselClass.SCHOONER.bestUpwindDeg()).isGreaterThan(VesselClass.SLOOP.bestUpwindDeg());
+    }
 }

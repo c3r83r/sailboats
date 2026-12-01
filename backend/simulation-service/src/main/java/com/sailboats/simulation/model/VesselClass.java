@@ -99,6 +99,29 @@ public enum VesselClass {
         return polarValue[polarValue.length - 1];
     }
 
+    /**
+     * Edge of the no-go zone (podręcznik s. 32): the last angle off the wind at
+     * which the polar is still zero. Shared by the physics, the helm, the HUD
+     * and the bots.
+     */
+    public double noGoDeg() {
+        return polarBeta[1];
+    }
+
+    /** Best angle off the wind for working upwind: the one with the most VMG (polar x cos). */
+    public double bestUpwindDeg() {
+        double best = noGoDeg() + 10;
+        double bestVmg = -1;
+        for (double b = noGoDeg() + 1; b <= 80; b += 1) {
+            double vmg = polar(b) * Math.cos(Math.toRadians(b));
+            if (vmg > bestVmg) {
+                bestVmg = vmg;
+                best = b;
+            }
+        }
+        return best;
+    }
+
     /** Incoming damage multiplier so health stays a 0..100 percentage for every class. */
     public double damageFactor() {
         return 100.0 / hitPoints;
