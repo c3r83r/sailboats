@@ -205,6 +205,13 @@ public class SimulationEngine {
         }
     }
 
+    public void chooseVessel(String boatId, com.sailboats.simulation.model.VesselClass vessel) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.chooseVessel(boatId, vessel);
+        }
+    }
+
     public void fire(String boatId, String side, double power) {
         LakeWorld world = worldOf(boatId);
         if (world != null) {

@@ -1,0 +1,193 @@
+package com.sailboats.simulation.model;
+
+import java.util.Locale;
+
+/**
+ * Vessel classes and their handling. Speeds are in world units per second
+ * (x4 = knots on the HUD); wind thresholds are in game knots (x2.5 = knots on
+ * the HUD). Keep ids in sync with the frontend vessel catalogue.
+ */
+public enum VesselClass {
+    //            id          maxSpd resp   turn  heelGain capsize recoverMs hp   guns  dmg   radius hit   speedScale minWind planeAt planeBoost
+    SLOOP(       "sloop",     2.4,  0.050,  70,   27,      50,     4000,     100, 2,    16,   0.75,  0.70, 1.00,      0,      0,      1.0,
+        new double[] {0, 28, 35, 45, 60, 90, 120, 150, 170, 180},
+        new double[] {0, 0, 0.55, 0.85, 1.05, 1.18, 1.12, 0.92, 0.80, 0.78}),
+    SCHOONER(    "schooner",  2.9,  0.025,  42,   17,      60,     6000,     180, 3,    16,   1.15,  1.00, 1.10,      0,      0,      1.0,
+        new double[] {0, 32, 40, 50, 65, 90, 120, 150, 170, 180},
+        new double[] {0, 0, 0.45, 0.75, 0.98, 1.20, 1.22, 1.05, 0.90, 0.85}),
+    OMEGA(       "omega",     2.3,  0.090,  105,  38,      46,     2500,     60,  1,    10,   0.55,  0.50, 0.90,      0,      6.4,    1.25,
+        new double[] {0, 30, 38, 45, 60, 90, 120, 150, 170, 180},
+        new double[] {0, 0, 0.50, 0.80, 1.00, 1.15, 1.15, 0.95, 0.82, 0.78}),
+    WINDSURF(    "windsurf",  4.0,  0.120,  125,  30,      50,     2500,     40,  0,    0,    0.40,  0.35, 0.70,      0,      4.0,    2.0,
+        new double[] {0, 40, 48, 55, 70, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.40, 0.70, 1.00, 1.20, 1.25, 1.05, 0.75, 0.60}),
+    KITE(        "kite",      5.0,  0.150,  140,  26,      55,     3000,     40,  0,    0,    0.40,  0.35, 2.20,      6.0,    0,      1.0,
+        new double[] {0, 34, 40, 48, 60, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50});
+
+    /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
+    public static final double KITE_OVERPOWER = 3.6;
+
+    private final String id;
+    private final double maxSpeed;
+    private final double speedResponse;
+    private final double turnGain;
+    private final double heelGain;
+    private final double capsizeDeg;
+    private final long recoverMs;
+    private final double hitPoints;
+    private final int gunsPerSide;
+    private final double projectileDamage;
+    private final double collisionRadius;
+    private final double hitRadius;
+    private final double speedScale;
+    private final double minWindKnots;
+    private final double planingKnots;
+    private final double planingBoost;
+    private final double[] polarBeta;
+    private final double[] polarValue;
+
+    VesselClass(String id, double maxSpeed, double speedResponse, double turnGain, double heelGain, double capsizeDeg,
+                long recoverMs, double hitPoints, int gunsPerSide, double projectileDamage, double collisionRadius,
+                double hitRadius, double speedScale, double minWindKnots, double planingKnots, double planingBoost,
+                double[] polarBeta, double[] polarValue) {
+        this.id = id;
+        this.maxSpeed = maxSpeed;
+        this.speedResponse = speedResponse;
+        this.turnGain = turnGain;
+        this.heelGain = heelGain;
+        this.capsizeDeg = capsizeDeg;
+        this.recoverMs = recoverMs;
+        this.hitPoints = hitPoints;
+        this.gunsPerSide = gunsPerSide;
+        this.projectileDamage = projectileDamage;
+        this.collisionRadius = collisionRadius;
+        this.hitRadius = hitRadius;
+        this.speedScale = speedScale;
+        this.minWindKnots = minWindKnots;
+        this.planingKnots = planingKnots;
+        this.planingBoost = planingBoost;
+        this.polarBeta = polarBeta;
+        this.polarValue = polarValue;
+    }
+
+    public static VesselClass fromId(String raw, VesselClass fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        String key = raw.trim().toLowerCase(Locale.ROOT);
+        for (VesselClass v : values()) {
+            if (v.id.equals(key)) {
+                return v;
+            }
+        }
+        return fallback;
+    }
+
+    /** Speed polar: terminal speed as a fraction of true wind for angle off the wind beta (0..180). */
+    public double polar(double beta) {
+        double b = Math.abs(beta);
+        if (b <= polarBeta[0]) {
+            return polarValue[0];
+        }
+        for (int i = 1; i < polarBeta.length; i++) {
+            if (b <= polarBeta[i]) {
+                double t = (b - polarBeta[i - 1]) / (polarBeta[i] - polarBeta[i - 1]);
+                return polarValue[i - 1] + t * (polarValue[i] - polarValue[i - 1]);
+            }
+        }
+        return polarValue[polarValue.length - 1];
+    }
+
+    /** Incoming damage multiplier so health stays a 0..100 percentage for every class. */
+    public double damageFactor() {
+        return 100.0 / hitPoints;
+    }
+
+    /** Keelboats carry a small outboard; boards do not. */
+    public boolean hasEngine() {
+        return this == SLOOP || this == SCHOONER || this == OMEGA;
+    }
+
+    /** Speed under the outboard at full throttle, world units/s (HUD knots / 4). */
+    public double motorSpeed() {
+        return switch (this) {
+            case SLOOP -> 1.3;
+            case SCHOONER -> 1.2;
+            case OMEGA -> 0.9;
+            default -> 0;
+        };
+    }
+
+    public boolean armed() {
+        return gunsPerSide > 0;
+    }
+
+    public boolean planes() {
+        return planingKnots > 0;
+    }
+
+    public boolean needsKiteWind() {
+        return minWindKnots > 0;
+    }
+
+    public String id() {
+        return id;
+    }
+
+    public double maxSpeed() {
+        return maxSpeed;
+    }
+
+    public double speedResponse() {
+        return speedResponse;
+    }
+
+    public double turnGain() {
+        return turnGain;
+    }
+
+    public double heelGain() {
+        return heelGain;
+    }
+
+    public double capsizeDeg() {
+        return capsizeDeg;
+    }
+
+    public long recoverMs() {
+        return recoverMs;
+    }
+
+    public int gunsPerSide() {
+        return gunsPerSide;
+    }
+
+    public double projectileDamage() {
+        return projectileDamage;
+    }
+
+    public double collisionRadius() {
+        return collisionRadius;
+    }
+
+    public double hitRadius() {
+        return hitRadius;
+    }
+
+    public double speedScale() {
+        return speedScale;
+    }
+
+    public double minWindKnots() {
+        return minWindKnots;
+    }
+
+    public double planingKnots() {
+        return planingKnots;
+    }
+
+    public double planingBoost() {
+        return planingBoost;
+    }
+}

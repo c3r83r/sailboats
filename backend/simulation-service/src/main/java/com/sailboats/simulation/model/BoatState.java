@@ -49,4 +49,61 @@ public class BoatState {
     private double windKnots;
     // Anchored at a harbour quay and being repaired this tick.
     private boolean repairing;
+    // Vessel class (handling, guns, size) and its transient visual states.
+    private VesselClass vessel = VesselClass.SLOOP;
+    private boolean planing;
+    private boolean kiteUp;
+    // Last time the hull took damage (switching vessel is locked for a while).
+    private long lastDamagedAt;
+    // Boards. Windsurf rig rake (-1 bow .. +1 stern). Kite position on its wind
+    // window (quarter sphere): azimuth vs. downwind and elevation, in degrees,
+    // plus the rider's target across the window and the zenith park.
+    private double rake;
+    private double kitePosTarget;
+    private double kiteAngle;
+    private double kiteElevation = 35;
+    private boolean zenith;
+    // Rig / kite actually in the water vs. what the rider wants; raising the rig
+    // (uphaul) or relaunching the kite takes a moment.
+    private boolean rigDown = true;
+    private boolean rigWantedUp;
+    private long rigUpAt;
+    // Jumps (boards): height above the water (m), vertical speed (m/s), board
+    // pitch in the air (deg, + nose up), the jump key and its short latch.
+    private boolean airborne;
+    private double jumpZ;
+    private double jumpVz;
+    private double jumpPitch;
+    private double jumpPeak;
+    private long jumpStartAt;
+    private boolean jumpHeld;
+    private int jumpLatch;
+    // Kite: the send toward 12 in progress, how well it started, edge tension.
+    private boolean kiteSending;
+    private double sendQuality;
+    private double edge;
+    // Windsurf: wave face ahead (0..1), for timing the pop.
+    private double ramp;
+    // Last jump: landing verdict (shown briefly), height, airtime; best landed jump.
+    private String lastLanding;
+    private long landingAt;
+    private double lastJumpHeight;
+    private double lastJumpAir;
+    private double bestJump;
+    // On foot (boards): standing in the shallows or on a beach with the rig
+    // down, the rider walks the board (walkInput -1 back .. +1 forward).
+    private boolean walking;
+    private boolean ashore;
+    private double walkInput;
+    // Kite flight: where its leading edge points on the window (deg, 0 = up to
+    // the zenith, +90 = rider's right), bar tilt, autopilot, and how far the
+    // apparent wind has turned the window (deg, + = to the right).
+    private double kiteHeading;
+    private double kiteSteer;
+    private boolean kiteAuto;
+    private double kiteShift;
+    // Outboard (keelboats): lowered into the water, running, throttle 0..1.
+    private boolean engineDown;
+    private boolean engineOn;
+    private double throttle;
 }
