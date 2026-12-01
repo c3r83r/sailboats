@@ -10,7 +10,8 @@ export type Rgb = [number, number, number];
 /** Game hours of sunrise / sunset (the sun is up for 15 h). */
 export const SUNRISE_HOUR = 5.5;
 export const SUNSET_HOUR = 20.5;
-const MAX_SUN_ELEVATION = (62 * Math.PI) / 180;
+/** Midday sun at ~55° (a Masurian summer noon), lower in the morning and evening. */
+const MAX_SUN_ELEVATION = (55 * Math.PI) / 180;
 const MAX_SUN_DEPRESSION = (35 * Math.PI) / 180;
 /** Visibility (world units) of perfectly clear air — the server's maximum. */
 export const CLEAR_VISIBILITY = 40;

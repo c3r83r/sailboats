@@ -16,12 +16,15 @@ import {
   GraphicsQuality,
   HelmControlState,
   Island,
+  Lagoon,
   LightningStrike,
   Projectile,
   SailControl,
+  VesselClass,
   WeatherState,
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
+import { vesselOf } from '../../vessels/vessel-catalog';
 import { BoatInterpolator } from '../../render/boat-interpolator';
 import { TerrainField, terrainWindFactor } from '../../render/terrain-field';
 import { TownLayout, buildTownLayouts } from '../../render/town-layout';
@@ -31,12 +34,28 @@ import { computeEnvironment, createEnvironment, weatherAge } from '../../render/
 import {
   WorldView2D,
   drawChannelMarks,
+  drawLagoonNames,
+  drawLagoonRims,
   drawLighthouseLights,
   drawLighthouses,
   drawPortNames,
   drawTowns,
   drawWaterways,
 } from '../../render/world2d/world-features-2d';
+import {
+  HEEL_FULL_SCALE_DEG,
+  JumpLift2D,
+  LANDING_SPLASH_S,
+  SPRITE_UNITS_PER_WORLD_UNIT,
+  VesselLayout2D,
+  Vessels2D,
+  createJumpLift2D,
+  createVesselFrame2D,
+  drawLandingSplash,
+  jumpLift2D,
+  landingSplashRadius,
+  vesselLayout2D,
+} from '../../render/world2d/vessels-2d';
 import {
   SailVisualState,
   TELEPORT_SNAP_DIST,
@@ -49,18 +68,25 @@ import {
   windGust,
 } from '../../render/sim-render-utils';
 import { BUTTERFLY_BETA } from '../../helm/helm-model';
-import { RAD2DEG, clamp, deg2rad, hashId, windVector } from '../../shared/sim-math';
+import { RAD2DEG, clamp, deg2rad, hashId, smoothingFactor, windVector } from '../../shared/sim-math';
 
 type LakeRect = { x: number; y: number; width: number; height: number; radius: number };
 type WindParticle = { x: number; y: number; speed: number; length: number; alpha: number; local: number; life: number };
 type Point = { x: number; y: number };
 type BoatColor = { light: string; dark: string; edge: string; flag: string };
 type WorldRect = { minX: number; minY: number; maxX: number; maxY: number; ppu: number };
+/** One foam point; planing boards leave longer-lived, thinner foam. */
+type WakePoint = { x: number; y: number; born: number; life: number; planing: boolean };
+/** A boat's wake; `width` scales the foam with the vessel's beam. */
+type WakeTrail = { points: WakePoint[]; width: number };
+/** A landing splash ring on the water (world position, ms timestamp, radius in world units). */
+type Splash = { x: number; y: number; born: number; radius: number };
 
 /** Everything needed to draw one hull + rig in the boat's local frame. */
 interface BoatDrawSpec {
   /** Key for per-boat visual state (rig-side hysteresis). */
   key: string;
+  vessel: VesselClass;
   pos: Point;
   scale: number;
   headingDeg: number;
@@ -78,16 +104,40 @@ interface BoatDrawSpec {
   color: BoatColor;
   /** Anchored, sunk or capsized: sails down, no way on. */
   sailsDown: boolean;
+  sunk: boolean;
+  capsized: boolean;
+  planing: boolean;
+  /** Kite flying (kiteboards only; false = kite in the water). */
+  kiteUp: boolean;
+  /** Kite azimuth / elevation in the wind window (deg; NaN = not sent). */
+  kiteAngle: number;
+  kiteElevation: number;
+  kiteZenith: boolean;
+  /** Windsurf rig / kite in the water (null = not sent). */
+  rigDown: boolean | null;
+  /** Windsurf rig rake -1..1 (+ = aft). */
+  rake: number;
+  /** Board in the air, its pitch (deg, + = nose up), kite edge tension and wave face ahead (0..1). */
+  airborne: boolean;
+  pitch: number;
+  edge: number;
+  ramp: number;
+  /** Board rider on foot (wading / on the beach) and on the sand. */
+  walking: boolean;
+  ashore: boolean;
+  /** Kite flight heading on the window (deg; NaN = not sent) and bar tilt -1..1. */
+  kiteHeading: number;
+  kiteSteer: number;
+  /** Keelboat outboard: lowered / running, throttle 0..1. */
+  engineDown: boolean;
+  engineOn: boolean;
+  throttle: number;
 }
 
 /** World units shown across the canvas width at zoom 1 (= small lake width). */
 const VIEW_SPAN = 28;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.12;
-/** Boat sprites are drawn in local units: this many per world unit. */
-const SPRITE_UNITS_PER_WORLD_UNIT = 30;
-/** Heel (degrees) drawn as a "full" lean of the 2D rig. */
-const HEEL_FULL_SCALE_DEG = 35;
 const WIND_SCREEN_SPEED = 75; // px/s at nominal wind
 const WIND_PARTICLE_COUNT = 220;
 const PAN_SPEED = 0.6; // fraction of the visible span per second
@@ -102,9 +152,24 @@ const MAX_DPR = 2;
 const BUTTERFLY_ARC = deg2rad(180 - BUTTERFLY_BETA);
 const WAKE_SPACING = 0.18;
 const WAKE_LIFETIME_MS = 2600; // each foam point stays this long before it fully fades
-const WAKE_MAX_POINTS = 80;
+const WAKE_PLANING_LIFE = 1.5; // planing foam lasts this much longer (a long, thin streak)
+const WAKE_MAX_POINTS = 120;
 const WAKE_MIN_SPEED = 0.15;
 const PLACEHOLDER_KEY = '__placeholder__';
+/** Sails lowered: nothing set, nothing sheeted. Shared, never mutated. */
+const SAILS_FURLED: Readonly<SailControl> = { deploy: 0, sheet: 0, side: 0 };
+/** Kite lines are shortened so the kite stays within this fraction of the view. */
+const KITE_VIEW_FRACTION = 0.45;
+/** Smoothing rates (1/s) of a jump's height between snapshots: going up / coming down. */
+const JUMP_RISE_RATE = 10;
+const JUMP_FALL_RATE = 18;
+const MAX_SPLASHES = 16;
+const NO_LAGOONS: readonly Lagoon[] = [];
+
+/** `value` when it is a finite number, else `fallback` (server fields may be missing). */
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
 /** Time per frame spent building the terrain raster after a lake change. */
 const RASTER_BUDGET_MS = 6;
 /** Plain land colour used until the terrain raster exists (or without a map). */
@@ -214,6 +279,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private mapRef: WorldMap | null = null;
   private terrain: TerrainField | null = null;
   private raster: TerrainRaster | null = null;
+  /** Lagoons the current raster was built with (rebuilt when they change). */
+  private rasterLagoons: readonly Lagoon[] = NO_LAGOONS;
   private towns: TownLayout[] = [];
   // Weather & time of day.
   private readonly env = createEnvironment();
@@ -253,7 +320,18 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   // every cast shadow falls toward the lower-right by this screen-space offset.
   private readonly shadowDir = { x: 0.62, y: 0.78 };
 
-  private readonly wakeTrails = new Map<string, { x: number; y: number; born: number }[]>();
+  private readonly wakeTrails = new Map<string, WakeTrail>();
+
+  // Per-class hull / rig drawing, plus reused per-frame scratch objects.
+  private readonly vessels2d = new Vessels2D();
+  private readonly vesselFrame = createVesselFrame2D();
+  private readonly jibScratch: SailControl = { deploy: 0, sheet: 0, side: 0 };
+  private readonly isKnownBoat = (id: string): boolean => id === PLACEHOLDER_KEY || !!this.interp.get(id);
+  // Board jumps: smoothed height (m) per boat, last landing kind, splash rings.
+  private readonly jumpHeights = new Map<string, number>();
+  private readonly lastLanding = new Map<string, string | null>();
+  private readonly splashes: Splash[] = [];
+  private readonly lift = createJumpLift2D();
 
   ngAfterViewInit(): void {
     const canvas = this.canvasRef?.nativeElement;
@@ -366,6 +444,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       this.raster.step(RASTER_BUDGET_MS); // build the terrain image a slice per frame
     }
     this.interp.update(this.boats, dt);
+    this.updateJumps(dt, performance.now());
     this.forgetDepartedBoats();
     if (this.panX !== 0 || this.panY !== 0) {
       // Pan speed scales with the visible span so it feels the same at any zoom.
@@ -582,6 +661,74 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.colorCache.size > this.boats.length + 8) {
       this.colorCache.clear();
     }
+    this.vessels2d.forgetMissing(this.isKnownBoat);
+    for (const id of this.jumpHeights.keys()) {
+      if (!this.interp.get(id)) {
+        this.jumpHeights.delete(id);
+      }
+    }
+    for (const id of this.lastLanding.keys()) {
+      if (!this.interp.get(id)) {
+        this.lastLanding.delete(id);
+      }
+    }
+  }
+
+  // ---- board jumps ------------------------------------------------------------
+
+  // Smooths each board's jump height between snapshots and starts a splash ring
+  // when the server reports a landing (no landing -> a landing kind).
+  private updateJumps(dt: number, now: number): void {
+    for (const boat of this.boats) {
+      const id = boat.boatId;
+      const target = boat.airborne === true ? Math.max(0, finiteOr(boat.jumpHeight, 0)) : 0;
+      const h = this.jumpHeights.get(id) ?? 0;
+      if (target > 0 || h > 0) {
+        const next = h + (target - h) * smoothingFactor(target > h ? JUMP_RISE_RATE : JUMP_FALL_RATE, dt);
+        if (target > 0 || next > 0.05) {
+          this.jumpHeights.set(id, next);
+        } else {
+          this.jumpHeights.delete(id);
+        }
+      }
+      const landing = typeof boat.landing === 'string' && boat.landing ? boat.landing : null;
+      // Only a change seen live splashes (not a landing already under way when the boat appears).
+      if (landing && this.lastLanding.has(id) && !this.lastLanding.get(id)) {
+        this.addSplash(boat, landing, now);
+      }
+      this.lastLanding.set(id, landing);
+    }
+  }
+
+  private addSplash(boat: BoatState, kind: string, now: number): void {
+    const pose = this.interp.get(boat.boatId);
+    // Reuse the oldest ring once the pool is full.
+    const splash = this.splashes.length >= MAX_SPLASHES ? this.splashes.shift()! : { x: 0, y: 0, born: 0, radius: 0 };
+    splash.x = pose ? pose.x : boat.x;
+    splash.y = pose ? pose.y : boat.y;
+    splash.born = now;
+    splash.radius = landingSplashRadius(kind);
+    this.splashes.push(splash);
+  }
+
+  private drawSplashes(ctx: CanvasRenderingContext2D, lake: LakeRect, now: number): void {
+    const life = LANDING_SPLASH_S * 1000;
+    while (this.splashes.length && now - this.splashes[0].born > life) {
+      this.splashes.shift();
+    }
+    const ppu = lake.width / this.worldWidth;
+    for (const s of this.splashes) {
+      drawLandingSplash(ctx, this.mapWorldX(s.x, lake), this.mapWorldY(s.y, lake), s.radius * ppu, (now - s.born) / life);
+    }
+  }
+
+  /** Lift of a board in the air (reused object), or null on the water. */
+  private boatLift(boatId: string): JumpLift2D | null {
+    const h = this.jumpHeights.get(boatId);
+    if (!(h !== undefined && h > 0.05)) {
+      return null;
+    }
+    return jumpLift2D(h, -this.shadowDir.x, -this.shadowDir.y, this.lift);
   }
 
   // ---- terrain & wind field -------------------------------------------------
@@ -595,10 +742,13 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
     this.mapRef = map;
-    if (field !== this.terrain) {
+    const lagoons = map?.lagoons ?? NO_LAGOONS;
+    if (field !== this.terrain || lagoons !== this.rasterLagoons) {
       this.raster?.dispose();
-      this.raster = field ? new TerrainRaster(field, this.shadowDir.x, this.shadowDir.y) : null;
+      // Lagoons are tinted into the water layer as knee-deep turquoise over sand.
+      this.raster = field ? new TerrainRaster(field, this.shadowDir.x, this.shadowDir.y, lagoons) : null;
       this.terrain = field;
+      this.rasterLagoons = lagoons;
     }
     this.towns = map && field ? buildTownLayouts(map, field) : [];
   }
@@ -718,6 +868,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     const map = this.map;
     if (map) {
       drawWaterways(ctx, map.waterways ?? [], view);
+      drawLagoonRims(ctx, map.lagoons ?? NO_LAGOONS, view);
     }
     drawTowns(ctx, this.towns, view);
     if (map) {
@@ -730,6 +881,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       const wakeNow = performance.now();
       this.updateWakeTrails(wakeNow);
       this.drawWakeTrails(ctx, lake, scale, wakeNow);
+      this.drawSplashes(ctx, lake, wakeNow);
       for (const boat of this.boats) {
         this.drawBoatBody(ctx, boat, lake, scale);
       }
@@ -759,6 +911,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     this.drawBuoys(ctx, lake, scale);
     this.drawProjectiles(ctx, lake, scale);
     drawPortNames(ctx, this.towns, view);
+    if (map) {
+      drawLagoonNames(ctx, map.lagoons ?? NO_LAGOONS, view);
+    }
     for (const boat of this.boats) {
       this.drawBoatOverlay(ctx, boat, lake, scale);
     }
@@ -793,12 +948,22 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     // Heel is server-authoritative for every boat (degrees). Fall back to the
     // local player estimate only if the server hasn't sent one yet.
     const heelDeg = boat.heel ?? (isPlayer ? this.heel * HEEL_FULL_SCALE_DEG : 0);
-
-    this.drawBoatShadow(ctx, x, y, scale, headingDeg, sunk || capsized);
+    const vessel = vesselOf(boat.vessel).id;
+    const layout = vesselLayout2D(vessel);
+    // In the air: the shadow stays on the water (smaller, darker) and the board
+    // is drawn lifted toward the sun and a little bigger.
+    const lift = this.boatLift(boat.boatId);
+    const ppu = scale * SPRITE_UNITS_PER_WORLD_UNIT;
+    if (lift) {
+      this.drawBoatShadow(ctx, x, y, scale, headingDeg, false, layout, 0, lift.shadowScale, lift.shadowAlpha);
+    } else {
+      this.drawBoatShadow(ctx, x, y, scale, headingDeg, sunk || capsized, layout);
+    }
     this.drawBoat(ctx, {
       key: boat.boatId,
-      pos: { x, y },
-      scale,
+      vessel,
+      pos: lift ? { x: x + lift.dx * ppu, y: y + lift.dy * ppu } : { x, y },
+      scale: lift ? scale * lift.scale : scale,
       headingDeg,
       windDirection: windDir,
       speed: boat.speed,
@@ -812,50 +977,85 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       color: this.boatColor(boat.boatId),
       // Sunk hulls drop their sails like an anchored boat (no canvas, no way on).
       sailsDown: !!boat.anchored || sunk || capsized,
+      sunk,
+      capsized,
+      planing: !!boat.planing,
+      kiteUp: boat.kiteUp !== false,
+      // Board fields from newer servers; older ones omit them (fallbacks inside).
+      kiteAngle: finiteOr(boat.kiteAngle, NaN),
+      kiteElevation: finiteOr(boat.kiteElevation, NaN),
+      kiteZenith: boat.kiteZenith === true,
+      rigDown: typeof boat.rigDown === 'boolean' ? boat.rigDown : null,
+      rake: finiteOr(boat.rake, 0),
+      airborne: !!lift,
+      pitch: finiteOr(boat.jumpPitch, 0),
+      edge: finiteOr(boat.edge, 0),
+      ramp: finiteOr(boat.ramp, 0),
+      walking: boat.walking === true,
+      ashore: boat.ashore === true,
+      kiteHeading: finiteOr(boat.kiteHeading, NaN),
+      kiteSteer: finiteOr(boat.kiteSteer, 0),
+      engineDown: boat.engineDown === true,
+      engineOn: boat.engineOn === true,
+      throttle: finiteOr(boat.throttle, 0),
     });
   }
 
   // Badges, health bar and name: drawn after the night tint so they stay readable.
+  // Offsets follow the vessel size: further out for the schooner, closer for boards.
   private drawBoatOverlay(ctx: CanvasRenderingContext2D, boat: BoatState, lake: LakeRect, scale: number): void {
-    const { x, y, headingDeg } = this.boatScreen(boat, lake);
+    const screen = this.boatScreen(boat, lake);
+    const headingDeg = screen.headingDeg;
+    // Labels follow a jumping board up into the air.
+    const lift = this.boatLift(boat.boatId);
+    const x = lift ? screen.x + lift.dx * scale * SPRITE_UNITS_PER_WORLD_UNIT : screen.x;
+    const y = lift ? screen.y + lift.dy * scale * SPRITE_UNITS_PER_WORLD_UNIT : screen.y;
     const isPlayer = this.playerBoatId === boat.boatId;
     const sunk = !!boat.sunk;
     const capsized = !!boat.capsized;
+    const layout = vesselLayout2D(boat.vessel);
+    const k = layout.overlay;
+    // Name, status text and health bar stack upward; on boats smaller than the
+    // sloop they move in but keep the sloop's spacing so the text never overlaps.
+    const nameY = y - 14 * scale * k;
+    const statusY = Math.min(y - 24 * scale * k, nameY - 10 * scale);
+    const barY = Math.min(y - 30 * scale * k, statusY - 6 * scale);
     if (boat.anchored && !sunk && !capsized) {
-      this.drawAnchorBadge(ctx, x, y, scale, headingDeg);
+      this.drawAnchorBadge(ctx, x, y, scale, headingDeg, layout.bow);
     }
-    this.drawHealthBar(ctx, x, y, scale, boat.health ?? 100, sunk);
+    this.drawHealthBar(ctx, x, barY, scale, boat.health ?? 100, sunk, k);
     if (capsized && !sunk) {
       ctx.fillStyle = 'rgba(255, 209, 102, 0.95)';
       ctx.font = `${Math.max(9, 11 * scale)}px Segoe UI`;
       ctx.textAlign = 'center';
-      ctx.fillText('WYWRÓCONA', x, y - 24 * scale);
+      ctx.fillText('WYWRÓCONA', x, statusY);
       ctx.textAlign = 'left';
     }
     ctx.fillStyle = isPlayer ? '#ffe19a' : boat.bot ? 'rgba(255, 180, 180, 0.92)' : 'rgba(248, 251, 255, 0.92)';
     ctx.font = `${Math.max(10, 13 * scale)}px Segoe UI`;
-    ctx.fillText(boat.name ?? boat.boatId, x + 14 * scale, y - 14 * scale);
+    ctx.fillText(boat.name ?? boat.boatId, x + 14 * scale * k, nameY);
   }
 
   private drawBoat(ctx: CanvasRenderingContext2D, spec: BoatDrawSpec): void {
     const { pos, scale, headingDeg, isPlayer, color, heel } = spec;
     const sailsDown = spec.sailsDown;
+    const headingRad = (headingDeg * Math.PI) / 180;
     ctx.save();
     ctx.translate(pos.x, pos.y);
-    ctx.rotate((headingDeg * Math.PI) / 180);
+    ctx.rotate(headingRad);
     ctx.scale(scale, scale);
 
     if (isPlayer) {
       ctx.beginPath();
-      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.arc(0, 0, vesselLayout2D(spec.vessel).highlight, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 209, 102, 0.12)';
       ctx.fill();
     }
 
     // Anchored / sunk / capsized boats sit with sails dropped: the hull just
     // weather-vanes in the wind without any canvas above the deck.
-    const renderMain: SailControl = sailsDown ? { deploy: 0, sheet: 0, side: 0 } : spec.main;
-    const renderJib: SailControl = sailsDown ? { deploy: 0, sheet: 0, side: 0 } : spec.jib;
+    const renderMain: SailControl = sailsDown ? SAILS_FURLED : spec.main;
+    const renderJib: SailControl = sailsDown ? SAILS_FURLED : spec.jib;
     const renderMainState: SailVisualState = sailsDown ? 'luff' : spec.mainState;
     const renderJibState: SailVisualState = sailsDown ? 'down' : spec.jibState;
     const renderSpeed = sailsDown ? 0 : spec.speed;
@@ -873,10 +1073,6 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     this.leewardHysteresis.set(spec.key, leewardSign);
 
-    this.drawHull(ctx, isPlayer, color);
-    this.drawCannons(ctx);
-    this.drawRudder(ctx, sailsDown ? 0 : spec.rudder);
-
     // Wing-on-wing ("na motyla"): the jib carries a side it has been thrown to
     // with M and held by the whisker pole. It is winged (filling) when that side
     // is to windward, opposite the leeward main. On a gybe only the main swaps
@@ -891,33 +1087,75 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     let jibStateToDraw = renderJibState;
     if (butterfly) {
       // Winged to windward on the whisker pole, eased well out and filled.
-      jibToDraw = { ...renderJib, sheet: 0.22, side: jibSide };
+      jibToDraw = this.jibScratch;
+      jibToDraw.deploy = renderJib.deploy;
+      jibToDraw.sheet = 0.22;
+      jibToDraw.side = jibSide;
       jibStateToDraw = 'trim';
     } else if (!sailsDown && jibDeployed && runZone) {
       // Blanketed by the main on a run: luff on the leeward side, don't furl.
-      jibToDraw = { ...renderJib, side: leewardSign };
+      jibToDraw = this.jibScratch;
+      jibToDraw.deploy = renderJib.deploy;
+      jibToDraw.sheet = renderJib.sheet;
+      jibToDraw.side = leewardSign;
       jibStateToDraw = 'luff';
     }
 
-    // Heeled boats lean their rig to leeward; modelled with a small y-shear.
-    ctx.save();
-    const shear = clamp(heel, -1, 1) * 0.18;
-    ctx.transform(1, 0, shear, 1, 0, 0);
-    this.drawJibSail(ctx, jibToDraw, renderSpeed, leewardSign, jibStateToDraw, windAngleLocal, butterfly);
-    this.drawMainSail(ctx, renderMain, renderSpeed, leewardSign, renderMainState, windAngleLocal);
-    this.drawMast(ctx);
-    ctx.restore();
-
-    // Colourful identity flag at the masthead (drawn unsheared, in boat frame).
-    this.drawFlag(ctx, windAngleLocal, color.flag);
+    // Hull, guns, rig (sheared to leeward with the heel) and flag of this class.
+    const f = this.vesselFrame;
+    f.key = spec.key;
+    f.vessel = spec.vessel;
+    f.isPlayer = isPlayer;
+    f.color = color;
+    f.windAngleLocal = windAngleLocal;
+    f.leewardSign = leewardSign;
+    f.heel = heel;
+    f.speed = renderSpeed;
+    f.rudder = sailsDown ? 0 : spec.rudder;
+    f.main = renderMain;
+    f.jib = jibToDraw;
+    f.mainState = renderMainState;
+    f.jibState = jibStateToDraw;
+    f.butterfly = butterfly;
+    f.sailsDown = sailsDown;
+    f.sunk = spec.sunk;
+    f.capsized = spec.capsized;
+    f.planing = spec.planing;
+    f.kiteUp = spec.kiteUp;
+    f.kiteAngle = spec.kiteAngle;
+    f.kiteElevation = spec.kiteElevation;
+    f.kiteZenith = spec.kiteZenith;
+    f.rigDown = spec.rigDown;
+    f.rake = spec.rake;
+    f.airborne = spec.airborne;
+    f.pitch = spec.pitch;
+    f.edge = spec.edge;
+    f.ramp = spec.ramp;
+    f.walking = spec.walking;
+    f.ashore = spec.ashore;
+    f.kiteHeading = spec.kiteHeading;
+    f.kiteSteer = spec.kiteSteer;
+    f.engineDown = spec.engineDown;
+    f.engineOn = spec.engineOn;
+    f.throttle = spec.throttle;
+    f.phase = this.phase;
+    f.dt = this.frameDt;
+    f.scale = scale;
+    // Scene light in the boat's frame (the kite casts its shadow with it).
+    const cosH = Math.cos(headingRad);
+    const sinH = Math.sin(headingRad);
+    f.shadowX = this.shadowDir.x * cosH + this.shadowDir.y * sinH;
+    f.shadowY = this.shadowDir.y * cosH - this.shadowDir.x * sinH;
+    f.kiteLineMax = (Math.min(this.cssWidth, this.cssHeight) * KITE_VIEW_FRACTION) / Math.max(scale, 1e-6);
+    this.vessels2d.draw(ctx, f);
 
     ctx.restore();
   }
 
-  private drawAnchorBadge(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, headingDeg: number): void {
+  private drawAnchorBadge(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, headingDeg: number, bowUnits: number): void {
     // Anchor glyph dropped at the bow (boats weather-vane bow-into-wind at anchor).
     const rad = (headingDeg * Math.PI) / 180;
-    const bow = 20 * scale;
+    const bow = bowUnits * scale;
     const r = Math.max(8, 10 * scale);
     const cx = x + Math.cos(rad) * bow;
     const cy = y + Math.sin(rad) * bow;
@@ -950,25 +1188,15 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     ctx.restore();
   }
 
-  private drawCannons(ctx: CanvasRenderingContext2D): void {
-    // Two guns per broadside (port and starboard); no bow/stern chasers.
-    ctx.fillStyle = '#241606';
-    for (const [gx, gy] of [[4, -5], [-6, -5], [4, 5], [-6, 5]]) {
-      ctx.beginPath();
-      ctx.arc(gx, gy, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  private drawHealthBar(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, health: number, sunk: boolean): void {
-    // Painted in screen space (no rotation) above the hull.
+  private drawHealthBar(ctx: CanvasRenderingContext2D, x: number, by: number, scale: number, health: number, sunk: boolean, reach: number): void {
+    // Painted in screen space (no rotation) above the hull, top edge at `by`;
+    // `reach` = vessel size (1 = sloop) widens the bar for big hulls.
     if (health >= 100 && !sunk) {
       return;
     }
-    const w = 26 * scale;
+    const w = 26 * scale * clamp(reach, 0.8, 1.3);
     const h = 4 * scale;
     const bx = x - w / 2;
-    const by = y - 30 * scale;
     const frac = clamp(health / 100, 0, 1);
 
     ctx.fillStyle = 'rgba(8, 20, 34, 0.72)';
@@ -1079,32 +1307,38 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       const bx = pose ? pose.x : boat.x;
       const by = pose ? pose.y : boat.y;
       let trail = this.wakeTrails.get(boat.boatId);
-      const moving = !boat.sunk && !boat.anchored && (boat.speed ?? 0) >= WAKE_MIN_SPEED;
+      // No foam while the board is in the air or carried on the beach.
+      const airborne = boat.airborne === true;
+      const moving = !boat.sunk && !boat.anchored && !airborne && !boat.ashore && (boat.speed ?? 0) >= WAKE_MIN_SPEED;
       if (moving) {
         if (!trail) {
-          trail = [];
+          trail = { points: [], width: 1 };
           this.wakeTrails.set(boat.boatId, trail);
         }
-        const head = trail[trail.length - 1];
+        trail.width = vesselLayout2D(boat.vessel).wake;
+        const pts = trail.points;
+        const head = pts[pts.length - 1];
         if (head && Math.hypot(bx - head.x, by - head.y) > TELEPORT_SNAP_DIST) {
           // Teleport (lake change / respawn): drop the old path and start fresh.
-          trail.length = 0;
+          pts.length = 0;
         }
-        const tail = trail[trail.length - 1];
+        const tail = pts[pts.length - 1];
         if (!tail || Math.hypot(bx - tail.x, by - tail.y) >= WAKE_SPACING) {
-          trail.push({ x: bx, y: by, born: now });
-          if (trail.length > WAKE_MAX_POINTS) {
-            trail.shift();
+          const planing = !!boat.planing;
+          pts.push({ x: bx, y: by, born: now, life: planing ? WAKE_LIFETIME_MS * WAKE_PLANING_LIFE : WAKE_LIFETIME_MS, planing });
+          if (pts.length > WAKE_MAX_POINTS) {
+            pts.shift();
           }
         }
       }
       // Age points out by time regardless of speed, so a stopped or slowing boat's
       // wake keeps fading evenly instead of freezing or snapping away.
       if (trail) {
-        while (trail.length && now - trail[0].born > WAKE_LIFETIME_MS) {
-          trail.shift();
+        const pts = trail.points;
+        while (pts.length && now - pts[0].born > pts[0].life) {
+          pts.shift();
         }
-        if (!trail.length) {
+        if (!pts.length) {
           this.wakeTrails.delete(boat.boatId);
         }
       }
@@ -1117,7 +1351,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  // Fading, widening foam trail astern of each boat.
+  // Fading, widening foam trail astern of each boat, as wide as the vessel's
+  // beam; a planing board leaves a longer, thinner, brighter streak.
   private drawWakeTrails(ctx: CanvasRenderingContext2D, lake: LakeRect, scale: number, now: number): void {
     if (!this.wakeTrails.size) {
       return;
@@ -1126,35 +1361,26 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const trail of this.wakeTrails.values()) {
-      const n = trail.length;
+      const pts = trail.points;
+      const n = pts.length;
       if (n < 2) {
         continue;
       }
+      const width = trail.width * scale;
       for (let i = 1; i < n; i++) {
-        const p = trail[i];
-        const age = Math.min(1, (now - p.born) / WAKE_LIFETIME_MS); // 0 = fresh, 1 = gone
+        const p = pts[i];
+        const age = Math.min(1, (now - p.born) / p.life); // 0 = fresh, 1 = gone
         const fade = 1 - age; // linear in time => even fade as the foam dissipates
         // Fresh foam at the stern is bright + narrow; it spreads and fades with age.
-        ctx.strokeStyle = `rgba(214, 236, 255, ${0.42 * fade})`;
-        ctx.lineWidth = (2 + 13 * age) * scale;
+        ctx.strokeStyle = `rgba(214, 236, 255, ${(p.planing ? 0.5 : 0.42) * fade})`;
+        ctx.lineWidth = (p.planing ? 2 + 6 * age : 2 + 13 * age) * width;
         ctx.beginPath();
-        ctx.moveTo(this.mapWorldX(trail[i - 1].x, lake), this.mapWorldY(trail[i - 1].y, lake));
+        ctx.moveTo(this.mapWorldX(pts[i - 1].x, lake), this.mapWorldY(pts[i - 1].y, lake));
         ctx.lineTo(this.mapWorldX(p.x, lake), this.mapWorldY(p.y, lake));
         ctx.stroke();
       }
     }
     ctx.restore();
-  }
-
-  private drawMast(ctx: CanvasRenderingContext2D): void {
-    // Maszt: wyrazny pierscien na wysokosci masztu (zgadza sie z mast.x w drawMainSail).
-    ctx.fillStyle = '#3a2a12';
-    ctx.strokeStyle = '#1a1208';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.arc(5, 0, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
   }
 
   // World → screen mapping shared with the feature drawers (reused object).
@@ -1321,20 +1547,31 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     ctx.fillRect(lake.x, lake.y, lake.width, lake.height);
   }
 
-  // Soft cast shadow under a hull, offset toward the scene light direction.
-  private drawBoatShadow(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, headingDeg: number, sunk: boolean): void {
-    const off = 7 * scale;
+  // Soft cast shadow under a hull (sized to the vessel), offset toward the scene light direction.
+  private drawBoatShadow(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    scale: number,
+    headingDeg: number,
+    sunk: boolean,
+    layout: VesselLayout2D,
+    offsetK = 1,
+    sizeK = 1,
+    alpha = -1,
+  ): void {
+    const off = layout.shadowOffset * scale * offsetK;
     ctx.save();
     ctx.translate(x + this.shadowDir.x * off, y + this.shadowDir.y * off);
     ctx.rotate((headingDeg * Math.PI) / 180);
-    ctx.scale(scale, scale);
-    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
-    const base = sunk ? 0.16 : 0.3;
+    ctx.scale(scale * sizeK, scale * sizeK);
+    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, layout.shadowRadius);
+    const base = alpha >= 0 ? alpha : sunk ? 0.16 : 0.3;
     grad.addColorStop(0, `rgba(3, 12, 22, ${base})`);
     grad.addColorStop(1, 'rgba(3, 12, 22, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 23, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, layout.shadowLength, layout.shadowBeam, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -1365,6 +1602,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     const idle: SailControl = { deploy: 0, sheet: 0, side: 0 };
     this.drawBoat(ctx, {
       key: PLACEHOLDER_KEY,
+      vessel: 'sloop',
       pos,
       scale,
       headingDeg: 270,
@@ -1379,6 +1617,26 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       heel: 0,
       color: this.boatColor('player'),
       sailsDown: false,
+      sunk: false,
+      capsized: false,
+      planing: false,
+      kiteUp: true,
+      kiteAngle: NaN,
+      kiteElevation: NaN,
+      kiteZenith: false,
+      rigDown: null,
+      rake: 0,
+      airborne: false,
+      pitch: 0,
+      edge: 0,
+      ramp: 0,
+      walking: false,
+      ashore: false,
+      kiteHeading: NaN,
+      kiteSteer: 0,
+      engineDown: false,
+      engineOn: false,
+      throttle: 0,
     });
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
@@ -1392,366 +1650,6 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     ctx.lineWidth = 2;
     roundRectPath(ctx, lake.x, lake.y, lake.width, lake.height, lake.radius);
     ctx.stroke();
-  }
-
-  private drawHull(ctx: CanvasRenderingContext2D, isPlayer: boolean, color: BoatColor): void {
-    const deck = ctx.createLinearGradient(0, -8, 0, 8);
-    deck.addColorStop(0, color.light);
-    deck.addColorStop(0.5, color.light);
-    deck.addColorStop(1, color.dark);
-    ctx.save();
-    ctx.fillStyle = deck;
-    ctx.strokeStyle = color.edge;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(20, 0);
-    ctx.quadraticCurveTo(10, -8, -10, -7);
-    ctx.quadraticCurveTo(-16, -6, -17, 0);
-    ctx.quadraticCurveTo(-16, 6, -10, 7);
-    ctx.quadraticCurveTo(10, 8, 20, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Wooden planking: subtle fore-aft lines clipped to the hull.
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(74, 48, 20, 0.22)';
-    ctx.lineWidth = 0.5;
-    for (const off of [-4, -1.5, 1.5, 4]) {
-      ctx.beginPath();
-      ctx.moveTo(19, off * 0.2);
-      ctx.quadraticCurveTo(-2, off, -16, off * 0.6);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Cockpit, a darker wooden well.
-    ctx.fillStyle = 'rgba(58, 38, 16, 0.55)';
-    ctx.strokeStyle = 'rgba(36, 23, 10, 0.6)';
-    ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    ctx.ellipse(-7, 0, 4.5, 3.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    if (isPlayer) {
-      // A small white bow marker so the player can always pick out their boat.
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.beginPath();
-      ctx.arc(15, 0, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  private drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: string): void {
-    // Colourful burgee at the masthead, streaming downwind for boat identity.
-    const mx = 5;
-    const my = 0;
-    const len = 8;
-    const wob = Math.sin(this.phase * 3) * 0.2;
-    const ang = windAngleLocal + wob;
-    const dx = Math.cos(ang);
-    const dy = Math.sin(ang);
-    const px = Math.cos(ang + Math.PI / 2);
-    const py = Math.sin(ang + Math.PI / 2);
-    const w = 2.8;
-
-    ctx.beginPath();
-    ctx.moveTo(mx + px * w * 0.5, my + py * w * 0.5);
-    ctx.quadraticCurveTo(
-      mx + dx * len * 0.5 + px * (w * 0.5 + wob * 2.5),
-      my + dy * len * 0.5 + py * (w * 0.5 + wob * 2.5),
-      mx + dx * len,
-      my + dy * len,
-    );
-    ctx.lineTo(mx - px * w * 0.5, my - py * w * 0.5);
-    ctx.closePath();
-    ctx.fillStyle = flag;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
-    ctx.lineWidth = 0.35;
-    ctx.stroke();
-
-    // Masthead cap.
-    ctx.beginPath();
-    ctx.arc(mx, my, 1.0, 0, Math.PI * 2);
-    ctx.fillStyle = '#2a1c0c';
-    ctx.fill();
-  }
-
-  private drawMainSail(
-    ctx: CanvasRenderingContext2D,
-    sail: SailControl,
-    speed: number,
-    leewardSign: number,
-    state: SailVisualState,
-    windAngleLocal: number,
-  ): void {
-    const deploy = clamp(sail.deploy, 0, 1);
-    if (deploy < 0.05 || state === 'down') {
-      return;
-    }
-    // Maszt w przednim trzecim kadlubie (kadlub: bow=+20, stern=-17, srodek=+1.5).
-    const mast: Point = { x: 5, y: 0 };
-    // Bom musi zmiescic sie w kadlubie: od masztu do rufy mamy 22 jednostki,
-    // wiec maksymalny foot = ~19 dla pelnego wzniesienia.
-    const footLen = 5 + 14 * deploy;
-
-    if (state === 'luff') {
-      // Luffing: the sail has no wind pressure and streams downwind, aligning
-      // with the wind line, confined to the aft arc so it never pokes ahead of the mast.
-      const trail = this.luffTrailAngle(windAngleLocal);
-      const clew: Point = {
-        x: mast.x + Math.cos(trail) * footLen,
-        y: mast.y + Math.sin(trail) * footLen,
-      };
-      this.drawBoom(ctx, mast, clew);
-      this.drawLuffingSail(ctx, mast, clew, deploy, 7, 'rgba(255, 255, 255, 0.97)', 'rgba(255, 255, 255, 0.97)');
-      return;
-    }
-
-    // Eased sheet => boom swings wide to leeward; sheeted in => boom near centreline.
-    const boomAngle = 0.12 + (1 - sail.sheet) * 0.95;
-    const clew: Point = {
-      x: mast.x - Math.cos(boomAngle) * footLen,
-      y: leewardSign * Math.sin(boomAngle) * footLen,
-    };
-    this.drawBoom(ctx, mast, clew);
-
-    const stalled = state === 'stall';
-    const fillPower = stalled ? 0.35 : clamp(sail.sheet, 0, 1);
-    const belly = footLen * 0.22 * (0.4 + 0.6 * deploy) * (0.45 + 0.55 * fillPower);
-    const flutter = stalled ? 0 : Math.sin(this.phase * 3 + speed * 2) * footLen * 0.03 * (1 - fillPower);
-    const fill = stalled ? 'rgba(255, 232, 196, 0.97)' : '#ffffff';
-    // Draft biased aft (bliziej clew / boom-tip).
-    this.drawCamberedSail(ctx, mast, clew, belly + Math.abs(flutter), leewardSign, fill, fill, 0.62);
-  }
-
-  private drawJibSail(
-    ctx: CanvasRenderingContext2D,
-    sail: SailControl,
-    speed: number,
-    leewardSign: number,
-    state: SailVisualState,
-    windAngleLocal: number,
-    goosewing: boolean = false,
-  ): void {
-    const deploy = clamp(sail.deploy, 0, 1);
-    if (deploy < 0.02 || state === 'down') {
-      return; // furled on the roller
-    }
-
-    // Hals (tack) tuz przy dziobie. Luff (cieciwa) tak dlugi by clew
-    // sheeted-in wladowal sie tuz przy maszcie, a eased ladnie wyszedl
-    // na trawers w okolicy reling.
-    const tack: Point = { x: 15, y: 0 };
-    const luffLen = 4 + 10 * deploy;
-
-    // Forestay od dziobu do masztu (zawsze rysowany przy wystawionym foku).
-    ctx.strokeStyle = 'rgba(40, 40, 40, 0.35)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(tack.x, tack.y);
-    ctx.lineTo(5, 0);
-    ctx.stroke();
-
-    if (state === 'luff') {
-      // Luffing jib streams downwind from the tack, aligned with the wind line.
-      const trail = this.luffTrailAngle(windAngleLocal);
-      const clew: Point = {
-        x: tack.x + Math.cos(trail) * luffLen,
-        y: tack.y + Math.sin(trail) * luffLen,
-      };
-      this.drawLuffingSail(ctx, tack, clew, deploy, 6, 'rgba(255, 255, 255, 0.95)', 'rgba(255, 255, 255, 0.95)');
-      return;
-    }
-
-    const backwinded = state === 'back';
-    const stalled = state === 'stall';
-    // Draw the jib on the side it is actually sheeted (sail.side), so a
-    // goose-winged (butterfly) jib appears on the opposite side to the main.
-    const sideSign = sail.side !== 0 ? sail.side : leewardSign;
-    const bellySign = backwinded ? -sideSign : sideSign;
-    // Wybrany szot (sheet=1) => maly kat -> clew blisko osi lodki, sail plaski.
-    // Wyluzowany (sheet=0) => szeroki kat -> clew wachluje na burte (do ~70 deg).
-    const sheetAngle = 0.18 + (1 - sail.sheet) * 1.0;
-    const clew: Point = {
-      x: tack.x - Math.cos(sheetAngle) * luffLen,
-      y: sideSign * Math.sin(sheetAngle) * luffLen,
-    };
-
-    const power = stalled ? 0.35 : clamp(sail.sheet, 0, 1);
-    const belly = luffLen * 0.26 * (0.4 + 0.6 * deploy) * (0.4 + 0.6 * power);
-    const flutter = stalled ? 0 : Math.cos(this.phase * 3.4 + speed * 2.4) * luffLen * 0.04 * (1 - power);
-    const fill = backwinded ? 'rgba(255, 198, 198, 0.97)' : stalled ? 'rgba(255, 232, 196, 0.97)' : '#ffffff';
-
-    if (goosewing) {
-      // Whisker pole bracing the goose-winged jib out to windward (butterfly).
-      ctx.strokeStyle = 'rgba(58, 42, 18, 0.95)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(5, 0);
-      ctx.lineTo(clew.x, clew.y);
-      ctx.stroke();
-    }
-
-    this.drawCamberedSail(ctx, tack, clew, belly + Math.abs(flutter), bellySign, fill, fill, 0.6);
-  }
-
-  private drawBoom(ctx: CanvasRenderingContext2D, mast: Point, clew: Point): void {
-    ctx.strokeStyle = 'rgba(58, 42, 18, 0.9)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(mast.x, mast.y);
-    ctx.lineTo(clew.x, clew.y);
-    ctx.stroke();
-  }
-
-  // Renders a sail that has lost its trim: a wavy, fluttering ribbon with no
-  // consistent belly side. Used for both luffing and dumped sheets.
-  private drawLuffingSail(
-    ctx: CanvasRenderingContext2D,
-    a: Point,
-    b: Point,
-    deploy: number,
-    waves: number,
-    fill: string,
-    stroke: string,
-  ): void {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 0.5) {
-      return;
-    }
-    const px = -dy / len;
-    const py = dx / len;
-
-    const amplitude = len * 0.18 * deploy;
-    const segments = 24;
-    const speedPhase = this.phase * 7;
-
-    // Front edge out, back edge returning: one closed ribbon path.
-    ctx.beginPath();
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments;
-      const taper = Math.sin(t * Math.PI); // flutter tapers to zero at both attachments
-      const w1 = Math.sin(t * Math.PI * waves + speedPhase) * amplitude * taper;
-      const x = a.x + dx * t + px * w1;
-      const y = a.y + dy * t + py * w1;
-      if (i === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        ctx.lineTo(x, y);
-      }
-    }
-    for (let i = segments; i >= 0; i--) {
-      const t = i / segments;
-      const taper = Math.sin(t * Math.PI);
-      const w2 = Math.cos(t * Math.PI * waves * 0.85 + speedPhase + 1.7) * amplitude * 0.55 * taper;
-      ctx.lineTo(a.x + dx * t - px * w2, a.y + dy * t - py * w2);
-    }
-    ctx.closePath();
-
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.6;
-    ctx.stroke();
-  }
-
-  // Direction (local frame) a luffing sail should trail so it lines up with the
-  // wind. windAngleLocal points the way the wind blows TO; the sail streams that
-  // way, but is confined to the aft arc (dead-astern +/- SPREAD) so it can never
-  // point ahead of its attachment and poke past the bow.
-  private luffTrailAngle(windAngleLocal: number): number {
-    const SPREAD = (60 * Math.PI) / 180;
-    const aft = Math.PI; // dead astern in the local frame
-    let d = windAngleLocal - aft;
-    while (d > Math.PI) d -= 2 * Math.PI;
-    while (d < -Math.PI) d += 2 * Math.PI;
-    d = Math.max(-SPREAD, Math.min(SPREAD, d));
-    const wobble = Math.sin(this.phase * 1.4) * 0.06;
-    return aft + d + wobble;
-  }
-
-  // Draws a sail as a thin cambered crescent (an airfoil seen from above)
-  // bulging toward the requested leeward side between two attachment points.
-  // draftPosition (0..1) shifts the peak of the bulge along the chord; 0.5 =
-  // centre, 0.6 = biased aft toward the clew (most depth near the boom).
-  private drawCamberedSail(
-    ctx: CanvasRenderingContext2D,
-    a: Point,
-    b: Point,
-    belly: number,
-    leewardSign: number,
-    fill: string,
-    stroke: string,
-    draftPosition: number = 0.5,
-  ): void {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-
-    // Perpendicular to the chord, flipped so the belly bulges to leeward.
-    let px = -dy / len;
-    let py = dx / len;
-    if ((py >= 0 ? 1 : -1) !== leewardSign) {
-      px = -px;
-      py = -py;
-    }
-
-    const peak = clamp(draftPosition, 0.15, 0.85);
-    const sigma = 0.22;
-    const outerAmp = Math.abs(belly);
-    const innerAmp = outerAmp * 0.5;
-    const segments = 16;
-    const innerSigma = sigma * 1.15;
-
-    // A stable cambered ribbon sampled along the chord (avoids bezier
-    // self-intersections that could throw the belly ahead of the bow).
-    ctx.beginPath();
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments;
-      const g = Math.exp(-Math.pow(t - peak, 2) / (2 * sigma * sigma));
-      const x = a.x + dx * t + px * outerAmp * g;
-      const y = a.y + dy * t + py * outerAmp * g;
-      if (i === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        ctx.lineTo(x, y);
-      }
-    }
-    for (let i = segments; i >= 0; i--) {
-      const t = i / segments;
-      const gInner = Math.exp(-Math.pow(t - (peak - 0.03), 2) / (2 * innerSigma * innerSigma));
-      ctx.lineTo(a.x + dx * t + px * innerAmp * gInner, a.y + dy * t + py * innerAmp * gInner);
-    }
-    ctx.closePath();
-
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.6;
-    ctx.stroke();
-  }
-
-  private drawRudder(ctx: CanvasRenderingContext2D, rudder: number): void {
-    // Klawisz A (rudder < 0) wychyla pioro na bakburte (port, -y w lokalnej
-    // ramie lodki), dzieki czemu lodka skreca w lewo. Klawisz D - analogicznie
-    // w prawo. Stad odwrocony znak: blade angle = -rudder.
-    const angle = -rudder * 0.85;
-    ctx.save();
-    ctx.translate(-17, 0);
-    ctx.rotate(angle);
-    ctx.strokeStyle = '#241803';
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-8, 0);
-    ctx.stroke();
-    ctx.restore();
   }
 
   private clipLake(ctx: CanvasRenderingContext2D, lake: LakeRect): void {

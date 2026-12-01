@@ -3,7 +3,7 @@
 // canvas helpers (no Angular, no three.js); the water canvas calls them every
 // frame and they cull everything off-screen themselves.
 
-import { Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
+import { Lagoon, Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
 import { TownHouse, TownLayout } from '../town-layout';
 
@@ -41,6 +41,8 @@ const BEAM_MAX_PX = 360;
 const BEAM_HALF_ANGLE = 0.085; // rad
 const BEAM_PERIOD = 6; // seconds per revolution
 const PORT_LABEL_MAX_ZOOM = 3;
+/** Lagoon rims are skipped below this screen radius (px). */
+const LAGOON_RIM_MIN_PX = 14;
 
 function sx(v: WorldView2D, x: number): number {
   return v.ox + x * v.ppu;
@@ -349,6 +351,67 @@ export function drawPortNames(ctx: CanvasRenderingContext2D, towns: readonly Tow
     ctx.font = `${town.kind === 'town' ? '700' : '600'} ${town.kind === 'town' ? 13 : 12}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillStyle = `rgba(255, 246, 220, ${alpha})`;
     ctx.fillText(town.name, x, y);
+  }
+  ctx.restore();
+}
+
+/**
+ * Faint dashed rim along each lagoon's radius: a hint that the water inside is
+ * a shallow, boards-only spot.
+ */
+export function drawLagoonRims(ctx: CanvasRenderingContext2D, lagoons: readonly Lagoon[], v: WorldView2D): void {
+  if (!lagoons.length) {
+    return;
+  }
+  ctx.save();
+  ctx.setLineDash([6, 7]);
+  for (const l of lagoons) {
+    const r = l.radius * v.ppu;
+    if (!(r >= LAGOON_RIM_MIN_PX) || !onScreen(v, l.x, l.y, l.radius, 4)) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(sx(v, l.x), sy(v, l.y), r, 0, Math.PI * 2);
+    // Faint dark underlay so the dashes read over the sand spit as well as the water.
+    ctx.strokeStyle = 'rgba(18, 64, 74, 0.22)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(236, 252, 246, 0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Lagoon names: light italic labels near the centre, like the port names but
+ * quieter, with a small "shallows, boards only" note under them once the
+ * lagoon is big enough on screen. Same zoom fade as the port names.
+ */
+export function drawLagoonNames(ctx: CanvasRenderingContext2D, lagoons: readonly Lagoon[], v: WorldView2D): void {
+  const alpha = Math.max(0, Math.min(0.75, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.75));
+  if (alpha <= 0.02 || !lagoons.length) {
+    return;
+  }
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 30, 40, 0.6)';
+  ctx.shadowBlur = 3;
+  for (const l of lagoons) {
+    if (!l.name || !onScreen(v, l.x, l.y, l.radius, 80)) {
+      continue;
+    }
+    const x = sx(v, l.x);
+    const y = sy(v, l.y);
+    ctx.font = 'italic 500 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = `rgba(226, 250, 246, ${alpha})`;
+    ctx.fillText(l.name, x, y);
+    if (l.radius * v.ppu >= 60) {
+      ctx.font = 'italic 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = `rgba(226, 250, 246, ${alpha * 0.7})`;
+      ctx.fillText('płycizna — tylko deski', x, y + 14);
+    }
   }
   ctx.restore();
 }
