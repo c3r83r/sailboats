@@ -150,7 +150,7 @@ public class LakeWorld {
     private static final double KITE_RIDE_POWER = 0.6; // raw window power at the riding spot
     private static final double KITE_POWER_ZONE_MAX = 1.6;
     // How much of the apparent-wind turn of the window is modelled (kept mild).
-    private static final double APPARENT_WINDOW = 0.5;
+    private static final double APPARENT_WINDOW = 0.6;
     private static final double APPARENT_WINDOW_MAX = 35;
     // Windsurf: the rider counters the rig up to this load (wind x sheet), leaning this much.
     private static final double RIDER_HOLD = 2.6;
@@ -862,16 +862,17 @@ public class LakeWorld {
         } else if (boat.isRigDown()) {
             if (boat.getRigUpAt() == 0) {
                 boat.setRigUpAt(now + (kite ? KITE_RELAUNCH_MS : RIG_RAISE_MS));
-                if (kite) {
-                    // A kite relaunches from the window edge on the side we head to.
-                    double rel = signedDelta(heading, localDir);
-                    boat.setKiteAngle(Math.copySign(KITE_EDGE_DEG * 0.9, rel == 0 ? 1 : rel));
-                    boat.setKiteElevation(10);
-                    boat.setKiteHeading(0); // nose up: it climbs along the edge
-                }
             } else if (now >= boat.getRigUpAt()) {
                 boat.setRigDown(false);
                 boat.setRigUpAt(0);
+                if (kite) {
+                    // A kite relaunches from the window edge on the side we head to,
+                    // nose up: it climbs along the edge (book s. 32).
+                    double rel = signedDelta(heading, localDir);
+                    boat.setKiteAngle(Math.copySign(KITE_EDGE_DEG * 0.9, rel == 0 ? 1 : rel));
+                    boat.setKiteElevation(10);
+                    boat.setKiteHeading(0);
+                }
             }
         }
         boolean rigUp = !boat.isRigDown();
@@ -904,8 +905,13 @@ public class LakeWorld {
                 // Apparent wind turns the window away from the direction of travel.
                 double relRad = Math.toRadians(relNow);
                 double boardSpeed = boat.getSpeed();
-                double turnDeg = Math.toDegrees(Math.atan2(-boardSpeed * Math.sin(relRad), windUnits - boardSpeed * Math.cos(relRad)));
-                boat.setKiteShift(clampFinite(APPARENT_WINDOW * turnDeg, -APPARENT_WINDOW_MAX, APPARENT_WINDOW_MAX));
+                // Board speed and wind are in different units (HUD x4 vs x10): scale first.
+                double vs = APPARENT_SPEED * boardSpeed;
+                double turnDeg = Math.toDegrees(Math.atan2(-vs * Math.sin(relRad), windUnits - vs * Math.cos(relRad)));
+                // Smoothed: the window follows the speed with some lag, which keeps the
+                // speed / window / autopilot loop from oscillating.
+                double shiftTarget = clampFinite(APPARENT_WINDOW * turnDeg, -APPARENT_WINDOW_MAX, APPARENT_WINDOW_MAX);
+                boat.setKiteShift(boat.getKiteShift() + (shiftTarget - boat.getKiteShift()) * (DELTA_SECONDS / 1.5));
                 if (boat.isKiteSending()) {
                     // The send: a hard pull on the back hand, straight up to 12.
                     boat.setKiteAngle(moveToward(boat.getKiteAngle(), 0, BoardJumps.SEND_RATE * DELTA_SECONDS));
@@ -922,12 +928,19 @@ public class LakeWorld {
                         slow = Math.max(0.5, pilot[1]);
                     } else if (boat.isZenith() || boat.isKiteAuto()) {
                         double targetAz = boat.isZenith() ? 0
-                            : clampFinite(boat.getKitePosTarget() * KITE_EDGE_DEG + boat.getKiteShift(), -85, 85);
+                            : clampFinite(boat.getKitePosTarget() * KITE_EDGE_DEG + 0.5 * boat.getKiteShift(), -85, 85);
                         // In a blow the autopilot flies higher, out of the power zone,
                         // before the pull gets dangerous.
                         double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
                         double load = windUnits * bar / VesselClass.KITE_OVERPOWER;
                         double rideEl = KITE_RIDE_ELEVATION + 35 * clampFinite((load - 0.7) / 0.35, 0, 1);
+                        // Safety: diving deep into the power zone near the overpower limit,
+                        // send it up at once.
+                        double pullNow = windUnits * bar
+                            * kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
+                        if (pullNow > 0.85 * VesselClass.KITE_OVERPOWER) {
+                            rideEl = Math.max(rideEl, 70);
+                        }
                         double[] pilot = KiteFlight.autopilot(boat, targetAz,
                             boat.isZenith() ? 90 : rideEl);
                         steer = pilot[0];
@@ -945,6 +958,7 @@ public class LakeWorld {
                 }
             } else {
                 boat.setKiteSending(false);
+                boat.setKiteShift(0);
                 boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
             }
             double az = Math.toRadians(boat.getKiteAngle());
@@ -1107,6 +1121,7 @@ public class LakeWorld {
         } else if (kite) {
             boat.setKiteUp(false);
             boat.setKiteSending(false);
+            boat.setKiteShift(0);
             boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
         }
         if (boat.getJumpLatch() > 0) {

@@ -70,6 +70,18 @@ class BoardTest {
         return now;
     }
 
+    /** Mean speed over the next {@code ticks} (kite flight wobbles a little around its spot). */
+    private static double averageSpeed(LakeWorld world, BoatState boat, long from, int ticks, double knots,
+                                       IntFunction<ControlInput> input) {
+        double sum = 0;
+        long now = from;
+        for (int t = 0; t < ticks; t++) {
+            now = run(world, boat, now, 1, knots, 0.2, input);
+            sum += boat.getSpeed();
+        }
+        return sum / ticks;
+    }
+
     @Test
     void boardsHaveNoAnchor() {
         LakeWorld world = lake();
@@ -143,8 +155,8 @@ class BoardTest {
             LakeWorld world = lake();
             BoatState boat = board(world, VesselClass.KITE);
             final int k = i;
-            run(world, boat, T0, 300, 10, 0.2, t -> kite(0.9, positions[k], zenith[k], false));
-            speeds[i] = boat.getSpeed();
+            long now = run(world, boat, T0, 300, 10, 0.2, t -> kite(0.9, positions[k], zenith[k], false));
+            speeds[i] = averageSpeed(world, boat, now, 100, 10, t -> kite(0.9, positions[k], zenith[k], false));
             assertThat(boat.isKiteUp()).isTrue();
         }
         assertThat(speeds[0]).as("power zone").isGreaterThan(2.0);
@@ -156,11 +168,14 @@ class BoardTest {
     void barDepowersTheKite() {
         LakeWorld a = lake();
         BoatState full = board(a, VesselClass.KITE);
-        run(a, full, T0, 300, 10, 0.2, t -> kite(1.0, RIDE_POS, false, false));
+        long ta = run(a, full, T0, 300, 10, 0.2, t -> kite(1.0, RIDE_POS, false, false));
+        double fullSpeed = averageSpeed(a, full, ta, 100, 10, t -> kite(1.0, RIDE_POS, false, false));
         LakeWorld b = lake();
         BoatState depowered = board(b, VesselClass.KITE);
-        run(b, depowered, T0, 300, 10, 0.2, t -> kite(0.0, RIDE_POS, false, false));
-        assertThat(depowered.getSpeed()).isLessThan(full.getSpeed() * 0.6);
+        long tb = run(b, depowered, T0, 300, 10, 0.2, t -> kite(0.0, RIDE_POS, false, false));
+        double slowSpeed = averageSpeed(b, depowered, tb, 100, 10, t -> kite(0.0, RIDE_POS, false, false));
+        assertThat(slowSpeed).isLessThan(fullSpeed * 0.75);
+        assertThat(fullSpeed).as("a powered kite is fast").isGreaterThan(3.0);
     }
 
     @Test

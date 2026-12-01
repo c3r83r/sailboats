@@ -69,7 +69,7 @@ final class KiteFlight {
         double err = wrap(desired - psi);
         double steer = clamp(err / 35, -1, 1);
         // Small corrections near the spot, and never dive at full speed.
-        double slow = clamp(dist / 0.25, 0.12, 1) * (down > 0 ? 1 - 0.5 * down : 1);
+        double slow = clamp(dist / 0.25, 0.03, 1) * (down > 0 ? 1 - 0.5 * down : 1);
         return new double[] {steer, slow};
     }
 

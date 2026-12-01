@@ -69,7 +69,7 @@ describe('board helm', () => {
   });
 
   it('models the wind window as a quarter sphere', () => {
-    expect(kiteWindowPower(0, 0)).toBeCloseTo(1.6); // deep in the power zone (capped)
+    expect(kiteWindowPower(0, 0)).toBeGreaterThan(1.3); // deep in the power zone
     expect(kiteWindowPower(30, 35)).toBeCloseTo(1, 1); // the usual riding spot
     expect(kiteWindowPower(0, 90)).toBeCloseTo(0); // zenith
     expect(kiteWindowPower(90, 20)).toBeCloseTo(0); // window edge

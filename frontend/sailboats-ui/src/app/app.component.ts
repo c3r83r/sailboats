@@ -515,7 +515,7 @@ export class AppComponent implements OnInit, OnDestroy {
       lastJumpHeight: p.lastJumpHeight ?? 0,
       lastJumpAir: p.lastJumpAir ?? 0,
       bestJump: p.bestJump ?? 0,
-      kitePower: kiteWindowPower(kiteAngle, kiteElevation),
+      kitePower: kiteWindowPower(kiteAngle - (p.kiteWindowShift ?? 0), kiteElevation),
       sideMatch: kiteSideMatch(kiteAngle, p.heading, windDir),
       travelSide: relToDownwind(p.heading, windDir) >= 0 ? 1 : -1,
       walking: p.walking ?? false,

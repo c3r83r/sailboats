@@ -86,9 +86,9 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
   Poprawka: autopilot sprowadza go najpierw na krawędź.
 - [x] **P1: autopilot przy barze wciągniętym w silnym wietrze wywraca co kilka sekund.** Poprawka:
   autopilot podnosi latawiec przy dużej mocy; podpowiedź o wywrotce musi wygrywać z „startuje z wody”.
-- [ ] **P2: wiatr pozorny w KiteFlight:** jednostki prędkości i wiatru są pomieszane; przesunięcie
+- [x] **P2: wiatr pozorny w KiteFlight:** jednostki prędkości i wiatru są pomieszane; przesunięcie
   nie jest zerowane na plaży ani w wodzie.
-- [ ] **P2: moc w HUD i cel autopilota ignorują przesunięcie okna i gradient.**
+- [x] **P2: moc w HUD i cel autopilota ignorują przesunięcie okna i gradient.**
 - [ ] **P2: kierunku przekierowania przy lądowaniu nie da się wybrać** (podpowiedź do poprawy albo Q/E w locie).
 - [ ] **P2: drobne:** martwy `el=10` przy ponownym starcie, `kiteHeading=0` po lądowaniu, zaokrąglanie
   progu wiatru w podpowiedzi.

@@ -196,10 +196,15 @@ export function boardDrive(
   };
 }
 
-/** Kite pull at a window position, relative to the usual riding spot (0..1.6, server formula). */
+/**
+ * Kite pull at a window position, relative to the usual riding spot (0..1.6,
+ * server formula incl. the wind gradient). Pass the azimuth relative to the
+ * apparent window (kiteAngle - kiteWindowShift).
+ */
 export function kiteWindowPower(kiteAngleDeg: number, kiteElevationDeg: number): number {
   const raw = Math.pow(Math.max(0, Math.cos(deg2rad(kiteElevationDeg)) * Math.cos(deg2rad(kiteAngleDeg))), 1.5);
-  return Math.min(KITE_POWER_MAX, raw / KITE_RIDE_POWER);
+  const gradient = (0.85 + 0.3 * Math.sin(deg2rad(kiteElevationDeg))) / 1.02;
+  return Math.min(KITE_POWER_MAX, (raw / KITE_RIDE_POWER) * gradient);
 }
 
 /** How well the kite's side matches the direction of travel (cos, 1 = ideal, < 0.3 = wrong side). */

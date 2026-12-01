@@ -707,7 +707,8 @@ export class ControlPanelComponent {
   /** Where the rider is steering the kite to (Q/E target, Z / jump = zenith). */
   get kiteTarget(): { x: number; y: number } {
     const up = this.controls.zenith || this.controls.jump;
-    return windowPoint((this.controls.kitePos ?? 0) * KITE_EDGE_DEG, up ? 90 : KITE_RIDE_ELEVATION);
+    const az = (this.controls.kitePos ?? 0) * KITE_EDGE_DEG + this.boardInfo.windowShift;
+    return windowPoint(Math.max(-85, Math.min(85, az)), up ? 90 : KITE_RIDE_ELEVATION);
   }
 
   /** Clock positions along the window edge (9 o'clock left .. 3 o'clock right). */
