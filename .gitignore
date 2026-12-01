@@ -24,3 +24,6 @@ Thumbs.db
 
 # VS Code
 .vscode/
+
+# Database dumps written by the db-backup service
+backups/

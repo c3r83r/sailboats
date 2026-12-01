@@ -4,13 +4,33 @@
 # Configured through environment variables (see .env):
 #   SITE_ADDRESS  e.g. sailboats.com.pl  (use :80 for local HTTP-only testing)
 #   ACME_EMAIL    contact email for Let's Encrypt
-
 {
 	email {$ACME_EMAIL}
 }
 
+# Optional: redirect www to the bare domain. Enable only when a DNS record for
+# www exists, otherwise Caddy keeps retrying a certificate it cannot obtain.
+# www.{$SITE_ADDRESS} {
+# 	redir https://{$SITE_ADDRESS}{uri} permanent
+# }
+
 {$SITE_ADDRESS} {
-	encode gzip
+	encode zstd gzip
+
+	# API payloads are tiny; refuse anything large before it reaches the JVMs.
+	request_body {
+		max_size 64KB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://{host}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		-Server
+	}
 
 	# Real-time simulation WebSocket (Caddy upgrades the connection automatically).
 	handle /ws/* {
@@ -22,24 +42,42 @@
 		reverse_proxy auth-service:8084
 	}
 
-	# Fleet REST API.
-	handle /api/fleet/* {
-		reverse_proxy fleet-service:8081
-	}
-
-	# Telemetry REST API (only reachable when the telemetry profile is enabled).
-	handle /api/telemetry/* {
-		reverse_proxy telemetry-service:8082
-	}
-
-	# Simulation public stats REST API.
-	handle /api/simulation/* {
+	# Simulation public stats REST API (the only public simulation endpoint).
+	handle /api/simulation/public/* {
 		reverse_proxy simulation-service:8083
+	}
+
+	# Public read-only weather + forecast of a lake. (/internal/* of
+	# weather-service is service-to-service only and never routed here.)
+	handle /api/weather/public/* {
+		reverse_proxy weather-service:8085
+	}
+
+	# Anything else under /api is not public.
+	handle /api/* {
+		respond 404
 	}
 
 	# Angular single-page app: serve static assets, fall back to index.html.
 	handle {
 		root * /srv
+
+		# Build output is content-hashed (and /media holds hashed fonts): cache
+		# forever. index.html and SPA routes: always revalidate. The matchers
+		# must be mutually exclusive - Caddy runs a matcher-less `header` last,
+		# which would overwrite the immutable one.
+		@immutable {
+			path_regexp hashed -[A-Z0-9]{8}\.(js|css)$
+		}
+		@media path /media/*
+		@mutable {
+			not path_regexp -[A-Z0-9]{8}\.(js|css)$
+			not path /media/*
+		}
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		header @media Cache-Control "public, max-age=31536000, immutable"
+		header @mutable Cache-Control "no-cache"
+
 		try_files {path} /index.html
 		file_server
 	}
