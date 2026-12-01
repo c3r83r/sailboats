@@ -306,9 +306,19 @@ export class AppComponent implements OnInit, OnDestroy {
     if (kind === 'windsurf' && b.landing === 'crash') {
       return 'Za stromo na rufę — w locie trzymaj deskę bardziej płasko (krótkie Q).';
     }
+    if (kind === 'kite' && this.playerCapsized) {
+      return 'Latawcem rzuciło — w szkwale odpuść bar (S) albo trzymaj latawiec bliżej krawędzi okna.';
+    }
+    if (kind && b.swimming) {
+      const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
+      const light = v.minWindKnots > 0 && this.deckWindKnots < v.minWindKnots;
+      return light
+        ? `Głęboka woda i za słaby wiatr na latawiec: płyń z deską (W/S, A/D obrót) na płyciznę albo w miejsce z lepszym wiatrem.`
+        : `Głęboka woda: płyń z deską (W/S, A/D obrót) albo postaw ${rig} klawiszem G.`;
+    }
     if (v.minWindKnots > 0 && !this.playerKiteUp) {
-      const now = Math.round(this.deckWindKnots);
-      if (now < v.minWindKnots) {
+      const now = Math.floor(this.deckWindKnots);
+      if (this.deckWindKnots < v.minWindKnots) {
         return b.walking
           ? `Za słaby wiatr na latawiec (${now} z min. ${v.minWindKnots} kn) — przejdź płycizną albo plażą w bardziej otwarte miejsce (W/S idź, A/D obrót).`
           : `Za słaby wiatr na latawiec: potrzeba min. ${v.minWindKnots} kn, teraz ${now} kn.`;
@@ -325,9 +335,6 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (v.minWindKnots > 0 && !this.playerKiteUp) {
       return this.controls.rigDown ? 'Latawiec leży na wodzie — postaw go klawiszem G.' : 'Latawiec startuje z wody…';
-    }
-    if (kind === 'kite' && this.playerCapsized) {
-      return 'Latawcem rzuciło — w szkwale odpuść bar (S) albo przesuń latawiec bliżej krawędzi okna.';
     }
     if (kind === 'windsurf' && this.playerCapsized) {
       return 'Katapulta! Żagiel za mocno dociągnięty na ten wiatr — luzuj szot (S).';
@@ -351,6 +358,9 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (kind === 'windsurf' && b.ramp > 0.55 && this.playerPlaning) {
       return 'Fala przed dziobem — Spacja: wybicie!';
+    }
+    if (!kind && this.playerCapsized) {
+      return 'Wywrotka! Szoty poluzowane — po postawieniu łodzi wybieraj je stopniowo, a w szkwale zrefuj grota (Shift+G).';
     }
     if (v.engine && !this.controls.engineOn && this.deckWindKnots < 5 && !this.controls.anchored) {
       return this.controls.engineDown
@@ -455,7 +465,18 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerHealth = player.health ?? 100;
     this.playerRepairing = player.repairing ?? false;
     this.playerKiteUp = player.kiteUp ?? true;
-    this.playerCapsized = player.capsized ?? false;
+    const capsized = player.capsized ?? false;
+    if (capsized && !this.playerCapsized && !this.boardKind) {
+      // Knocked down: let both sheets fly so the boat does not go straight back
+      // over once it is righted (the server keeps no memory of the old trim).
+      this.controls = {
+        ...this.controls,
+        main: { ...this.controls.main, sheet: 0 },
+        jib: { ...this.controls.jib, sheet: 0 },
+      };
+      this.recomputeAndDispatch();
+    }
+    this.playerCapsized = capsized;
     this.playerPlaning = player.planing ?? false;
     this.boardInfo = this.boardInfoOf(player);
     this.vesselLockMs = player.vesselLockMs ?? 0;
@@ -499,6 +520,7 @@ export class AppComponent implements OnInit, OnDestroy {
       travelSide: relToDownwind(p.heading, windDir) >= 0 ? 1 : -1,
       walking: p.walking ?? false,
       ashore: p.ashore ?? false,
+      swimming: p.swimming ?? false,
       kiteHeading: p.kiteHeading ?? 0,
       kiteSteer: p.kiteSteer ?? 0,
       windowShift: p.kiteWindowShift ?? 0,
@@ -984,7 +1006,7 @@ export class AppComponent implements OnInit, OnDestroy {
           windDirectionDeg: this.helmWindDir,
           autoTrim: this.autoTrim,
           kind: board,
-          walking: this.boardInfo.walking,
+          walking: this.boardInfo.walking || this.boardInfo.swimming,
         },
       );
       const jump = this.pressed.has(' ') || performance.now() < this.jumpUntil;

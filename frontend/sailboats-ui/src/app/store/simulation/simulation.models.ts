@@ -63,6 +63,8 @@ export interface BoatState {
   walking?: boolean;
   /** On the sand (not in the water). */
   ashore?: boolean;
+  /** Board rider swimming the board in deep water (rig / kite down). */
+  swimming?: boolean;
   /**
    * Kite flight on the window seen from behind the rider (looking downwind):
    * where its leading edge points, degrees (0 = up to the zenith, +90 = to the

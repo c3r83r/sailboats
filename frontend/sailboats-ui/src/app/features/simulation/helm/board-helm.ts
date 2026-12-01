@@ -72,10 +72,12 @@ export function optimalKitePos(headingDeg: number, windDirectionDeg: number): nu
 /** One helm step for a board. */
 export function stepBoard(controls: HelmControlState, keys: BoardKeys, ctx: BoardContext): HelmControlState {
   if (ctx.walking) {
-    // On foot: the keys walk the rider; sheet / bar stay where they were.
+    // On foot / swimming: W/S walk (or swim), A/D turn; sheet and bar stay
+    // where they were, but a kite still up on the beach is steered with Q/E.
     const turn = keys.left === keys.right ? 0 : keys.left ? -1 : 1;
     const walk = keys.powerUp === keys.powerDown ? 0 : keys.powerUp ? 1 : -1;
-    return { ...controls, rudder: turn, walk, anchored: false };
+    const kite = ctx.kind === 'kite' ? steerKiteBar(controls, keys, ctx) : {};
+    return { ...controls, ...kite, rudder: turn, walk, anchored: false };
   }
   let rudder = controls.rudder;
   if (keys.left && !keys.right) {
@@ -88,18 +90,7 @@ export function stepBoard(controls: HelmControlState, keys: BoardKeys, ctx: Boar
   const rigUp = !controls.rigDown;
 
   if (ctx.kind === 'kite') {
-    // Bar tilt springs back to level when Q/E are released. Steering by hand
-    // switches the autopilot off for that moment.
-    let kiteSteer = controls.kiteSteer ?? 0;
-    if (keys.q && !keys.e) {
-      kiteSteer = clamp(kiteSteer - KITE_STEER_RATE * ctx.dt, -1, 1);
-    } else if (keys.e && !keys.q) {
-      kiteSteer = clamp(kiteSteer + KITE_STEER_RATE * ctx.dt, -1, 1);
-    } else {
-      kiteSteer = approach(kiteSteer, 0, KITE_STEER_RETURN * ctx.dt);
-    }
-    const kiteAuto = ctx.autoTrim && !keys.q && !keys.e;
-    const kitePos = optimalKitePos(ctx.headingDeg, ctx.windDirectionDeg);
+    const { kiteSteer, kiteAuto, kitePos } = steerKiteBar(controls, keys, ctx);
     let bar = controls.bar ?? DEFAULT_BAR;
     if (keys.powerUp && !keys.powerDown) bar = clamp(bar + BAR_RATE * ctx.dt, 0, 1);
     if (keys.powerDown && !keys.powerUp) bar = clamp(bar - BAR_RATE * ctx.dt, 0, 1);
@@ -141,6 +132,30 @@ export function stepBoard(controls: HelmControlState, keys: BoardKeys, ctx: Boar
     anchored: false,
     main: { deploy: rigUp ? 1 : 0, sheet, side: 0 },
     jib: { deploy: 0, sheet: 0, side: 0 },
+  };
+}
+
+/**
+ * Kite bar: Q/E pull the left / right end (springs back level on release);
+ * steering by hand switches the autopilot off for that moment.
+ */
+function steerKiteBar(
+  controls: HelmControlState,
+  keys: BoardKeys,
+  ctx: BoardContext,
+): { kiteSteer: number; kiteAuto: boolean; kitePos: number } {
+  let kiteSteer = controls.kiteSteer ?? 0;
+  if (keys.q && !keys.e) {
+    kiteSteer = clamp(kiteSteer - KITE_STEER_RATE * ctx.dt, -1, 1);
+  } else if (keys.e && !keys.q) {
+    kiteSteer = clamp(kiteSteer + KITE_STEER_RATE * ctx.dt, -1, 1);
+  } else {
+    kiteSteer = approach(kiteSteer, 0, KITE_STEER_RETURN * ctx.dt);
+  }
+  return {
+    kiteSteer,
+    kiteAuto: ctx.autoTrim && !keys.q && !keys.e,
+    kitePos: optimalKitePos(ctx.headingDeg, ctx.windDirectionDeg),
   };
 }
 
@@ -246,6 +261,8 @@ export interface BoardDeckInfo {
   /** On foot with the board: wading in the shallows or on the beach (ashore). */
   walking: boolean;
   ashore: boolean;
+  /** Swimming the board in deep water (rig / kite down). */
+  swimming: boolean;
   /** Kite heading on the window (0 = up, +90 = right) and bar tilt. */
   kiteHeading: number;
   kiteSteer: number;
@@ -272,6 +289,7 @@ export const EMPTY_BOARD_INFO: BoardDeckInfo = {
   travelSide: 1,
   walking: false,
   ashore: false,
+  swimming: false,
   kiteHeading: 0,
   kiteSteer: 0,
   windowShift: 0,

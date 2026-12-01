@@ -95,7 +95,11 @@ export class ChaseCamera {
    * two, backs off and widens a little. `active` false eases back.
    */
   setSubject(x: number, y: number, z: number, active: boolean): void {
-    this.subject.set(x, y, z);
+    // While fading out keep the last subject: snapping it to the origin would
+    // swing the camera toward the lake corner (e.g. after a kite crash).
+    if (active) {
+      this.subject.set(x, y, z);
+    }
     this.subjectOn = active;
   }
 
