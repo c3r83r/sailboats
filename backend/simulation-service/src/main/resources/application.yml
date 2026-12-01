@@ -1,8 +1,10 @@
 server:
   port: 8083
-  # Trust X-Forwarded-* from the Caddy edge (private network) so the client IP,
-  # scheme and same-origin checks reflect the real browser request.
-  forward-headers-strategy: native
+  # Trust X-Forwarded-* from the Caddy edge (the only way in; Caddy replaces the
+  # headers of untrusted clients). "framework" also honours X-Forwarded-Host
+  # with its port, so same-origin CORS/WebSocket checks work on any port; with
+  # "native" Tomcat assumed port 80 for http and rejected same-origin requests.
+  forward-headers-strategy: framework
   shutdown: graceful
 
 spring:
