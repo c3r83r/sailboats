@@ -180,7 +180,8 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly weatherPaceOptions = PACE_ORDER.map((value) => ({ value, label: PACE_LABELS[value] }));
   readonly weatherRegimeOptions = REGIME_ORDER.map((value) => ({
     value,
-    label: `${REGIME_ICONS[value]} ${REGIME_LABELS[value]}`,
+    icon: REGIME_ICONS[value],
+    name: REGIME_LABELS[value],
   }));
   readonly windOptions: { label: string; value: number | null }[] = [
     { label: 'Losowy', value: null },
@@ -193,6 +194,16 @@ export class AppComponent implements OnInit, OnDestroy {
     { label: 'Zach (W)', value: 0 },
     { label: 'Płn-zach (NW)', value: 45 },
   ];
+  /** The wind choices as a 3 x 3 wind rose (random in the middle) for the create panel. */
+  readonly windRose: { short: string; label: string; value: number | null }[] = [
+    ['NW', 45], ['N', 90], ['NE', 135],
+    ['W', 0], ['?', null], ['E', 180],
+    ['SW', 315], ['S', 270], ['SE', 225],
+  ].map(([short, value]) => ({
+    short: short as string,
+    value: value as number | null,
+    label: this.windOptions.find((w) => w.value === value)?.label ?? '',
+  }));
   // Live wind of the current lake (each lake can differ / be random).
   windDirection = 0;
   windStrength = 5;
