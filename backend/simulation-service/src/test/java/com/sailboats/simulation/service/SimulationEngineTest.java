@@ -90,6 +90,104 @@ class SimulationEngineTest {
         assertThat(results.get(0).snapshots()).hasSize(1);
     }
 
+    /** A jet ski at full throttle on its own large lake, and the snapshots the engine publishes. */
+    private static final class Rig {
+        final SimulationEngine engine = new SimulationEngine(WeatherFeed.NONE);
+        final List<SimulationEngine.TickResult> results = new ArrayList<>();
+        final String lake;
+        final com.sailboats.simulation.model.BoatState boat;
+        long nanos = 1_000_000_000L;
+        long wall = 1_700_000_000_000L;
+
+        Rig() {
+            lake = engine.createAndJoinLake("user-1", LakeSize.LARGE, false, 90.0, "Test", null);
+            engine.addTickListener(results::add);
+            boat = engine.worldForTest(lake).boatForTest("user-1");
+            boat.setVessel(com.sailboats.simulation.model.VesselClass.JETSKI);
+            boat.setAnchored(false);
+            boat.setX(10);
+            boat.setY(3);
+            boat.setHeading(0);
+        }
+
+        /** Advances both clocks by {@code ms} and runs the scheduler once. */
+        void runAfter(long ms) {
+            nanos += ms * 1_000_000L;
+            wall += ms;
+            engine.updateControls(new ControlInput("user-1", 0, 0, 0, false, 0, 0, false, false, false, 0, 0, false,
+                false, false, 1));
+            engine.tick(nanos, wall);
+        }
+
+        long lastStamp() {
+            return results.get(results.size() - 1).snapshots().get(lake).serverTime();
+        }
+
+        double lastX() {
+            return results.get(results.size() - 1).snapshots().get(lake).boats().get(0).x();
+        }
+    }
+
+    @Test
+    void snapshotsAreStampedWithTheSimulationClockNotTheMomentTheRunStarted() {
+        Rig rig = new Rig();
+        for (int i = 0; i < 40; i++) {
+            rig.runAfter(50); // up to speed
+        }
+        rig.boat.setSpeed(5.0);
+        rig.boat.setX(10);
+        long t0 = rig.lastStamp();
+        // Runs that start 30 ms late, then on time again: every snapshot is still
+        // exactly one 50 ms step on, with one step of travel in it.
+        long[] gaps = {50, 80, 20, 50, 74, 26, 50};
+        long stamp = t0;
+        double x = rig.boat.getX();
+        for (long gap : gaps) {
+            int before = rig.results.size();
+            rig.runAfter(gap);
+            assertThat(rig.results).hasSize(before + 1);
+            assertThat(rig.lastStamp() - stamp).as("after a %d ms gap", gap).isEqualTo(50);
+            stamp = rig.lastStamp();
+            double moved = rig.lastX() - x;
+            assertThat(moved / 0.05).as("speed from one step").isBetween(4.5, 7.0);
+            x = rig.lastX();
+        }
+    }
+
+    @Test
+    void aStalledRunCatchesUpTheStepsItMissedAndTheBurstAfterItDoesNothing() {
+        Rig rig = new Rig();
+        for (int i = 0; i < 40; i++) {
+            rig.runAfter(50);
+        }
+        long t0 = rig.lastStamp();
+        double x0 = rig.lastX();
+        double speed = rig.boat.getSpeed();
+        int before = rig.results.size();
+        rig.runAfter(160); // a 110 ms stall (GC, CPU taken by the other services)
+        assertThat(rig.results).hasSize(before + 1);
+        assertThat(rig.lastStamp() - t0).as("three steps in one run").isEqualTo(150);
+        assertThat((rig.lastX() - x0) / speed).as("three steps of travel").isCloseTo(0.15,
+            org.assertj.core.data.Offset.offset(0.02));
+        rig.runAfter(1); // scheduleAtFixedRate fires the missed runs back to back
+        rig.runAfter(1);
+        assertThat(rig.results).as("nothing left to do").hasSize(before + 1);
+        rig.runAfter(38);
+        assertThat(rig.lastStamp() - t0).as("and on time again").isEqualTo(200);
+    }
+
+    @Test
+    void aVeryLongStallIsNotReplayedButTheClockResyncs() {
+        Rig rig = new Rig();
+        rig.runAfter(50);
+        long t0 = rig.lastStamp();
+        double x0 = rig.lastX();
+        rig.runAfter(3000); // host suspended
+        assertThat(rig.lastStamp()).as("back on the wall clock").isEqualTo(rig.wall);
+        assertThat(rig.lastStamp() - t0).isGreaterThan(2000);
+        assertThat(Math.abs(rig.lastX() - x0)).as("one step, not sixty").isLessThan(0.6);
+    }
+
     @Test
     void controlsAreAppliedOnTheNextTick() {
         LakeWorld world = new LakeWorld("lake", "Test", LakeSize.SMALL, 42L, 90.0, false);

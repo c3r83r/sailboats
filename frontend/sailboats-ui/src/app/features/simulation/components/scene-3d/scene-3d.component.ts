@@ -543,6 +543,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const playerPose = this.playerBoatId ? this.interp.get(this.playerBoatId) : undefined;
     frame.focusX = playerPose ? playerPose.x : this.worldWidth / 2;
     frame.focusY = playerPose ? playerPose.y : this.worldHeight / 2;
+    // The sea eases into each weather update instead of jumping (see WaveField.step).
+    this.waves.step(t, frame.focusX, frame.focusY);
     if (playerPose?.snapped) {
       // Teleport (respawn / lake change): jump the camera, don't smear a wake.
       chase.snapNextFrame();
