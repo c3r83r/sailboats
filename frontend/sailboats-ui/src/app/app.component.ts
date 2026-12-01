@@ -45,6 +45,7 @@ import {
   relToDownwind,
   stepBoard,
 } from './features/simulation/helm/board-helm';
+import { stepJetSki } from './features/simulation/helm/jetski-helm';
 import { clamp, deg2rad } from './features/simulation/shared/sim-math';
 import { AuthService } from './core/services/auth.service';
 import { PublicStatsService } from './core/services/public-stats.service';
@@ -147,7 +148,7 @@ export class AppComponent implements OnInit, OnDestroy {
   vesselLockMs = 0;
   private playerKiteUp = true;
   private playerCapsized = false;
-  private playerPlaning = false;
+  playerPlaning = false;
   // Board (windsurf / kite) readouts from the latest snapshot, for the deck.
   boardInfo: BoardDeckInfo = { ...EMPTY_BOARD_INFO };
   // A quick Space tap is held this long, so it reaches the server's tick.
@@ -312,6 +313,19 @@ export class AppComponent implements OnInit, OnDestroy {
     const v = this.vessel;
     const kind = this.boardKind;
     const b = this.boardInfo;
+    if (v.motor) {
+      const throttle = this.controls.throttle ?? 0;
+      if (this.controls.anchored) {
+        return 'Skuter stoi na kotwicy — W (gaz) podnosi ją i rusza. Przy nabrzeżu na kotwicy naprawiasz kadłub.';
+      }
+      if (Math.abs(this.controls.rudder) > 0.5 && throttle < 0.2 && this.playerSpeed > 1) {
+        return 'Bez gazu skuter prawie nie skręca — w zakręcie trzymaj gaz (W).';
+      }
+      if (throttle === 0 && this.playerSpeed < 0.3) {
+        return 'W: gaz (trzymaj) · S: hamulec, potem wsteczny · A/D: kierownica · K: kotwica.';
+      }
+      return '';
+    }
     if (kind && b.airborne) {
       return kind === 'kite'
         ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy (Q/E wybiera stronę) i miękko wylądujesz.'
@@ -368,10 +382,10 @@ export class AppComponent implements OnInit, OnDestroy {
       return 'Latawiec w zenicie — stoisz (na głębokiej wodzie dryfujesz). Z = sprowadź go niżej.';
     }
     if (kind === 'kite' && b.kiteUp && b.sideMatch < 0.3) {
-      return 'Latawiec po złej stronie okna — skręć nim barem (Q/E) na stronę, w którą płyniesz (T = autopilot).';
+      return 'Latawiec po złej stronie okna — przeprowadź go barem (Q/E) górą na stronę, w którą płyniesz (T = autopilot).';
     }
     if (kind === 'kite' && b.kiteUp && !this.autoTrim && b.kitePower < 0.35 && b.kiteElevation < 80) {
-      return 'Latawiec na krawędzi okna — nie ciągnie. Skręć nim barem (Q/E) w strefę mocy, nisko na środek okna.';
+      return 'Latawiec wysoko albo na krawędzi okna — nie ciągnie. Sprowadź go barem (Q/E) niżej po stronie jazdy; puszczony bar = latawiec stoi w miejscu.';
     }
     if (kind === 'kite' && b.edge > 0.45) {
       return 'Krawędź obciążona — Spacja: poślij latawiec w zenit i wyskocz!';
@@ -608,6 +622,15 @@ export class AppComponent implements OnInit, OnDestroy {
           return;
         case 'k': // no anchor on a board
         case 'm': // no jib
+          return;
+      }
+    }
+
+    if (this.vessel.motor) {
+      switch (key) {
+        case 't': // nothing to trim
+        case 'x':
+        case 'm':
           return;
       }
     }
@@ -1008,6 +1031,20 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!this.keyboardEnabled && this.pressed.size > 0) {
       this.pressed.clear();
     }
+    if (this.vessel.motor) {
+      this.controls = stepJetSki(
+        this.controls,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          gas: this.pressed.has('w'),
+          brake: this.pressed.has('s'),
+        },
+        dt,
+      );
+      this.recomputeAndDispatch();
+      return;
+    }
     const board = this.boardKind;
     if (board) {
       this.controls = stepBoard(
@@ -1067,7 +1104,17 @@ export class AppComponent implements OnInit, OnDestroy {
     let sailTrim: number;
     let heelLoad: number;
     const board = this.boardKind;
-    if (board) {
+    if (this.vessel.motor) {
+      // Engine only: no sails to read out, nothing for the wind to do.
+      this.mainThrust = 0;
+      this.jibThrust = 0;
+      this.mainState = 'down';
+      this.jibState = 'down';
+      this.pointOfSail = classifyPointOfSail(betaOf(this.playerHeading, this.helmWindDir));
+      this.heel = clamp(this.playerHeelDeg / 55, -1, 1);
+      sailTrim = 0;
+      heelLoad = 0;
+    } else if (board) {
       const rigUp = !this.controls.rigDown && !this.boardInfo.rigDown;
       const d = boardDrive(this.controls, board, this.playerHeading, this.helmWindDir, rigUp);
       this.mainThrust = d.thrust;
@@ -1100,7 +1147,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const rudderRad = deg2rad(this.controls.rudder * MAX_RUDDER_DEG);
     const flow = Math.min(1, this.playerSpeed / 0.8);
     this.rudderWork = Math.abs(Math.sin(2 * rudderRad)) * flow;
-    this.rudderBraking = !board && Math.abs(this.controls.rudder) > 0.78;
+    this.rudderBraking = !board && !this.vessel.motor && Math.abs(this.controls.rudder) > 0.78;
 
     const controls: HelmControlState = { ...this.controls, sailTrim, heelLoad };
     this.controls = controls;
@@ -1162,7 +1209,7 @@ function boardKey(c: HelmControlState): string {
     c.walk ?? 0,
     c.engineDown ? 1 : 0,
     c.engineOn ? 1 : 0,
-    c.throttle ?? 0,
+    (c.throttle ?? 0).toFixed(2),
   ].join('|');
 }
 

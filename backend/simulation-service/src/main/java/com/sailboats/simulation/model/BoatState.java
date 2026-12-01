@@ -107,6 +107,13 @@ public class BoatState {
     private double kiteSteer;
     private boolean kiteAuto;
     private double kiteShift;
+    // Kite: how fast it is travelling round the window (deg of clock angle per
+    // second, + = toward 3 o'clock), and the climb from the water to its riding
+    // spot right after a (re)launch, which the autopilot flies.
+    private double kiteClockRate;
+    private boolean kiteLaunching;
+    // Jet ski: going astern (speed itself stays non-negative).
+    private boolean reversing;
     // Outboard (keelboats): lowered into the water, running, throttle 0..1.
     private boolean engineDown;
     private boolean engineOn;

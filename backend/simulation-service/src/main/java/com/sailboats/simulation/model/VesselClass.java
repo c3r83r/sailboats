@@ -23,7 +23,12 @@ public enum VesselClass {
         new double[] {0, 0, 0.40, 0.70, 1.00, 1.20, 1.25, 1.05, 0.75, 0.60}),
     KITE(        "kite",      5.0,  0.150,  140,  26,      55,     3000,     40,  0,    0,    0.40,  0.35, 2.20,      6.0,    0,      1.0,
         new double[] {0, 34, 40, 48, 60, 90, 120, 145, 165, 180},
-        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50});
+        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50}),
+    // Jet ski: no sails at all (flat zero polar); maxSpd is its top speed under
+    // the engine, resp its throttle response, turn the jet's turn rate (deg/s).
+    JETSKI(      "jetski",    6.5,  0.060,  115,  0,       90,     2500,     50,  0,    0,    0.42,  0.36, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
     public static final double KITE_OVERPOWER = 3.6;
@@ -134,6 +139,29 @@ public enum VesselClass {
      */
     public boolean ballasted() {
         return this == SLOOP || this == SCHOONER;
+    }
+
+    /** Engine-only craft (jet ski): throttle and handlebar, the wind does not drive it. */
+    public boolean motorOnly() {
+        return this == JETSKI;
+    }
+
+    /** Boards (windsurf, kite): a rider, a rig that can lie in the water, no anchor. */
+    public boolean board() {
+        return this == WINDSURF || this == KITE;
+    }
+
+    /** Draws so little that it rides over lagoon bars (boards and the jet ski). */
+    public boolean shallowDraft() {
+        return board() || this == JETSKI;
+    }
+
+    /**
+     * How hard this hull hits another in a collision (1 = a yacht). A jet ski is
+     * light: ramming hurts the jet ski, not the boat it runs into.
+     */
+    public double ramWeight() {
+        return this == JETSKI ? 0.25 : 1.0;
     }
 
     /** Keelboats carry a small outboard; boards do not. */

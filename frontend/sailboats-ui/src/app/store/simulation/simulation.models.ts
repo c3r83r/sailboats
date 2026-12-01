@@ -4,16 +4,24 @@ export interface BoatState {
   x: number;
   y: number;
   heading: number;
+  /** World units per second (the jet ski reaches about 6.5). */
   speed: number;
+  /** Helm -1 (port) .. +1 (starboard): the rudder, or the jet ski's handlebars and nozzle. */
   rudder: number;
   sailTrim: number;
+  /** At anchor (jet ski: engine idling, it sits still). */
   anchored?: boolean;
   health?: number;
   sunk?: boolean;
   kills?: number;
   deaths?: number;
   bot?: boolean;
-  // Server-computed heel angle in degrees (signed) and capsize (knockdown) flag.
+  /**
+   * Server-computed heel in degrees, + = toward starboard, and the capsize
+   * (knockdown) flag. Sail boats heel to leeward; on a windsurf it is the rig
+   * load, signed to leeward too (the rig itself is drawn raked to windward);
+   * the jet ski leans INTO its turns.
+   */
   heel?: number;
   capsized?: boolean;
   /** True wind at this boat (direction it blows toward, knots): gusts, storm outflow, terrain shelter. */
@@ -23,7 +31,7 @@ export interface BoatState {
   repairing?: boolean;
   /** Vessel class (see features/simulation/vessels/vessel-catalog.ts). Missing = 'sloop'. */
   vessel?: VesselClass;
-  /** Windsurf / dinghy is planing (speed jump, spray). */
+  /** Windsurf / dinghy / jet ski (above ~2.4 units/s) is planing (speed jump, spray). */
   planing?: boolean;
   /** Kite is in the air (false = kite down: too little wind or crashed). */
   kiteUp?: boolean;
@@ -75,7 +83,10 @@ export interface BoatState {
   kiteSteer?: number;
   /** Window turned by the apparent wind, degrees (+ = to the right). */
   kiteWindowShift?: number;
-  /** Outboard (keelboats): lowered into the water, running, throttle 0..1. */
+  /**
+   * Outboard (keelboats): lowered into the water, running, throttle 0..1.
+   * Jet ski: only `throttle`, -1 (full astern) .. 1 (full ahead), every tick.
+   */
   engineDown?: boolean;
   engineOn?: boolean;
   throttle?: number;
@@ -83,7 +94,7 @@ export interface BoatState {
 
 export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
 
-export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite';
+export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite' | 'jetski';
 
 export type FireSide = 'port' | 'starboard';
 

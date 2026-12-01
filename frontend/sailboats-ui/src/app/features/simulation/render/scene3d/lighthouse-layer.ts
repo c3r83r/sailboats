@@ -5,6 +5,12 @@ import { LightCharacter, lightIntensity, lightPhase, lighthouseCharacter } from 
 import { FrameContext } from './scene-types';
 import { TerrainRelief } from './terrain-mesh';
 
+/**
+ * The tower model is built ~10 m tall and drawn TOWER_SCALE times bigger:
+ * about 16 m to the gallery and 3.6 m across the foot (one unit ~ 5 m), so
+ * it stands well clear of the two-floor town houses.
+ */
+const TOWER_SCALE = 1.5;
 const TOWER_HEIGHT = 2.1;
 const TOWER_BASE_RADIUS = 0.24;
 const TOWER_TOP_RADIUS = 0.15;
@@ -19,7 +25,7 @@ const BEAM_PERIOD = 6; // s per revolution
 const BEAM_TILT = 0.04; // rad, aimed slightly down toward the sea
 /** Beam strength with the lamps fully on; real beams are invisible by day. */
 const BEAM_OPACITY = 0.28;
-const GLOW_SIZE = 1.3;
+const GLOW_SIZE = 1.8;
 /** Below this `lampsOn` the lights are off (daytime): no glow, no beams. */
 const LIGHTS_ON = 0.03;
 /** Lantern glass by day, and the extra glow with the lamp lit at night. */
@@ -145,17 +151,17 @@ export class LighthouseLayer {
     towers.forEach((lh, i) => {
       const base = relief.yAt(lh.x, lh.y) - 0.05;
       const place = (mesh: THREE.InstancedMesh, y: number) => {
-        this.m.compose(this.p.set(lh.x, y, lh.y), this.q, this.s.set(1, 1, 1));
+        this.m.compose(this.p.set(lh.x, base + y * TOWER_SCALE, lh.y), this.q, this.s.set(TOWER_SCALE, TOWER_SCALE, TOWER_SCALE));
         mesh.setMatrixAt(i, this.m);
       };
-      place(towerMesh, base);
-      place(gallery, base + GALLERY_Y);
-      place(lantern, base + LANTERN_Y);
-      place(roof, base + ROOF_Y);
+      place(towerMesh, 0);
+      place(gallery, GALLERY_Y);
+      place(lantern, LANTERN_Y);
+      place(roof, ROOF_Y);
       const character = lighthouseCharacter(mapSeed, lh.id);
       const lamp = {
         x: lh.x,
-        y: base + LANTERN_Y,
+        y: base + LANTERN_Y * TOWER_SCALE,
         z: lh.y,
         phase: (hashId(lh.id) % 628) / 100,
         character,

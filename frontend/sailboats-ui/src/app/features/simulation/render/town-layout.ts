@@ -2,6 +2,11 @@
 // on the client from `Port.seed` and the terrain. Every player decodes the same
 // bytes and runs the same arithmetic, so everyone sees the same town. No
 // three.js: used by the 2D canvas and the 3D scene.
+//
+// Scale: one world unit is about five metres (a board rider stands ~0.4 units
+// tall, a yacht is ~1.3 long). A cottage is 6-8 m long, 4-5 m wide, with
+// ~3 m walls and its ridge about a unit up; some town houses have two floors.
+// Both views draw the houses at exactly these sizes.
 
 import { Port, WorldMap } from '../../../store/simulation/simulation.models';
 import { deg2rad } from '../shared/sim-math';
@@ -17,6 +22,8 @@ export interface TownHouse {
   width: number;
   wallHeight: number;
   roofHeight: number;
+  /** Floors under the roof (1 = cottage, 2 = town house). */
+  storeys: 1 | 2;
   roofColor: string;
   wallColor: string;
 }
@@ -48,22 +55,45 @@ export interface TownLayout {
   pier: TownPier | null;
 }
 
-/** How many houses a port of each size tries to place. */
-export const HOUSES_BY_SIZE: Readonly<Record<Port['size'], number>> = { 1: 4, 2: 8, 3: 14 };
-const TOWN_RADIUS: Readonly<Record<Port['size'], number>> = { 1: 1.3, 2: 1.9, 3: 2.6 };
-const PLAZA_RADIUS: Readonly<Record<Port['size'], number>> = { 1: 0.32, 2: 0.42, 3: 0.55 };
+/** How many houses a port of each size tries to place (fewer where the island has no room). */
+export const HOUSES_BY_SIZE: Readonly<Record<Port['size'], number>> = { 1: 4, 2: 7, 3: 11 };
+const TOWN_RADIUS: Readonly<Record<Port['size'], number>> = { 1: 2.8, 2: 4.0, 3: 5.4 };
+const PLAZA_RADIUS: Readonly<Record<Port['size'], number>> = { 1: 0.5, 2: 0.7, 3: 0.9 };
+/** The plaza shrinks to fit the land around the town centre, down to this radius. */
+const PLAZA_MIN_RADIUS = 0.3;
+/** Share of two-floor town houses by port size. */
+const TALL_SHARE: Readonly<Record<Port['size'], number>> = { 1: 0, 2: 0.2, 3: 0.35 };
+/** Extra wall height of the second floor (world units, ~2.5 m). */
+export const STOREY_HEIGHT = 0.5;
+/**
+ * House sizes tried in turn: full size first; on an island too small for
+ * that, smaller cottages and finally fishing huts, so a harbour is never
+ * left without a roof.
+ */
+const HOUSE_SCALES = [1, 0.82, 0.66] as const;
+/** With at least this many houses placed the town keeps that house size. */
+const MIN_FULL_SIZE_HOUSES = 3;
 
 /** Houses stand above the beach line … */
 export const HOUSE_MIN_HEIGHT = 0.012;
 /** … and below the steep, rocky heights. */
 export const HOUSE_MAX_HEIGHT = 0.82;
-const SHORE_CLEARANCE = 0.12;
-const FOOTPRINT_MARGIN = 0.05;
-const HOUSE_GAP = 0.06;
-const STREET_HALF_WIDTH = 0.14;
-const PIER_WIDTH = 0.2;
-const PIER_HEAD = 0.55;
-const PIER_LAND_OVERLAP = 0.15;
+/** Eaves reach this far past the walls (both views draw the roof this much bigger than the footprint). */
+export const ROOF_OVERHANG = 0.07;
+/**
+ * Windows sit at these shares of the house length from its middle, a row per
+ * floor on both long walls; the front door (on the +normal wall) takes the
+ * middle of the ground floor. The 3D windows and the 2D night lights use them.
+ */
+export const WINDOW_SPOTS = [-0.3, 0, 0.3] as const;
+const SHORE_CLEARANCE = 0.2;
+/** Ground checked around the walls: wider than the eaves, so no roof hangs over the beach or the water. */
+const FOOTPRINT_MARGIN = 0.08;
+const HOUSE_GAP = 0.16;
+const STREET_HALF_WIDTH = 0.26;
+const PIER_WIDTH = 0.34;
+const PIER_HEAD = 0.95;
+const PIER_LAND_OVERLAP = 0.25;
 const SHORE_SEARCH_STEP = 0.04;
 const ATTEMPTS_PER_HOUSE = 40;
 
@@ -112,10 +142,13 @@ export function buildTownLayouts(map: WorldMap, field: TerrainField): TownLayout
  */
 export function buildTownLayout(port: Port, field: TerrainField): TownLayout {
   const size: Port['size'] = port.size === 1 || port.size === 3 ? port.size : 2;
-  const rand = mulberry32(seedToUint32(port.seed));
   const plazaX = port.landX;
   const plazaY = port.landY;
-  const plazaR = PLAZA_RADIUS[size];
+  // The plaza never spills onto the beach or over the water.
+  const plazaR = Math.max(
+    PLAZA_MIN_RADIUS,
+    Math.min(PLAZA_RADIUS[size], landClearance(field, plazaX, plazaY, PLAZA_RADIUS[size] + SHORE_CLEARANCE) - SHORE_CLEARANCE),
+  );
   const radius = TOWN_RADIUS[size];
 
   // Toward the water: from the town centre to the quay (falls back to `facing`).
@@ -138,71 +171,91 @@ export function buildTownLayout(port: Port, field: TerrainField): TownLayout {
   const streetBX = pier ? pier.x0 : plazaX + fx * radius;
   const streetBY = pier ? pier.y0 : plazaY + fy * radius;
   const streetLen = Math.hypot(streetBX - streetAX, streetBY - streetAY);
-
   const target = HOUSES_BY_SIZE[size];
-  const houses: TownHouse[] = [];
-  const propose = (x: number, y: number, angle: number, onStreet: boolean): void => {
-    // Dimensions and colours are always drawn, so the sequence of random
-    // numbers never depends on which proposals succeed elsewhere.
-    const house: TownHouse = {
-      x,
-      y,
-      angle,
-      length: 0.5 + rand() * 0.3,
-      width: 0.36 + rand() * 0.14,
-      wallHeight: 0.28 + rand() * 0.14 + (size === 3 && rand() < 0.3 ? 0.14 : 0),
-      roofHeight: 0.16 + rand() * 0.08,
-      roofColor: ROOF_COLORS[Math.floor(rand() * ROOF_COLORS.length)],
-      wallColor: WALL_COLORS[Math.floor(rand() * WALL_COLORS.length)],
-    };
-    if (houses.length >= target) {
-      return;
-    }
-    if (!fitsOnLand(field, house)) {
-      return;
-    }
-    const halfDiag = Math.hypot(house.length, house.width) / 2;
-    if (Math.hypot(x - plazaX, y - plazaY) < plazaR + halfDiag * 0.7) {
-      return; // keep the plaza open
-    }
-    if (!onStreet && distanceToSegment(x, y, streetAX, streetAY, streetBX, streetBY) < STREET_HALF_WIDTH + halfDiag * 0.8) {
-      return; // keep the street open
-    }
-    if (pier && distanceToSegment(x, y, pier.x0, pier.y0, pier.x1, pier.y1) < PIER_WIDTH + halfDiag) {
-      return;
-    }
-    for (const other of houses) {
-      if (rectsOverlap(house, other, HOUSE_GAP)) {
+
+  // One pass of the town plan with every house (and its spacing) scaled by `scale`.
+  const placeHouses = (scale: number): TownHouse[] => {
+    const rand = mulberry32(seedToUint32(port.seed));
+    const houses: TownHouse[] = [];
+    const propose = (x: number, y: number, angle: number, onStreet: boolean): void => {
+      // Dimensions and colours are always drawn, so the sequence of random
+      // numbers never depends on which proposals succeed elsewhere.
+      const tall = rand() < TALL_SHARE[size];
+      const house: TownHouse = {
+        x,
+        y,
+        angle,
+        length: (1.2 + rand() * 0.4) * scale,
+        width: (0.85 + rand() * 0.2) * scale,
+        wallHeight: (0.52 + rand() * 0.14) * scale + (tall ? STOREY_HEIGHT : 0),
+        roofHeight: (0.36 + rand() * 0.12) * scale,
+        storeys: tall ? 2 : 1,
+        roofColor: ROOF_COLORS[Math.floor(rand() * ROOF_COLORS.length)],
+        wallColor: WALL_COLORS[Math.floor(rand() * WALL_COLORS.length)],
+      };
+      if (houses.length >= target) {
         return;
       }
+      if (!fitsOnLand(field, house)) {
+        return;
+      }
+      const halfDiag = Math.hypot(house.length, house.width) / 2;
+      if (Math.hypot(x - plazaX, y - plazaY) < plazaR + halfDiag * 0.7) {
+        return; // keep the plaza open
+      }
+      if (!onStreet && distanceToSegment(x, y, streetAX, streetAY, streetBX, streetBY) < STREET_HALF_WIDTH + halfDiag * 0.8) {
+        return; // keep the street open
+      }
+      if (pier && distanceToSegment(x, y, pier.x0, pier.y0, pier.x1, pier.y1) < PIER_WIDTH + halfDiag) {
+        return;
+      }
+      for (const other of houses) {
+        if (rectsOverlap(house, other, HOUSE_GAP)) {
+          return;
+        }
+      }
+      houses.push(house);
+    };
+
+    // 1. Row houses along both sides of the street, ridges parallel to it.
+    const sideX = -fy;
+    const sideY = fx;
+    for (let s = 0.95 * scale; s < streetLen - 0.4 * scale && houses.length < Math.ceil(target * 0.5); s += 1.85 * scale) {
+      for (const sign of [1, -1]) {
+        const off = STREET_HALF_WIDTH + 0.62 * scale;
+        propose(streetAX + fx * s + sideX * sign * off, streetAY + fy * s + sideY * sign * off, facing, true);
+      }
     }
-    houses.push(house);
+
+    // 2. A ring around the plaza, facing it (skipping the street mouth).
+    const ringSlots = size === 1 ? 4 : size === 2 ? 5 : 6;
+    for (let k = 0; k < ringSlots && houses.length < target; k++) {
+      const a = facing + Math.PI / ringSlots + (k * 2 * Math.PI) / ringSlots;
+      const r = plazaR + (0.72 + rand() * 0.2) * scale;
+      propose(plazaX + Math.cos(a) * r, plazaY + Math.sin(a) * r, a + Math.PI / 2, false);
+    }
+
+    // 3. Fill the rest of the town with houses roughly facing the centre.
+    for (let attempt = 0; attempt < target * ATTEMPTS_PER_HOUSE && houses.length < target; attempt++) {
+      const a = rand() * Math.PI * 2;
+      const r = plazaR + 0.7 * scale + Math.sqrt(rand()) * Math.max(0.1, radius - plazaR - 0.7 * scale);
+      const turn = (rand() - 0.5) * 0.5;
+      propose(plazaX + Math.cos(a) * r, plazaY + Math.sin(a) * r, a + Math.PI / 2 + turn, false);
+    }
+    return houses;
   };
 
-  // 1. Row houses along both sides of the street, ridges parallel to it.
-  const sideX = -fy;
-  const sideY = fx;
-  for (let s = 0.45; s < streetLen - 0.2 && houses.length < Math.ceil(target * 0.5); s += 0.62) {
-    for (const sign of [1, -1]) {
-      const off = STREET_HALF_WIDTH + 0.26;
-      propose(streetAX + fx * s + sideX * sign * off, streetAY + fy * s + sideY * sign * off, facing, true);
+  // Full-size houses where they fit; on an island too small for a few of
+  // them the same plan again with smaller cottages, then with huts.
+  let houses: TownHouse[] = [];
+  for (const scale of HOUSE_SCALES) {
+    const placed = placeHouses(scale);
+    if (placed.length > houses.length) {
+      houses = placed;
     }
-  }
-
-  // 2. A ring around the plaza, facing it (skipping the street mouth).
-  const ringSlots = size === 1 ? 4 : size === 2 ? 6 : 8;
-  for (let k = 0; k < ringSlots && houses.length < target; k++) {
-    const a = facing + Math.PI / ringSlots + (k * 2 * Math.PI) / ringSlots;
-    const r = plazaR + 0.42 + rand() * 0.1;
-    propose(plazaX + Math.cos(a) * r, plazaY + Math.sin(a) * r, a + Math.PI / 2, false);
-  }
-
-  // 3. Fill the rest of the town with houses roughly facing the centre.
-  for (let attempt = 0; attempt < target * ATTEMPTS_PER_HOUSE && houses.length < target; attempt++) {
-    const a = rand() * Math.PI * 2;
-    const r = plazaR + 0.4 + Math.sqrt(rand()) * Math.max(0.1, radius - plazaR - 0.4);
-    const turn = (rand() - 0.5) * 0.5;
-    propose(plazaX + Math.cos(a) * r, plazaY + Math.sin(a) * r, a + Math.PI / 2 + turn, false);
+    if (houses.length >= Math.min(target, MIN_FULL_SIZE_HOUSES)) {
+      break;
+    }
   }
 
   return {
@@ -218,6 +271,30 @@ export function buildTownLayout(port: Port, field: TerrainField): TownLayout {
     houses,
     pier,
   };
+}
+
+/**
+ * Distance (world units) from a point on land to the nearest water or beach
+ * edge, looking in twelve directions, capped at `max` (0 when the point
+ * itself is not on dry ground).
+ */
+function landClearance(field: TerrainField, x: number, y: number, max: number): number {
+  if (!(field.heightAt(x, y) > HOUSE_MIN_HEIGHT)) {
+    return 0;
+  }
+  let clear = max;
+  for (let k = 0; k < 12; k++) {
+    const a = (k * Math.PI) / 6;
+    const dx = Math.cos(a);
+    const dy = Math.sin(a);
+    for (let d = SHORE_SEARCH_STEP * 2; d < clear; d += SHORE_SEARCH_STEP * 2) {
+      if (!(field.heightAt(x + dx * d, y + dy * d) > HOUSE_MIN_HEIGHT)) {
+        clear = d;
+        break;
+      }
+    }
+  }
+  return clear;
 }
 
 /** Corners of a house footprint grown by `margin` (x0, y0, x1, y1, ...). */
@@ -236,11 +313,14 @@ export function houseCorners(h: TownHouse, margin = 0): number[] {
 // Every corner (with a margin) and the centre must be buildable land, and a
 // ring around the house must still be land (no houses on the beach edge).
 function fitsOnLand(field: TerrainField, h: TownHouse): boolean {
-  const corners = houseCorners(h, FOOTPRINT_MARGIN);
-  for (let k = 0; k < corners.length; k += 2) {
-    const z = field.heightAt(corners[k], corners[k + 1]);
-    if (!(z > HOUSE_MIN_HEIGHT && z < HOUSE_MAX_HEIGHT)) {
-      return false;
+  // The footprint itself and a margin around it (on a hilltop the inner corners are the higher ones).
+  for (const margin of [0, FOOTPRINT_MARGIN]) {
+    const corners = houseCorners(h, margin);
+    for (let k = 0; k < corners.length; k += 2) {
+      const z = field.heightAt(corners[k], corners[k + 1]);
+      if (!(z > HOUSE_MIN_HEIGHT && z < HOUSE_MAX_HEIGHT)) {
+        return false;
+      }
     }
   }
   const zc = field.heightAt(h.x, h.y);

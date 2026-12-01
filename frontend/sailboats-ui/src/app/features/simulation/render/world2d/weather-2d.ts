@@ -5,7 +5,7 @@
 
 import { GraphicsQuality, LightningStrike, WeatherState } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
-import { TownLayout } from '../town-layout';
+import { ROOF_OVERHANG, TownLayout, WINDOW_SPOTS } from '../town-layout';
 import { Environment, LightningTracker, cloudX, cloudY, smoothstep } from '../weather-visuals';
 import { WorldView2D } from './world-features-2d';
 
@@ -272,7 +272,11 @@ export class Weather2D {
     ctx.restore();
   }
 
-  /** Warm lit windows in the towns after dusk (drawn after the tint, additive). */
+  /**
+   * Warm lit windows in the towns after dusk (drawn after the tint, additive):
+   * light spilling from under the eaves at the window spots of both long walls,
+   * as in 3D (a cottage has no window over its front door).
+   */
   drawWindows(ctx: CanvasRenderingContext2D, v: WorldView2D, towns: readonly TownLayout[], env: Environment): void {
     const on = env.lampsOn;
     if (on < 0.05) {
@@ -293,19 +297,26 @@ export class Weather2D {
         if ((seed + i * 7) % 5 === 0) {
           return; // nobody home
         }
-        const px = -Math.sin(h.angle) * (h.width / 2 + 0.03);
-        const py = Math.cos(h.angle) * (h.width / 2 + 0.03);
+        const ux = Math.cos(h.angle);
+        const uy = Math.sin(h.angle);
+        const out = h.width / 2 + ROOF_OVERHANG * 0.5;
         for (const side of [1, -1]) {
-          const x = v.ox + (h.x + px * side) * v.ppu;
-          const y = v.oy + (h.y + py * side) * v.ppu;
-          ctx.fillStyle = `rgba(255, 200, 120, ${0.22 * on})`;
-          ctx.beginPath();
-          ctx.arc(x, y, r * 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = `rgba(255, 226, 150, ${0.85 * on})`;
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fill();
+          for (const spot of WINDOW_SPOTS) {
+            if (side === 1 && spot === 0 && h.storeys === 1) {
+              continue; // the front door
+            }
+            const along = spot * h.length;
+            const x = v.ox + (h.x + ux * along - uy * out * side) * v.ppu;
+            const y = v.oy + (h.y + uy * along + ux * out * side) * v.ppu;
+            ctx.fillStyle = `rgba(255, 200, 120, ${0.22 * on})`;
+            ctx.beginPath();
+            ctx.arc(x, y, r * 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(255, 226, 150, ${0.85 * on})`;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       });
     }

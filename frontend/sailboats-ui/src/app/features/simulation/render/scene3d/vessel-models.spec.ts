@@ -3,10 +3,13 @@ import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { hueFromId } from '../../shared/sim-math';
 import { VESSEL_ORDER } from '../../vessels/vessel-catalog';
 import { KITE_LINE_LENGTH, kiteOffset } from '../sim-render-utils';
+import { KITE_ARC_HALF as KITE_ARC_HALF_2D, KITE_ARC_R as KITE_ARC_R_2D, KITE_CHORD as KITE_CHORD_2D, SPRITE_UNITS_PER_WORLD_UNIT } from '../world2d/vessels-2d';
 import { BoatModelFactory, createRigParams } from './boat-model-factory';
 import { BoatVisual, RigParams, vesselWorldLength } from './boat-visual';
+import { KITE_CHORD, KITE_SPAN } from './kite-model';
 import { NavLights } from './nav-lights';
 import { qualityProfile } from './quality';
+import { BOAT_SCALE } from './scene-types';
 
 function sailing(p: RigParams): RigParams {
   Object.assign(p, {
@@ -76,7 +79,7 @@ describe('vessel models', () => {
     jest.restoreAllMocks();
   });
 
-  it('builds all five classes, sized relative to the yacht by the catalogue lengths', () => {
+  it('builds every class, sized relative to the yacht by the catalogue lengths', () => {
     const factory = new BoatModelFactory();
     const sloop = hullLength(factory.createBoat('a', false, 'sloop'));
     for (const vessel of VESSEL_ORDER) {
@@ -121,7 +124,7 @@ describe('vessel models', () => {
 
   it('gives guns per side as in the catalogue', () => {
     const factory = new BoatModelFactory();
-    const guns: Record<VesselClass, number> = { sloop: 4, schooner: 6, omega: 2, windsurf: 0, kite: 0 };
+    const guns: Record<VesselClass, number> = { sloop: 4, schooner: 6, omega: 2, windsurf: 0, kite: 0, jetski: 0 };
     for (const vessel of VESSEL_ORDER) {
       expect(factory.createBoat('g', false, vessel).cannonPivots.length).toBe(guns[vessel]);
     }
@@ -155,10 +158,10 @@ describe('vessel models', () => {
     factory.dispose();
   });
 
-  it('paints the board sail and the kite canopy in the boat identity colour', () => {
+  it('paints the board sail, the kite canopy and the jet ski deck in the boat identity colour', () => {
     const factory = new BoatModelFactory();
     const expected = new THREE.Color().setHSL(hueFromId('id-7') / 360, 0.82, 0.56);
-    for (const vessel of ['windsurf', 'kite'] as VesselClass[]) {
+    for (const vessel of ['windsurf', 'kite', 'jetski'] as VesselClass[]) {
       const visual = factory.createBoat('id-7', false, vessel);
       let found = 0;
       visual.group.traverse((o) => {
@@ -253,7 +256,8 @@ describe('vessel models', () => {
       // Radius = the lines (the board is at the origin of the boat frame).
       expect(kite.position.length()).toBeCloseTo(KITE_LINE_LENGTH, 3);
 
-      // Zenith: straight overhead, then the azimuth swings smoothly, never jumping.
+      // Zenith: straight overhead, then it glides back down the window on the
+      // sphere (straight across the top, no swing round it), never jumping.
       p.kiteElevation = 90;
       p.kiteZenith = true;
       run(factory, visual, p, 3);
@@ -261,12 +265,16 @@ describe('vessel models', () => {
       p.kiteZenith = false;
       p.kiteElevation = 35;
       p.kiteAngle = -60;
-      p.t += p.dt;
-      factory.updateRig(visual, p);
-      const firstStep = Math.atan2(kite.position.z, kite.position.x);
-      run(factory, visual, p, 3);
-      const settled = Math.atan2(kite.position.z, kite.position.x);
-      expect(Math.abs(settled - firstStep)).toBeGreaterThan(0.3);
+      let prev = kite.position.clone();
+      let maxStep = 0;
+      for (let i = 0; i < 90; i++) {
+        p.t += p.dt;
+        factory.updateRig(visual, p);
+        maxStep = Math.max(maxStep, kite.position.distanceTo(prev));
+        prev = kite.position.clone();
+        expect(kite.position.length()).toBeCloseTo(KITE_LINE_LENGTH, 3); // on the sphere all the way
+      }
+      expect(maxStep).toBeLessThan(0.15 * KITE_LINE_LENGTH);
       const target = kiteOffset(90, 0, KITE_LINE_LENGTH, 0, { x: 0, y: 0 }, -60, 35);
       expect(kite.position.x).toBeCloseTo(target.x, 2);
       expect(kite.position.z).toBeCloseTo(target.y, 2);
@@ -384,7 +392,8 @@ describe('vessel models', () => {
         p.rigDown = false;
         p.kiteUp = true;
         run(factory, visual, p, 1);
-        expect(board.rotation.x).toBe(0);
+        // Back on the water: flat (windsurf) or a little on its heel edge (kite), not carried.
+        expect(Math.abs(board.rotation.x)).toBeLessThan(vessel === 'kite' ? 0.4 : 1e-9);
         // A highlight swap keeps the hull in the carry group.
         factory.setHighlighted(visual, true);
         expect(visual.hull.parent).toBe(board);
@@ -409,6 +418,380 @@ describe('vessel models', () => {
       p.rigDown = true;
       run(factory, visual, p, 1);
       expect(Math.abs(mastUp().y)).toBeLessThan(0.1);
+      assertFinite(visual.group);
+      factory.dispose();
+    });
+  });
+
+  describe('windsurf: the rig is pulled over to windward, not heeled to leeward', () => {
+    const DEG = Math.PI / 180;
+    const UP = new THREE.Vector3(0, 1, 0);
+    const pivotOf = (v: BoatVisual) => v.rig.children.find((c) => (c as THREE.Group).isGroup && c.children.length > 2) as THREE.Group;
+    // The rider figure: legs (foot -> hip), torso (hip -> shoulders), head, arms.
+    const riderOf = (v: BoatVisual) => v.rig.children.find((c) => (c as THREE.Group).isGroup && c !== pivotOf(v)) as THREE.Group;
+    const ends = (m: THREE.Object3D) => {
+      const dir = UP.clone().applyQuaternion(m.quaternion);
+      return { a: m.position.clone().addScaledVector(dir, -m.scale.y / 2), b: m.position.clone().addScaledVector(dir, m.scale.y / 2) };
+    };
+
+    /** Rig and rider attitude across the board (rad, + = toward windward) for leeward side `lee`. */
+    function stance(v: BoatVisual, lee: number) {
+      const mast = UP.clone().applyQuaternion(pivotOf(v).quaternion);
+      const [legA, legB, torso] = riderOf(v).children;
+      const feet = ends(legA).a.add(ends(legB).a).multiplyScalar(0.5);
+      const t = ends(torso);
+      const body = t.b.clone().sub(feet);
+      return {
+        rig: Math.atan2(-lee * mast.z, mast.y),
+        rigTilt: Math.acos(mast.y),
+        rigAft: Math.atan2(-mast.x, mast.y),
+        body: Math.atan2(-lee * body.z, body.y),
+        hip: t.a,
+        feetX: feet.x,
+        shoulders: t.b,
+      };
+    }
+
+    it('rakes the drawing rig to windward (4-12 deg slogging, 14-24 deg planing, a little aft) with the rider hanging out past it', () => {
+      for (const lee of [1, -1]) {
+        const factory = new BoatModelFactory();
+        const visual = factory.createBoat('lean' + lee, false, 'windsurf');
+        const p = sailing(createRigParams());
+        // Wind blowing toward the leeward side; the server's heel stays leeward-signed.
+        p.windLocal = (lee * Math.PI) / 2;
+        p.heelRad = lee * 0.25;
+        p.rigDown = false;
+        for (const sheet of [0.4, 1]) {
+          p.mainSheet = sheet;
+          p.planing = false;
+          run(factory, visual, p, 2);
+          const slog = stance(visual, lee);
+          expect(slog.rig).toBeGreaterThan(3 * DEG);
+          expect(slog.rigTilt).toBeGreaterThan(3.8 * DEG);
+          expect(slog.rigTilt).toBeLessThan(12.3 * DEG);
+          expect(slog.body).toBeGreaterThan(slog.rig);
+
+          p.planing = true;
+          run(factory, visual, p, 2);
+          const plane = stance(visual, lee);
+          expect(plane.rig).toBeGreaterThan(slog.rig);
+          expect(plane.rigTilt).toBeGreaterThan(14 * DEG);
+          expect(plane.rigTilt).toBeLessThan(27 * DEG);
+          expect(plane.rigAft).toBeGreaterThan(2 * DEG); // and back over the tail
+          expect(plane.body).toBeGreaterThan(plane.rig - 0.02); // hanging out at least as far as the rig
+          if (sheet === 1) {
+            expect(plane.body).toBeGreaterThan(plane.rig + 0.15);
+          }
+          // Hips lower and the feet further back in the straps on the plane.
+          expect(plane.hip.y).toBeLessThan(slog.hip.y);
+          expect(plane.feetX).toBeLessThan(slog.feetX - 0.05);
+          // The shoulders are on the windward side, outboard of the board.
+          expect(-lee * plane.shoulders.z).toBeGreaterThan(0.2);
+        }
+
+        // Luffing (uphauled, sail flagging downwind) it is not pulled over: the
+        // rider stands almost upright, as before.
+        p.planing = false;
+        p.mainLuff = true;
+        run(factory, visual, p, 2);
+        const luff = stance(visual, lee);
+        expect(luff.rig).toBeLessThan(2 * DEG);
+        expect(luff.body).toBeLessThan(0.3);
+        assertFinite(visual.group);
+        factory.dispose();
+      }
+    });
+
+    it('eases the lean across on a tack instead of snapping it to the new side', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('tack', false, 'windsurf');
+      const p = sailing(createRigParams());
+      p.rigDown = false;
+      p.planing = true;
+      run(factory, visual, p, 2);
+      expect(stance(visual, 1).rig).toBeGreaterThan(10 * DEG);
+      // New tack: wind and heel from the other side.
+      p.windLocal = -Math.PI / 2;
+      p.heelRad = -0.2;
+      let prev = stance(visual, 1).rig;
+      let maxStep = 0;
+      for (let i = 0; i < 60; i++) {
+        p.t += p.dt;
+        factory.updateRig(visual, p);
+        const now = stance(visual, 1).rig;
+        if (i === 0) {
+          expect(now).toBeGreaterThan(0); // one frame later it still leans the old way
+        }
+        maxStep = Math.max(maxStep, Math.abs(now - prev));
+        prev = now;
+      }
+      expect(stance(visual, -1).rig).toBeGreaterThan(10 * DEG);
+      expect(maxStep).toBeLessThan(0.15);
+      factory.dispose();
+    });
+  });
+
+  describe('jet ski', () => {
+    /** The jet ski's moving parts (public fields of its driver). */
+    interface JetSkiParts {
+      trim: THREE.Group;
+      bar: THREE.Group;
+      nozzle: THREE.Group;
+      plumeMesh: THREE.Mesh;
+      spray: { group: THREE.Group };
+      riderRoot: THREE.Group;
+      deckMat: THREE.Material;
+      lean: number;
+    }
+    const parts = (v: BoatVisual) => v.driver as unknown as JetSkiParts;
+    const ride = (p: RigParams, throttle: number, speed: number, planing: boolean, rudder = 0): RigParams =>
+      Object.assign(p, { throttle, speed, planing, rudder, heelRad: rudder * 0.25, anchored: false, capsized: false, sunk: false, sailsHidden: false, sparsHidden: false });
+    const plumeExtent = (m: THREE.Mesh) => {
+      m.geometry.computeBoundingBox();
+      return m.geometry.boundingBox!;
+    };
+
+    it('sits still at idle, lifts its bow onto the plane and throws a rooster tail with the throttle', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('js1', true, 'jetski');
+      const j = parts(visual);
+      const p = createRigParams();
+      p.dt = 1 / 30;
+      run(factory, visual, ride(p, 0, 0, false), 1.5);
+      const idle = j.trim.rotation.z;
+      expect(Math.abs(idle)).toBeLessThan(0.05);
+      expect(j.plumeMesh.visible).toBe(false);
+      expect(j.spray.group.visible).toBe(false);
+
+      // Over the hump the bow rides highest...
+      run(factory, visual, ride(p, 1, 1.7, false), 2);
+      const hump = j.trim.rotation.z;
+      expect(hump).toBeGreaterThan(idle + 0.08);
+      expect(j.plumeMesh.visible).toBe(true);
+      const short = plumeExtent(j.plumeMesh).min.x;
+      // ...then settles a little on the plane: longer jet, spray off the chines.
+      run(factory, visual, ride(p, 1, 6, true), 2);
+      expect(j.trim.rotation.z).toBeGreaterThan(idle + 0.02);
+      expect(j.trim.rotation.z).toBeLessThan(hump);
+      expect(j.spray.group.visible).toBe(true);
+      const box = plumeExtent(j.plumeMesh);
+      expect(box.min.x).toBeLessThan(short); // longer with the speed
+      expect(box.min.x).toBeLessThan(-0.6); // metres of water astern (world units)
+      expect(box.max.y).toBeGreaterThan(0.15);
+      expect(box.max.x).toBeLessThan(0.05); // all of it astern of the nozzle
+      assertFinite(visual.group);
+      factory.dispose();
+    });
+
+    it('turns its handlebars and nozzle with the helm and leans the rider into the turn', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('js2', false, 'jetski');
+      const j = parts(visual);
+      const p = createRigParams();
+      p.dt = 1 / 30;
+      for (const rudder of [1, -1]) {
+        run(factory, visual, ride(p, 0.7, 4, true, rudder), 1);
+        // Turning to starboard the starboard grip comes back (bar yaw -), the jet is thrown to starboard (+).
+        expect(j.bar.rotation.y * rudder).toBeLessThan(-0.4);
+        expect(j.nozzle.rotation.y * rudder).toBeGreaterThan(0.3);
+        expect(j.plumeMesh.rotation.y * rudder).toBeGreaterThan(0);
+        expect(j.lean * rudder).toBeGreaterThan(0.1);
+      }
+      run(factory, visual, ride(p, 0.7, 4, true, 0), 1);
+      expect(Math.abs(j.bar.rotation.y)).toBeLessThan(0.01);
+      factory.dispose();
+    });
+
+    it('no jet going astern, anchored or idle; survives capsize and sinking; frees what it owns', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('js3', false, 'jetski');
+      const j = parts(visual);
+      const p = createRigParams();
+      p.dt = 1 / 30;
+      run(factory, visual, ride(p, 1, 5, true), 1);
+      expect(j.plumeMesh.visible).toBe(true);
+      run(factory, visual, ride(p, -0.8, 0.6, false, 0.5), 1.5);
+      expect(j.plumeMesh.visible).toBe(false);
+      run(factory, visual, ride(p, 1, 5, true), 1);
+      p.anchored = true; // engine idle, sits still whatever the lever says
+      run(factory, visual, p, 1.5);
+      expect(j.plumeMesh.visible).toBe(false);
+      expect(j.spray.group.visible).toBe(false);
+      expect(Math.abs(j.bar.rotation.y)).toBeLessThan(0.3);
+      p.anchored = false;
+      p.capsized = p.sailsHidden = p.sparsHidden = true;
+      p.heelRad = 1.6;
+      expect(() => run(factory, visual, p, 1)).not.toThrow();
+      expect(j.plumeMesh.visible).toBe(false);
+      p.sunk = true;
+      expect(() => run(factory, visual, p, 1)).not.toThrow();
+      assertFinite(visual.group);
+      const deckSpy = jest.spyOn(j.deckMat, 'dispose');
+      const plumeSpy = jest.spyOn(j.plumeMesh.geometry, 'dispose');
+      visual.dispose();
+      expect(deckSpy).toHaveBeenCalled();
+      expect(plumeSpy).toHaveBeenCalled();
+      factory.dispose();
+    });
+
+    it('carries its lights on the pitching deck and a smaller seated rider', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('js4', false, 'jetski');
+      const lights = visual.lights as NavLights;
+      expect(lights).toBeTruthy();
+      expect(lights.group.parent).toBe(visual.hull.parent);
+      expect(lights.group.parent).not.toBe(visual.body);
+      // Seated, the rider's helmet stays well under 1.5 m (0.3 world units) above the deck's top.
+      const p = createRigParams();
+      p.dt = 1 / 30;
+      run(factory, visual, ride(p, 0.5, 3, true), 1);
+      visual.group.updateMatrixWorld(true);
+      const top = new THREE.Box3().setFromObject(parts(visual).riderRoot).max.y;
+      expect(top).toBeGreaterThan(0.25); // sitting up (world units above the water)
+      expect(top).toBeLessThan(0.42);
+      expect(top / vesselWorldLength('jetski')).toBeLessThan(0.75);
+      factory.dispose();
+    });
+  });
+
+  describe('kite (inflatable LEI, 5 m per world unit)', () => {
+    const kiteOf = (visual: BoatVisual) =>
+      visual.group.children.find((c) => c !== visual.body && (c as THREE.Group).isGroup && c.children.some((k) => (k as THREE.LineSegments).isLineSegments)) as THREE.Group;
+    const torsoOf = (visual: BoatVisual) => (visual.rig.children[0] as THREE.Group).children[2];
+
+    it('is sized like a real ~12 m2 kite next to the rider, on 25 m lines, the same in 2D', () => {
+      expect(KITE_LINE_LENGTH).toBe(5);
+      expect(KITE_SPAN).toBeGreaterThanOrEqual(1.0);
+      expect(KITE_SPAN).toBeLessThanOrEqual(1.2);
+      expect(KITE_CHORD).toBeGreaterThanOrEqual(0.38);
+      expect(KITE_CHORD).toBeLessThanOrEqual(0.45);
+      // 2D draws the same kite (sprite units).
+      expect((2 * KITE_ARC_R_2D * Math.sin(KITE_ARC_HALF_2D)) / SPRITE_UNITS_PER_WORLD_UNIT).toBeCloseTo(KITE_SPAN, 1);
+      expect(KITE_CHORD_2D / SPRITE_UNITS_PER_WORLD_UNIT).toBeCloseTo(KITE_CHORD, 1);
+
+      // The built canopy (kite space: +X span, +Y away from the rider, +Z chord).
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('kp', false, 'kite');
+      const box = new THREE.Box3();
+      for (const c of kiteOf(visual).children) {
+        const g = (c as THREE.Mesh).geometry as THREE.BufferGeometry;
+        if ((c as THREE.Mesh).isMesh) {
+          g.computeBoundingBox();
+          box.union(g.boundingBox!);
+        }
+      }
+      const span = box.max.x - box.min.x;
+      expect(span).toBeGreaterThan(1.0);
+      expect(span).toBeLessThan(1.25);
+      // An open C: the wingtips angle in toward the rider, but it is no half pipe.
+      const depth = box.max.y - box.min.y;
+      expect(depth / span).toBeGreaterThan(0.2);
+      expect(depth / span).toBeLessThan(0.55);
+      const chord = box.max.z - box.min.z;
+      expect(chord).toBeGreaterThan(0.38);
+      expect(chord).toBeLessThan(0.52);
+
+      // About three rider heights across, the lines thirteen.
+      const p = sailing(createRigParams());
+      p.kiteAngle = 0;
+      p.kiteElevation = 35;
+      p.kiteHeading = 0;
+      run(factory, visual, p, 1);
+      visual.group.updateMatrixWorld(true);
+      const rider = new THREE.Box3().setFromObject(visual.rig.children[0]);
+      const height = rider.max.y - rider.min.y;
+      expect(height).toBeGreaterThan(0.3);
+      expect(span / height).toBeGreaterThan(2.4);
+      expect(span / height).toBeLessThan(4);
+      expect(kiteOf(visual).position.length() / height).toBeGreaterThan(10);
+      factory.dispose();
+    });
+
+    it('trims the trailing edge toward the rider and sweeps the tips back', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('ka', false, 'kite');
+      const canopy = kiteOf(visual).children[0] as THREE.Mesh;
+      const pos = canopy.geometry.getAttribute('position') as THREE.BufferAttribute;
+      // Centre section: leading edge (smallest z) vs trailing edge (largest z) on the centreline.
+      let lead = { y: 0, z: Infinity };
+      let trail = { y: 0, z: -Infinity };
+      let tipZ = Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        if (Math.abs(x) < 0.02) {
+          if (pos.getZ(i) < lead.z) lead = { y: pos.getY(i), z: pos.getZ(i) };
+          if (pos.getZ(i) > trail.z) trail = { y: pos.getY(i), z: pos.getZ(i) };
+        }
+        if (Math.abs(x) > 0.4) {
+          tipZ = Math.min(tipZ, pos.getZ(i));
+        }
+      }
+      expect(trail.y).toBeLessThan(lead.y); // -Y is toward the rider
+      expect(tipZ).toBeGreaterThan(lead.z + 0.05); // leading edge swept back toward the tips
+      factory.dispose();
+    });
+
+    it('follows 20 Hz snapshots smoothly, under a quarter second behind, and never snaps the rider round over the zenith', () => {
+      const factory = new BoatModelFactory();
+      const visual = factory.createBoat('kz', false, 'kite');
+      const kite = kiteOf(visual);
+      const p = sailing(createRigParams());
+      p.dt = 1 / 60;
+      p.heelRad = 0.2;
+      // The server flies the kite across the window over the top at 40 deg/s
+      // (a great circle from the left edge, near the zenith, to the right edge),
+      // sending a snapshot every third frame.
+      const rate = (40 * Math.PI) / 180;
+      const target = new THREE.Vector3();
+      const at = (s: number) => {
+        // Window frame: downwind D (+Z here: the wind blows toward +Z), rider's right R (-X), up.
+        const d = 0.12 * Math.sin(s);
+        const r = -Math.cos(s);
+        const u = Math.sin(s);
+        const n = Math.hypot(d, r, u);
+        const az = (Math.atan2(r / n, d / n) * 180) / Math.PI;
+        const el = (Math.asin(u / n) * 180) / Math.PI;
+        return { az, el };
+      };
+      let s = 0.35;
+      const set = () => {
+        const k = at(s);
+        p.kiteAngle = k.az;
+        p.kiteElevation = k.el;
+        p.kiteHeading = 90;
+        const h = kiteOffset(90, 0, KITE_LINE_LENGTH, 0, { x: 0, y: 0 }, k.az, k.el);
+        target.set(h.x, KITE_LINE_LENGTH * Math.sin((k.el * Math.PI) / 180), h.y);
+      };
+      set();
+      run(factory, visual, p, 1);
+      const torso = torsoOf(visual);
+      let prevTorso = torso.quaternion.clone();
+      let maxTorso = 0;
+      let maxLag = 0;
+      const steps: number[] = [];
+      let prev = kite.position.clone();
+      for (let frame = 0; s < Math.PI - 0.35; frame++) {
+        if (frame % 3 === 0) {
+          s += rate * 3 * p.dt;
+          set();
+        }
+        p.t += p.dt;
+        factory.updateRig(visual, p);
+        maxTorso = Math.max(maxTorso, torso.quaternion.angleTo(prevTorso));
+        prevTorso = torso.quaternion.clone();
+        steps.push(kite.position.distanceTo(prev));
+        prev = kite.position.clone();
+        if (frame > 60) {
+          maxLag = Math.max(maxLag, kite.position.angleTo(target));
+        }
+      }
+      // Behind the server by less than a quarter second of its motion.
+      expect(maxLag).toBeLessThan(rate * 0.25);
+      // Fluid: no frame moves the kite much more than its neighbours (no 20 Hz stutter).
+      const steady = steps.slice(60, -10);
+      expect(Math.max(...steady) / Math.min(...steady)).toBeLessThan(1.8);
+      // The rider turns with it over the top without snapping round (well under 180 deg/s).
+      expect(maxTorso).toBeLessThan(0.05);
       assertFinite(visual.group);
       factory.dispose();
     });

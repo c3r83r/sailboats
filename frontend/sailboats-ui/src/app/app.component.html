@@ -194,14 +194,21 @@
   </div>
   <div class="kbd-help" *ngIf="boardKind === 'kite'">
     <span><b>A</b>/<b>D</b> krawędź deski (skręt)</span>
-    <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec skręca &middot; <b>T</b> autopilot</span>
+    <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec spokojnie idzie w tę stronę okna, puszczony stoi &middot; <b>T</b> autopilot</span>
     <span><b>W</b>/<b>S</b> bar: więcej / mniej mocy &middot; <b>X</b> pełny depower</span>
     <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca</span>
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie</span>
     <span>latawiec położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
   </div>
-  <div class="kbd-help" *ngIf="!boardKind">
+  <div class="kbd-help" *ngIf="vessel.motor">
+    <span><b>W</b> gaz (trzymaj) &middot; <b>S</b> hamulec, potem wsteczny</span>
+    <span><b>A</b>/<b>D</b> kierownica &mdash; skuter skręca tylko pod gazem</span>
+    <span><b>K</b> kotwica (gaz ją podnosi) &middot; na kotwicy przy nabrzeżu: naprawa</span>
+    <span>płytkie zanurzenie: wpływa do lagun &middot; na fali zwalnia</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+  </div>
+  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor">
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
@@ -356,7 +363,9 @@
       [board]="boardKind"
       [boardInfo]="boardInfo"
       [engine]="vessel.engine"
-      [capsizeDeg]="vessel.capsizeDeg ?? null">
+      [capsizeDeg]="vessel.capsizeDeg ?? null"
+      [motor]="!!vessel.motor"
+      [planing]="playerPlaning">
     </app-control-panel>
   </section>
 </main>

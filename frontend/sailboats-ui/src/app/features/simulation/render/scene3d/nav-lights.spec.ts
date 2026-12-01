@@ -69,7 +69,7 @@ describe('NavLights on the boats', () => {
   });
 
   it('puts red to port (-Z) and green to starboard (+Z), forward of the stern light', () => {
-    for (const vessel of ['sloop', 'schooner', 'omega'] as VesselClass[]) {
+    for (const vessel of ['sloop', 'schooner', 'omega', 'jetski'] as VesselClass[]) {
       const lights = new BoatModelFactory().createBoat('n', false, vessel).lights as NavLights;
       expect(lights.port.position.z).toBeLessThan(0);
       expect(lights.starboard.position.z).toBeGreaterThan(0);
@@ -139,6 +139,31 @@ describe('NavLights on the boats', () => {
     p.capsized = false;
     p.sunk = true;
     p.lamps = 1;
+    factory.updateRig(visual, p);
+    expect(Object.values(shown(lights)).some(Boolean)).toBe(false);
+    factory.dispose();
+  });
+
+  it('the jet ski: sidelights and a stern light under way, one all-round light at anchor, no ball, lights on its deck', () => {
+    const factory = new BoatModelFactory();
+    const visual = factory.createBoat('j', false, 'jetski');
+    const lights = visual.lights as NavLights;
+    // They pitch with the deck (the bow lifts on the plane), not with the level body.
+    expect(lights.group.parent).toBe(visual.hull.parent);
+    const p = createRigParams();
+    factory.updateRig(visual, night(p, 60));
+    expect(shown(lights)).toEqual({ port: false, starboard: true, stern: false, masthead: false, anchor: false, ball: false });
+    factory.updateRig(visual, night(p, 180));
+    expect(shown(lights)).toEqual({ port: false, starboard: false, stern: true, masthead: false, anchor: false, ball: false });
+    p.anchored = true;
+    factory.updateRig(visual, p);
+    expect(shown(lights)).toEqual({ port: false, starboard: false, stern: false, masthead: false, anchor: true, ball: false });
+    p.lamps = 0;
+    factory.updateRig(visual, p);
+    expect(Object.values(shown(lights)).some(Boolean)).toBe(false); // no rig to hoist a ball in
+    p.lamps = 1;
+    p.anchored = false;
+    p.capsized = true;
     factory.updateRig(visual, p);
     expect(Object.values(shown(lights)).some(Boolean)).toBe(false);
     factory.dispose();

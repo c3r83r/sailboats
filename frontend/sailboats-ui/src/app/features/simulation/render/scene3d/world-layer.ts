@@ -1,13 +1,19 @@
 import * as THREE from 'three';
-import { Island, WorldMap } from '../../../../store/simulation/simulation.models';
+import { Island, Lagoon, WorldMap } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
 import { buildTownLayouts } from '../town-layout';
 import { ChannelMarks } from './channel-marks';
+import { LAGOON_MAX_DEPTH, LAGOON_WAVE_DEPTH, lagoonFactor } from './lagoon-zones';
+import { bankDepth } from './lake-shore';
 import { LighthouseLayer } from './lighthouse-layer';
 import { QualityProfile } from './quality';
 import { FrameContext, SceneModule } from './scene-types';
 import { TerrainMesh, TerrainRelief } from './terrain-mesh';
 import { TownMesh } from './town-mesh';
+import { Bathymetry } from './wave-field';
+
+/** The wave bathymetry reaches this far (world units) past the lake rectangle, over the bank. */
+const BANK_MARGIN = 3;
 
 /**
  * The lake's geography in 3D: terrain, towns and piers, lighthouses and the
@@ -25,6 +31,9 @@ export class WorldLayer implements SceneModule {
   private built = false;
   private field: TerrainField | null = null;
   private relief: TerrainRelief | null = null;
+  private waveBed: Bathymetry | null = null;
+  private waveBedW = 0;
+  private waveBedH = 0;
 
   constructor(scene: THREE.Scene) {
     this.terrainMesh = new TerrainMesh(scene);
@@ -44,6 +53,24 @@ export class WorldLayer implements SceneModule {
   }
 
   /**
+   * The lake bed as the waves feel it (see {@link WaveField.setBathymetry}):
+   * the seabed of the height map, lagoons counted shallower (sheltered), and
+   * the bank around the lake rectangle. Cached per map and lake size; null
+   * without a height map (the sea is then open water everywhere).
+   */
+  bathymetry(lakeWidth: number, lakeHeight: number): Bathymetry | null {
+    if (!this.field || !this.relief || !(lakeWidth > 0) || !(lakeHeight > 0)) {
+      return null;
+    }
+    if (!this.waveBed || this.waveBedW !== lakeWidth || this.waveBedH !== lakeHeight) {
+      this.waveBed = buildBathymetry(this.field, this.relief, this.mapRef?.lagoons ?? [], lakeWidth, lakeHeight);
+      this.waveBedW = lakeWidth;
+      this.waveBedH = lakeHeight;
+    }
+    return this.waveBed;
+  }
+
+  /**
    * Rebuilds when the map (or, without a map, the island set) changes.
    * Returns true if anything was rebuilt.
    */
@@ -56,6 +83,7 @@ export class WorldLayer implements SceneModule {
     this.mapRef = map;
     this.islandsRef = islands;
     this.field = field;
+    this.waveBed = null;
     if (map && field) {
       this.relief = new TerrainRelief(field);
       this.terrainMesh.build(field, this.relief, map.lagoons ?? []);
@@ -88,4 +116,48 @@ export class WorldLayer implements SceneModule {
     this.lighthouses.dispose();
     this.marks.dispose();
   }
+}
+
+/**
+ * Water depths for the waves on the terrain's own grid, extended by a margin
+ * over the bank: node (i, j) at (x0 + i * cell, z0 + j * cell). Inside the
+ * lake the smoothed seabed of the 3D terrain (0 on land), lagoon basins
+ * scaled by LAGOON_WAVE_DEPTH; on and beyond the lake's edge the bank.
+ */
+export function buildBathymetry(
+  field: TerrainField,
+  relief: TerrainRelief,
+  lagoons: readonly Lagoon[],
+  lakeWidth: number,
+  lakeHeight: number,
+): Bathymetry {
+  const cell = field.cell;
+  const pad = Math.max(2, Math.ceil(BANK_MARGIN / cell));
+  // Cover the lake rectangle even where the height map is a little short of it.
+  const coverX = Math.max(field.cols, Math.ceil(lakeWidth / cell) + 1);
+  const coverZ = Math.max(field.rows, Math.ceil(lakeHeight / cell) + 1);
+  const cols = coverX + 2 * pad;
+  const rows = coverZ + 2 * pad;
+  const depth = new Float32Array(cols * rows);
+  for (let J = 0; J < rows; J++) {
+    const j = J - pad;
+    const z = j * cell;
+    for (let I = 0; I < cols; I++) {
+      const i = I - pad;
+      const x = i * cell;
+      const outside = Math.max(-x, x - lakeWidth, -z, z - lakeHeight);
+      let d: number;
+      if (outside >= 0 || i >= field.cols || j >= field.rows) {
+        d = bankDepth(outside);
+      } else {
+        const h = field.node(i, j);
+        d = h < 0 ? Math.max(0, -relief.nodeY(i, j)) : 0;
+        if (d > 0 && lagoons.length && -h < LAGOON_MAX_DEPTH) {
+          d *= 1 - (1 - LAGOON_WAVE_DEPTH) * lagoonFactor(lagoons, x, z);
+        }
+      }
+      depth[J * cols + I] = d;
+    }
+  }
+  return { cols, rows, cell, x0: -pad * cell, z0: -pad * cell, depth };
 }

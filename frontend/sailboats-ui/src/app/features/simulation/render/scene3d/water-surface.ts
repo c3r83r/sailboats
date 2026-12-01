@@ -4,6 +4,7 @@ import { TerrainField } from '../terrain-field';
 import { LAGOON_MAX_DEPTH, lagoonFactor } from './lagoon-zones';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
 import { FrameContext, SceneModule } from './scene-types';
+import { BREAKER_RATIO, DEEP_WATER, SHOAL_GAIN, WaveField } from './wave-field';
 
 const WATER_SIZE = 150;
 const DEEP_COLOR = new THREE.Color('#1f79a6');
@@ -14,13 +15,25 @@ const SHALLOW_ALPHA = 0.42;
 const SHALLOW_DEPTH = 0.045;
 /** Surf: foam within this depth of the shoreline (normalised units). */
 const FOAM_DEPTH = 0.018;
-/** Lagoons: knee-deep clear turquoise over sand (sRGB), very see-through, surf only at the rim. */
-const LAGOON_SHALLOW = new THREE.Color('#86e3d0');
-const LAGOON_DEEP = new THREE.Color('#3cc0bb');
-const LAGOON_SHALLOW_ALPHA = 0.26;
-const LAGOON_DEEP_ALPHA = 0.5;
-const LAGOON_FULL_DEPTH = 0.05;
+/**
+ * Lagoons: clear turquoise over sand (sRGB) - pale and see-through over the
+ * bar and the rim, a fuller, less transparent turquoise toward the
+ * waist-deep middle - with surf only at the rim.
+ */
+const LAGOON_SHALLOW = new THREE.Color('#8fe6d4');
+const LAGOON_DEEP = new THREE.Color('#2fb4b8');
+const LAGOON_SHALLOW_ALPHA = 0.28;
+const LAGOON_DEEP_ALPHA = 0.62;
+/** Depth (normalised terrain units) where the lagoon water reaches its deepest colour: the middle of the basin. */
+const LAGOON_FULL_DEPTH = 0.062;
 const LAGOON_SURF = 0.2; // share of FOAM_DEPTH that still foams inside a lagoon
+/** Sea level in the shore map (the height bytes: 128 of 255), and the value from which a pixel is dry land. */
+const SHORE_SEA = (128 / 255).toFixed(5);
+const SHORE_LAND = (128.35 / 255).toFixed(5);
+/** Normalised depth (0..1 of the height map) per unit of shore-map value below sea level. */
+const SHORE_DEPTH_SCALE = (255 / 127).toFixed(5);
+/** Lacy foam along the waterline out to this normalised depth (per pixel, from the shore map). */
+const EDGE_FOAM_DEPTH = '0.016';
 
 // Shaded water (medium / high).
 const RIPPLE_TEXTURE_SIZE = 256;
@@ -51,6 +64,13 @@ const LAGOON_LIFT = `vec3(${(0.95 / PBR_DEEP_TINT.r).toFixed(3)}, ${(0.95 / PBR_
  * the same world point and the depth colours are only recomputed when it steps
  * (or the map changes) — not every frame.
  *
+ * Toward a shore the waves feel the bottom (see {@link WaveField}): they pile
+ * up, break and fade out at the waterline, so a crest never washes over the
+ * land and a trough never bares the seabed. Each vertex caches the depth the
+ * waves feel there (and its gradient) when the plane steps. The height map
+ * also goes to the shader as a small texture: water pixels over dry land are
+ * dropped, so the shoreline is the terrain's own, however coarse the mesh.
+ *
  * Quality: low keeps the original matte material. Medium/high use a glossy PBR
  * surface — Fresnel sky reflections from the environment map, a sharp sun
  * glitter path, a scrolling procedural ripple normal map scaled by the wind,
@@ -65,12 +85,18 @@ export class WaterSurface implements SceneModule {
   private colors!: Float32Array;
   private foam!: Float32Array;
   private lagoon!: Float32Array;
+  /** Per vertex: the depth the waves feel (scene units) and its gradient by world x / z. */
+  private shoal!: Float32Array;
+  private shoalRevision = -1;
+  private shoalDirty = true;
   private lagoons: readonly Lagoon[] = [];
   private step = 1;
   private segments = 0;
   private readonly basicMat: THREE.MeshStandardMaterial;
   private pbrMat: THREE.MeshStandardMaterial | null = null;
   private ripple: THREE.DataTexture | null = null;
+  /** The terrain heights as a texture (red = the height byte): which pixels are land. */
+  private shoreMap: THREE.DataTexture | null = null;
   private readonly uniforms = {
     uTime: { value: 0 },
     uCrest: { value: 0.12 },
@@ -79,11 +105,19 @@ export class WaterSurface implements SceneModule {
     uRippleFine: { value: new THREE.Vector2() },
     uRippleBroad: { value: new THREE.Vector2() },
     uRippleStrength: { value: 0.3 },
+    uShoreMap: { value: null as THREE.Texture | null },
+    /** World xz -> shore map uv: scale (xy) and offset (zw). */
+    uShoreUv: { value: new THREE.Vector4(1, 1, 0, 0) },
+    uShoreOn: { value: 0 },
+    uBreakDepth: { value: 0.4 },
+    uBreakStrength: { value: 0.5 },
   };
   private field: TerrainField | null = null;
   private colorsDirty = true;
   private originX = Number.NaN;
   private originZ = Number.NaN;
+  private shoalX = Number.NaN;
+  private shoalZ = Number.NaN;
   private rippleDriftX = 0;
   private rippleDriftY = 0;
 
@@ -95,6 +129,20 @@ export class WaterSurface implements SceneModule {
       metalness: 0.04,
       transparent: true,
     });
+    // The matte water keeps its look; it only learns where the land is.
+    const u = this.uniforms;
+    this.basicMat.onBeforeCompile = (shader) => {
+      shader.uniforms['uShoreMap'] = u.uShoreMap;
+      shader.uniforms['uShoreUv'] = u.uShoreUv;
+      shader.uniforms['uShoreOn'] = u.uShoreOn;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vWorldXZ;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${SHORE_UNIFORMS}\nvarying vec2 vWorldXZ;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n${SHORE_DISCARD}`);
+    };
+    this.basicMat.customProgramCacheKey = () => 'sailboats-water-basic';
     this.buildGeometry(QUALITY_PROFILES.low.waterSegments);
     this.mesh = new THREE.Mesh(this.geo, this.basicMat);
     // The plane follows the player and always covers the view; skip the
@@ -108,6 +156,15 @@ export class WaterSurface implements SceneModule {
     if (field !== this.field) {
       this.field = field;
       this.colorsDirty = true;
+      this.shoreMap?.dispose();
+      this.shoreMap = field ? makeShoreMap(field) : null;
+      const u = this.uniforms;
+      u.uShoreMap.value = this.shoreMap;
+      u.uShoreOn.value = field ? 1 : 0;
+      if (field) {
+        // Node (i, j) sits at world (i, j) * cell and at the centre of texel (i, j).
+        u.uShoreUv.value.set(1 / (field.cols * field.cell), 1 / (field.rows * field.cell), 0.5 / field.cols, 0.5 / field.rows);
+      }
     }
   }
 
@@ -158,14 +215,23 @@ export class WaterSurface implements SceneModule {
       this.colorsDirty = false;
       this.updateColors(ox, oz);
     }
+    // The waves look one mesh step around for the shallowest water, so a quad
+    // that touches the shore carries no wave.
+    waves.setShoalReach(step);
+    if (this.shoalDirty || ox !== this.shoalX || oz !== this.shoalZ || waves.shoalRevision !== this.shoalRevision) {
+      this.shoalX = ox;
+      this.shoalZ = oz;
+      this.shoalDirty = false;
+      this.shoalRevision = waves.shoalRevision;
+      this.updateShoal(ox, oz, waves);
+    }
     const posAttr = this.geo.attributes['position'] as THREE.BufferAttribute;
     const nrmAttr = this.geo.attributes['normal'] as THREE.BufferAttribute;
     const pos = posAttr.array as Float32Array;
     const nrm = nrmAttr.array as Float32Array;
-    const base = this.base;
-    for (let i = 0; i < pos.length; i += 3) {
-      waves.sampleInto(base[i] + ox, base[i + 2] + oz, t, pos, nrm, i);
-    }
+    // The plane is a regular grid, row by row from its -x / -z corner (see buildGeometry).
+    const side = this.segments + 1;
+    waves.sampleGrid(ox - WATER_SIZE / 2, oz - WATER_SIZE / 2, step, side, side, t, pos, nrm, waves.hasBathymetry ? this.shoal : null);
     posAttr.needsUpdate = true;
     nrmAttr.needsUpdate = true;
 
@@ -180,6 +246,9 @@ export class WaterSurface implements SceneModule {
     this.basicMat.dispose();
     this.pbrMat?.dispose();
     this.ripple?.dispose();
+    this.shoreMap?.dispose();
+    this.shoreMap = null;
+    this.uniforms.uShoreMap.value = null;
   }
 
   private buildGeometry(segments: number): void {
@@ -203,8 +272,53 @@ export class WaterSurface implements SceneModule {
     const lagoonAttr = new THREE.BufferAttribute(this.lagoon, 1);
     lagoonAttr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('lagoon', lagoonAttr);
+    this.shoal = new Float32Array(pos.count * 3);
+    for (let i = 0; i < this.shoal.length; i += 3) {
+      this.shoal[i] = DEEP_WATER;
+    }
+    const shoalAttr = new THREE.BufferAttribute(this.shoal, 3);
+    shoalAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('shoal', shoalAttr);
     this.geo = geo;
     this.colorsDirty = true;
+    this.shoalDirty = true;
+  }
+
+  // The depth the waves feel at every vertex, and its gradient across the mesh
+  // (central differences between neighbouring vertices: exactly the slope the
+  // interpolated surface has).
+  private updateShoal(ox: number, oz: number, waves: WaveField): void {
+    const shoal = this.shoal;
+    const side = this.segments + 1;
+    const step = this.step;
+    const x0 = ox - WATER_SIZE / 2;
+    const z0 = oz - WATER_SIZE / 2;
+    if (!waves.hasBathymetry) {
+      for (let o = 0; o < shoal.length; o += 3) {
+        shoal[o] = DEEP_WATER;
+        shoal[o + 1] = 0;
+        shoal[o + 2] = 0;
+      }
+    } else {
+      for (let j = 0, o = 0; j < side; j++) {
+        const z = z0 + j * step;
+        for (let i = 0; i < side; i++, o += 3) {
+          shoal[o] = waves.shoalDepth(x0 + i * step, z);
+        }
+      }
+      const row = side * 3;
+      for (let j = 0, o = 0; j < side; j++) {
+        for (let i = 0; i < side; i++, o += 3) {
+          const w = i > 0 ? o - 3 : o;
+          const e = i < side - 1 ? o + 3 : o;
+          const n = j > 0 ? o - row : o;
+          const s = j < side - 1 ? o + row : o;
+          shoal[o + 1] = (shoal[e] - shoal[w]) / (((e - w) / 3) * step);
+          shoal[o + 2] = (shoal[s] - shoal[n]) / (((s - n) / row) * step);
+        }
+      }
+    }
+    (this.geo.attributes['shoal'] as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private updateColors(ox: number, oz: number): void {
@@ -265,6 +379,10 @@ export class WaterSurface implements SceneModule {
     u.uCrestBand.value = Math.max(0.02, amp * 0.35);
     const waveHeight = frame.weather?.waveHeight ?? 0.3;
     u.uCrestStrength.value = Math.max(0, Math.min(1, (waveHeight - 0.45) / 0.8));
+    // Surf zone: from where the piled-up waves start to break, in to the beach;
+    // a light sea only laps, a heavy one breaks white.
+    u.uBreakDepth.value = (amp * (1 + SHOAL_GAIN)) / BREAKER_RATIO;
+    u.uBreakStrength.value = Math.max(0.2, Math.min(1, amp / 0.22));
     // Both layers drift downwind (the fine one faster); offsets in tile units,
     // wrapped so they stay small.
     const rad = (frame.windDirection * Math.PI) / 180;
@@ -293,11 +411,11 @@ export class WaterSurface implements SceneModule {
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
-          '#include <common>\nattribute float foam;\nattribute float lagoon;\nvarying float vFoam;\nvarying float vLagoon;\nvarying float vWaveY;\nvarying vec2 vWorldXZ;',
+          '#include <common>\nattribute float foam;\nattribute float lagoon;\nattribute vec3 shoal;\nvarying float vFoam;\nvarying float vLagoon;\nvarying float vWaveY;\nvarying float vShoalDepth;\nvarying vec2 vWorldXZ;',
         )
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvFoam = foam;\nvLagoon = lagoon;\nvWaveY = position.y;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;',
+          '#include <begin_vertex>\nvFoam = foam;\nvLagoon = lagoon;\nvWaveY = position.y;\nvShoalDepth = shoal.x;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;',
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -310,9 +428,13 @@ uniform float uCrestStrength;
 uniform vec2 uRippleFine;
 uniform vec2 uRippleBroad;
 uniform float uRippleStrength;
+uniform float uBreakDepth;
+uniform float uBreakStrength;
+${SHORE_UNIFORMS}
 varying float vFoam;
 varying float vLagoon;
 varying float vWaveY;
+varying float vShoalDepth;
 varying vec2 vWorldXZ;
 float sbHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float sbNoise(vec2 p) {
@@ -325,12 +447,19 @@ float sbNoise(vec2 p) {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+${SHORE_DISCARD}
 float sbN = 0.5 * sbNoise(vWorldXZ * 4.1 + vec2(uTime * 0.21, uTime * 0.13)) + 0.3 * sbNoise(vWorldXZ * 9.7 - vec2(uTime * 0.17, uTime * 0.09)) + 0.2 * sbNoise(vWorldXZ * 21.0 + uTime * 0.3);
 // Surf: soft, lacy edges, pulsing with a slow swash.
 float sbSwash = 0.5 + 0.5 * sin(uTime * 1.2 + vWorldXZ.x * 1.3 + vWorldXZ.y * 0.9);
-float sbSurf = pow(vFoam, 1.6) * smoothstep(0.42, 0.85, sbN + 0.18 * sbSwash);
+// Lace right along the true waterline (per pixel, from the shore map), over the coarser per-vertex surf.
+float sbEdge = uShoreOn * (1.0 - smoothstep(0.0, ${EDGE_FOAM_DEPTH}, max(0.0, (${SHORE_SEA} - sbShore) * ${SHORE_DEPTH_SCALE}))) * (1.0 - 0.8 * vLagoon);
+float sbSurf = pow(max(vFoam, sbEdge), 1.6) * smoothstep(0.42, 0.85, sbN + 0.18 * sbSwash);
 float sbCrest = uCrestStrength * smoothstep(uCrest, uCrest + uCrestBand, vWaveY) * smoothstep(0.5, 0.85, sbN);
-float sbFoam = clamp(max(sbSurf, sbCrest), 0.0, 1.0);
+// Breakers: white crests where the waves have piled up and the depth takes them down.
+float sbZone = (1.0 - smoothstep(uBreakDepth * 0.45, uBreakDepth, vShoalDepth)) * (1.0 - vLagoon);
+float sbLocalAmp = max(0.01, ${BREAKER_RATIO.toFixed(2)} * vShoalDepth);
+float sbBreak = uBreakStrength * sbZone * smoothstep(0.2 * sbLocalAmp, 0.85 * sbLocalAmp, vWaveY) * smoothstep(0.3, 0.75, sbN);
+float sbFoam = clamp(max(max(sbSurf, sbCrest), sbBreak), 0.0, 1.0);
 // Lagoons: undo the deep-water tint, then sunlight caustics dancing on the sand.
 diffuseColor.rgb *= mix(vec3(1.0), ${LAGOON_LIFT}, vLagoon);
 float sbC = sbNoise(vWorldXZ * 5.3 + vec2(uTime * 0.35, -uTime * 0.27)) + sbNoise(vWorldXZ * 7.9 - vec2(uTime * 0.22, uTime * 0.31));
@@ -365,6 +494,42 @@ normal = normalize(tbn * mapN);
 
 function wrap01(v: number): number {
   return v - Math.floor(v);
+}
+
+/** Fragment-shader uniforms of the shore map (both water materials). */
+const SHORE_UNIFORMS = 'uniform sampler2D uShoreMap;\nuniform vec4 uShoreUv;\nuniform float uShoreOn;';
+/**
+ * Fragment-shader lines dropping water pixels that lie over dry land: the
+ * shoreline is the terrain's own zero contour, whatever the water mesh does
+ * between its vertices. Leaves `sbShore` (the height byte / 255) behind.
+ */
+const SHORE_DISCARD = `float sbShore = texture2D(uShoreMap, vWorldXZ * uShoreUv.xy + uShoreUv.zw).r;
+if (uShoreOn > 0.5 && sbShore > ${SHORE_LAND}) discard;`;
+
+/**
+ * The height map as a texture, exactly the server's bytes (128 = sea level):
+ * bilinear filtering then reproduces `TerrainField.heightAt`, so "land" in the
+ * shader is land in the terrain mesh and in the physics. RGBA bytes: works on
+ * WebGL1 too (the matte water runs there).
+ */
+function makeShoreMap(field: TerrainField): THREE.DataTexture {
+  const { cols, rows, heights } = field;
+  const data = new Uint8Array(cols * rows * 4);
+  for (let k = 0; k < heights.length; k++) {
+    const b = Math.max(0, Math.min(255, Math.round(128 + heights[k] * 127)));
+    data[k * 4] = b;
+    data[k * 4 + 1] = b;
+    data[k * 4 + 2] = b;
+    data[k * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**

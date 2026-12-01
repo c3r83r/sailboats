@@ -1,0 +1,203 @@
+import { BREAKER_RATIO, Bathymetry, DEEP_WATER, SHOAL_GAIN, WaveField } from './wave-field';
+
+/** A beach along x: dry up to x = 10, then the bottom falls away at `slope` per unit. */
+function beach(slope = 0.2, cell = 0.25): Bathymetry {
+  const cols = 161; // x 0..40
+  const rows = 81; // z 0..20
+  const depth = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      depth[j * cols + i] = Math.max(0, (i * cell - 10) * slope);
+    }
+  }
+  return { cols, rows, cell, x0: 0, z0: 0, depth };
+}
+
+function flat(depth: number): Bathymetry {
+  const d = new Float32Array(41 * 41).fill(depth);
+  return { cols: 41, rows: 41, cell: 1, x0: 0, z0: 0, depth: d };
+}
+
+function storm(waves: WaveField): void {
+  waves.setWind(70, 9);
+  waves.setSea(2.4, 6);
+}
+
+/** Highest crest and deepest trough at a point over a few wave periods. */
+function swing(waves: WaveField, x: number, z: number): { crest: number; trough: number } {
+  let crest = -Infinity;
+  let trough = Infinity;
+  for (let t = 0; t < 40; t += 0.07) {
+    const h = waves.height(x, z, t);
+    crest = Math.max(crest, h);
+    trough = Math.min(trough, h);
+  }
+  return { crest, trough };
+}
+
+describe('WaveField', () => {
+  it('is the same open sea as before without a lake bed, or over deep water', () => {
+    const open = new WaveField();
+    open.setWind(35, 6);
+    open.setSea(0.6, 3.5);
+    const deep = new WaveField();
+    deep.setWind(35, 6);
+    deep.setSea(0.6, 3.5);
+    deep.setBathymetry(flat(30));
+    expect(open.shoalDepth(3, 4)).toBe(DEEP_WATER);
+    expect(open.amplitudeFactor(DEEP_WATER)).toBe(1);
+    for (const [x, z, t] of [[3, 4, 0], [12.5, 7.25, 3.1], [20, 30, 11.7], [33.3, 2.2, 0.4]]) {
+      const h = open.height(x, z, t);
+      expect(Math.abs(h)).toBeLessThanOrEqual(open.amplitude + 1e-9);
+      expect(deep.height(x, z, t)).toBeCloseTo(h, 12);
+    }
+    // Three sines: the swell alone swings the surface by more than half the amplitude.
+    const s = swing(open, 5, 5);
+    expect(s.crest).toBeGreaterThan(open.amplitude * 0.6);
+    expect(s.trough).toBeLessThan(-open.amplitude * 0.6);
+  });
+
+  it('samples a whole grid exactly like single points, with matching normals', () => {
+    for (const bed of [null, beach(0.12)]) {
+      const waves = new WaveField();
+      storm(waves);
+      waves.setBathymetry(bed);
+      waves.setShoalReach(0.5);
+      const cols = 41;
+      const rows = 23;
+      const step = 0.5;
+      const x0 = 6;
+      const z0 = 3;
+      const t = 4.3;
+      const pos = new Float32Array(cols * rows * 3);
+      const nrm = new Float32Array(cols * rows * 3);
+      let shoal: Float32Array | null = null;
+      if (bed) {
+        shoal = new Float32Array(cols * rows * 3);
+        for (let j = 0, o = 0; j < rows; j++) {
+          for (let i = 0; i < cols; i++, o += 3) {
+            const x = x0 + i * step;
+            const z = z0 + j * step;
+            shoal[o] = waves.shoalDepth(x, z);
+            shoal[o + 1] = (waves.shoalDepth(x + 0.25, z) - waves.shoalDepth(x - 0.25, z)) / 0.5;
+            shoal[o + 2] = (waves.shoalDepth(x, z + 0.25) - waves.shoalDepth(x, z - 0.25)) / 0.5;
+          }
+        }
+      }
+      waves.sampleGrid(x0, z0, step, cols, rows, t, pos, nrm, shoal);
+      const one = new Float32Array(3);
+      const oneN = new Float32Array(3);
+      for (let j = 0, o = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++, o += 3) {
+          const x = x0 + i * step;
+          const z = z0 + j * step;
+          expect(pos[o + 1]).toBeCloseTo(waves.height(x, z, t), 5);
+          waves.sampleInto(x, z, t, one, oneN, 0);
+          expect(pos[o + 1]).toBeCloseTo(one[1], 5);
+          expect(nrm[o]).toBeCloseTo(oneN[0], 4);
+          expect(nrm[o + 1]).toBeCloseTo(oneN[1], 4);
+          expect(nrm[o + 2]).toBeCloseTo(oneN[2], 4);
+          expect(Math.hypot(nrm[o], nrm[o + 1], nrm[o + 2])).toBeCloseTo(1, 5);
+        }
+      }
+    }
+  });
+
+  it('gives normals that follow the surface, in open water and over the shoals', () => {
+    const waves = new WaveField();
+    storm(waves);
+    waves.setBathymetry(beach(0.1));
+    waves.setShoalReach(0.5);
+    const pos = new Float32Array(3);
+    const nrm = new Float32Array(3);
+    const e = 0.01;
+    for (const [x, z] of [[14.3, 6.2], [17.1, 9.4], [22.7, 12.9], [36, 5]]) {
+      waves.sampleInto(x, z, 2.2, pos, nrm, 0);
+      const hx = (waves.height(x + e, z, 2.2) - waves.height(x - e, z, 2.2)) / (2 * e);
+      const hz = (waves.height(x, z + e, 2.2) - waves.height(x, z - e, 2.2)) / (2 * e);
+      // The normal is (-dh/dx, 1, -dh/dz), normalised.
+      expect(-nrm[0] / nrm[1]).toBeCloseTo(hx, 2);
+      expect(-nrm[2] / nrm[1]).toBeCloseTo(hz, 2);
+    }
+  });
+
+  it('never washes over the land and never bares the seabed', () => {
+    const waves = new WaveField();
+    storm(waves);
+    const bed = beach(0.2);
+    waves.setBathymetry(bed);
+    waves.setShoalReach(1.25);
+    expect(waves.amplitude).toBeGreaterThan(0.35); // a real storm sea
+    for (let x = 0; x <= 40; x += 0.37) {
+      const depthHere = Math.max(0, (x - 10) * 0.2);
+      const { crest, trough } = swing(waves, x, 10);
+      if (x <= 10) {
+        // Dry land: the water lies flat under it.
+        expect(Math.abs(crest)).toBe(0);
+        expect(Math.abs(trough)).toBe(0);
+      }
+      // A trough always leaves most of the water over the bottom ...
+      expect(trough).toBeGreaterThanOrEqual(-BREAKER_RATIO * depthHere - 1e-9);
+      // ... and a crest is no taller than the depth allows (a little more where it peaks up).
+      expect(crest).toBeLessThanOrEqual(BREAKER_RATIO * depthHere * 1.25 + 1e-9);
+    }
+    // Within the reach of the shore the water is still: no quad touching land carries a wave.
+    expect(Math.abs(swing(waves, 11, 10).crest)).toBe(0);
+    expect(waves.shoalDepth(11, 10)).toBe(0);
+    expect(waves.shoalDepth(14, 10)).toBeGreaterThan(0);
+    // Outside the bathymetry is dry land too.
+    expect(Math.abs(waves.height(-5, 10, 1))).toBe(0);
+    expect(Math.abs(waves.height(20, 300, 1))).toBe(0);
+  });
+
+  it('piles the waves up before they break, then lets them die on the beach', () => {
+    const waves = new WaveField();
+    waves.setWind(0, 5); // fair-weather sea, blowing along +x
+    waves.setBathymetry(beach(0.05));
+    waves.setShoalReach(0.5);
+    const open = waves.amplitude;
+    const breaking = waves.breakingDepth;
+    expect(breaking).toBeCloseTo(open / BREAKER_RATIO, 9);
+    // Amplitude factor along the depth: 1 in open water, a hump, then down to nothing.
+    expect(waves.amplitudeFactor(breaking * 5)).toBe(1);
+    const hump = waves.amplitudeFactor(breaking * 1.28);
+    expect(hump).toBeGreaterThan(1.2);
+    expect(hump).toBeLessThanOrEqual(1 + SHOAL_GAIN);
+    expect(waves.amplitudeFactor(breaking * 0.5)).toBeCloseTo(0.5, 9);
+    expect(waves.amplitudeFactor(0)).toBe(0);
+    let last = -1;
+    for (let d = 0; d <= breaking * 1.2; d += breaking / 20) {
+      const f = waves.amplitudeFactor(d);
+      expect(f).toBeGreaterThanOrEqual(last);
+      last = f;
+    }
+    // On the water: taller, peaked crests in the shoaling band than out in the open, flat at the waterline.
+    const far = swing(waves, 38, 10);
+    const xPile = 10 + (breaking * 1.3) / 0.05 + 0.5;
+    const piled = swing(waves, xPile, 10);
+    expect(piled.crest).toBeGreaterThan(far.crest * 1.2);
+    expect(piled.crest).toBeGreaterThan(-piled.trough * 1.15); // sharp crests, flat troughs
+    const lapping = swing(waves, 11.2, 10);
+    expect(lapping.crest).toBeLessThan(far.crest * 0.25);
+  });
+
+  it('recomputes the shoal depths when the bed or the reach changes', () => {
+    const waves = new WaveField();
+    const r0 = waves.shoalRevision;
+    const bed = beach();
+    waves.setBathymetry(bed);
+    expect(waves.shoalRevision).toBeGreaterThan(r0);
+    expect(waves.hasBathymetry).toBe(true);
+    const r1 = waves.shoalRevision;
+    waves.setBathymetry(bed); // same bed: nothing to do
+    waves.setShoalReach(1);
+    expect(waves.shoalRevision).toBe(r1);
+    const near = waves.shoalDepth(12, 10);
+    waves.setShoalReach(0.25);
+    expect(waves.shoalRevision).toBeGreaterThan(r1);
+    expect(waves.shoalDepth(12, 10)).toBeGreaterThan(near); // a shorter reach sees less of the shore
+    waves.setBathymetry(null);
+    expect(waves.hasBathymetry).toBe(false);
+    expect(waves.shoalDepth(12, 10)).toBe(DEEP_WATER);
+  });
+});

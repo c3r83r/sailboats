@@ -1,6 +1,7 @@
 import { Landmark, Waterway } from '../../../../store/simulation/simulation.models';
 import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
-import { WorldView2D, drawChannelMarkLights, drawChannelMarks, drawLighthouseCharacters, drawLighthouseLights } from './world-features-2d';
+import { ROOF_OVERHANG, TownHouse, TownLayout } from '../town-layout';
+import { WorldView2D, drawChannelMarkLights, drawChannelMarks, drawLighthouseCharacters, drawLighthouseLights, drawTowns } from './world-features-2d';
 
 /** A 2D context that records the fill colour of every fill() and every fillText(). */
 function recordingCtx() {
@@ -68,6 +69,48 @@ describe('2D lighthouse lights', () => {
     const near = recordingCtx();
     drawLighthouseCharacters(near.ctx, [LIGHTHOUSE], view(0, 80), SEED);
     expect(near.texts).toEqual([lighthouseCharacter(SEED, LIGHTHOUSE.id).label]);
+  });
+});
+
+describe('2D towns', () => {
+  it('draw each roof at the town plan size plus the eaves, like the 3D houses', () => {
+    const house: TownHouse = {
+      x: 5,
+      y: 5,
+      angle: 0.3,
+      length: 1.42,
+      width: 0.93,
+      wallHeight: 0.6,
+      roofHeight: 0.42,
+      storeys: 1,
+      roofColor: '#b5553c',
+      wallColor: '#efe6d2',
+    };
+    const town: TownLayout = {
+      portId: 'p',
+      name: 'Testowo',
+      kind: 'town',
+      size: 2,
+      plazaX: 3,
+      plazaY: 3,
+      plazaRadius: 0.7,
+      radius: 4,
+      facing: 0,
+      houses: [house],
+      pier: null,
+    };
+    const outlines: number[][] = [];
+    const ctx: Record<string, unknown> = { fillStyle: '', strokeStyle: '', lineWidth: 1 };
+    for (const m of ['save', 'restore', 'beginPath', 'moveTo', 'lineTo', 'arc', 'fill', 'stroke', 'translate', 'rotate', 'fillRect']) {
+      ctx[m] = () => undefined;
+    }
+    ctx['strokeRect'] = (...r: number[]) => outlines.push(r);
+    const ppu = 40;
+    drawTowns(ctx as unknown as CanvasRenderingContext2D, [town], view(0, ppu));
+    expect(outlines.length).toBe(1);
+    const [, , w, h] = outlines[0];
+    expect(w).toBeCloseTo((house.length + 2 * ROOF_OVERHANG) * ppu, 9);
+    expect(h).toBeCloseTo((house.width + 2 * ROOF_OVERHANG) * ppu, 9);
   });
 });
 

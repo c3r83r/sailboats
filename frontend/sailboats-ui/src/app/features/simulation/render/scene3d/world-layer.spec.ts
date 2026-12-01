@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { WorldMap } from '../../../../store/simulation/simulation.models';
 import { lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
+import { TerrainField } from '../terrain-field';
 import { syntheticGrid, syntheticPort } from '../terrain-test-utils';
+import { ROOF_OVERHANG, buildTownLayouts } from '../town-layout';
 import { computeEnvironment, createEnvironment } from '../weather-visuals';
 import { FrameContext } from './scene-types';
 import { WaveField } from './wave-field';
@@ -83,6 +85,69 @@ describe('WorldLayer (3D geography)', () => {
 
     world.dispose();
     expect(scene.children.length).toBe(0);
+  });
+
+  it('draws the houses at the town plan size, with the lighthouse standing well above them', () => {
+    const scene = new THREE.Scene();
+    const world = new WorldLayer(scene);
+    world.sync(map, []);
+    const town = buildTownLayouts(map, world.terrain as TerrainField)[0];
+    const houses = town.houses;
+    expect(houses.length).toBeGreaterThan(3);
+    const meshes = scene.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    const scaleOf = (mesh: THREE.InstancedMesh, i: number) => {
+      mesh.getMatrixAt(i, m);
+      m.decompose(p, q, s);
+      return s.clone();
+    };
+    // One wall box per house at exactly its footprint, the roof over it with the eaves (no hidden 3D scale).
+    const perHouse = meshes.filter((mesh) => mesh.count === houses.length);
+    const walls = perHouse.find((mesh) => houses.every((h, i) => Math.abs(scaleOf(mesh, i).x - h.length) < 1e-6));
+    const roofs = perHouse.find((mesh) => houses.every((h, i) => Math.abs(scaleOf(mesh, i).x - (h.length + 2 * ROOF_OVERHANG)) < 1e-6));
+    expect(walls).toBeDefined();
+    expect(roofs).toBeDefined();
+    houses.forEach((h, i) => {
+      expect(scaleOf(walls!, i).z).toBeCloseTo(h.width, 6);
+      expect(scaleOf(roofs!, i).y).toBeCloseTo(h.roofHeight, 6);
+      expect(scaleOf(roofs!, i).z).toBeCloseTo(h.width + 2 * ROOF_OVERHANG, 6);
+    });
+    // Height above the ground of the tallest part of an instance.
+    const box = new THREE.Box3();
+    const rise = (mesh: THREE.InstancedMesh, i: number) => {
+      mesh.geometry.computeBoundingBox();
+      mesh.getMatrixAt(i, m);
+      box.copy(mesh.geometry.boundingBox as THREE.Box3).applyMatrix4(m);
+      const c = box.getCenter(new THREE.Vector3());
+      return { x: c.x, z: c.z, top: box.max.y - (world.groundY(c.x, c.z) as number) };
+    };
+    let houseTop = 0;
+    for (const mesh of perHouse) {
+      for (let i = 0; i < mesh.count; i++) {
+        houseTop = Math.max(houseTop, rise(mesh, i).top);
+      }
+    }
+    const lh = map.landmarks[0];
+    let towerTop = 0;
+    for (const mesh of meshes) {
+      if ((mesh.material as THREE.Material).blending === THREE.AdditiveBlending) {
+        continue; // the beams
+      }
+      for (let i = 0; i < mesh.count; i++) {
+        const r = rise(mesh, i);
+        if (Math.hypot(r.x - lh.x, r.z - lh.y) < 0.5) {
+          towerTop = Math.max(towerTop, r.top);
+        }
+      }
+    }
+    expect(houseTop).toBeGreaterThan(0.85); // a ridge about a unit (5 m) up, over a 0.4-unit rider
+    expect(houseTop).toBeLessThan(2);
+    expect(towerTop).toBeGreaterThan(3); // ~16 m to the gallery
+    expect(towerTop).toBeGreaterThan(houseTop * 1.8);
+    world.dispose();
   });
 
   it('lights the lighthouse only at night, flashing its character', () => {

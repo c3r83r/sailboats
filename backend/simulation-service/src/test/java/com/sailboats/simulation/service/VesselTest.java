@@ -148,6 +148,13 @@ class VesselTest {
     @Test
     void eachVesselHasOneNoGoAngleAndABestUpwindAngle() {
         for (VesselClass v : VesselClass.values()) {
+            if (v.motorOnly()) {
+                // No sails: the wind never drives it, on any course.
+                for (double beta = 0; beta <= 180; beta += 15) {
+                    assertThat(v.polar(beta)).as(v + " at " + beta).isZero();
+                }
+                continue;
+            }
             assertThat(v.polar(v.noGoDeg())).as(v + " no drive at the no-go edge").isZero();
             assertThat(v.polar(v.noGoDeg() + 2)).as(v + " drives just past it").isPositive();
             assertThat(v.bestUpwindDeg()).as(v + " best VMG angle").isBetween(v.noGoDeg() + 5, 70.0);

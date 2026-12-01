@@ -28,6 +28,7 @@ import {
   trackAngleDeg,
   vesselLayout2D,
   windsurfRigPose,
+  windsurfWindwardLeanDeg,
 } from './vessels-2d';
 
 describe('kiteOffset', () => {
@@ -420,7 +421,7 @@ describe('Vessels2D.draw', () => {
     const ctx = fakeContext(bad);
     const renderer = new Vessels2D();
     const f: VesselFrame2D = createVesselFrame2D();
-    const classes: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite'];
+    const classes: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite', 'jetski'];
     const states = ['trim', 'luff', 'stall', 'back', 'down'] as const;
     let n = 0;
     f.dt = 0.016;
@@ -452,6 +453,10 @@ describe('Vessels2D.draw', () => {
             f.kiteZenith = n % 7 === 0;
             f.rigDown = n % 3 === 0 ? null : n % 3 === 1;
             f.rake = ((n % 5) - 2) / 2;
+            // Jet ski: throttle astern / idle / ahead, the helm and the speed.
+            f.throttle = (n % 3) - 1;
+            f.rudder = ((n % 5) - 2) / 2;
+            f.speed = n % 7;
             expect(() => renderer.draw(ctx, f)).not.toThrow();
           }
         }
@@ -590,6 +595,159 @@ describe('keelboat outboard', () => {
   });
 });
 
+describe('jet ski and windsurf in 2D', () => {
+  const g = globalThis as unknown as { Path2D?: unknown };
+  const hadPath2D = 'Path2D' in g;
+  const originalPath2D = g.Path2D;
+  beforeAll(() => {
+    g.Path2D = class {
+      moveTo(): void {}
+      lineTo(): void {}
+      bezierCurveTo(): void {}
+      quadraticCurveTo(): void {}
+      closePath(): void {}
+    };
+  });
+  afterAll(() => {
+    if (hadPath2D) {
+      g.Path2D = originalPath2D;
+    } else {
+      delete g.Path2D;
+    }
+  });
+
+  /** Numeric arguments of every logged call to `name`. */
+  const calls = (log: string[], name: string) =>
+    log.filter((c) => c.startsWith(name + '(')).map((c) => c.slice(name.length + 1, -1).split(',').map(Number));
+
+  const jetSki = (setup: (f: VesselFrame2D) => void, frames = 1): string[] => {
+    const renderer = new Vessels2D();
+    const f = createVesselFrame2D();
+    f.key = 'js';
+    f.vessel = 'jetski';
+    f.windAngleLocal = 1.2;
+    f.phase = 0.7;
+    setup(f);
+    let log: string[] = [];
+    for (let i = 0; i < frames; i++) {
+      log = [];
+      renderer.draw(recordingContext(log), f);
+    }
+    return log;
+  };
+  /** Foam of the jet wash: ellipses astern of the transom (sprite x < -9.6). */
+  const washX = (log: string[]) => calls(log, 'ellipse').map((a) => a[0]).filter((x) => x < -9.6);
+
+  it('lays out the jet ski between the boards and the dinghy', () => {
+    const js = vesselLayout2D('jetski');
+    expect(js).not.toBe(vesselLayout2D('sloop'));
+    expect(js.overlay).toBeLessThan(1);
+    expect(js.bow).toBeGreaterThan(vesselLayout2D('windsurf').bow);
+    expect(js.bow).toBeLessThan(vesselLayout2D('omega').bow);
+    expect(js.wake).toBeGreaterThanOrEqual(0.4);
+    expect(js.wake).toBeLessThan(1);
+  });
+
+  it('throws a white jet wash astern with forward throttle, longer at speed; none idle, astern, anchored or sunk', () => {
+    const slow = washX(jetSki((f) => Object.assign(f, { throttle: 0.4, speed: 1 })));
+    const fast = washX(jetSki((f) => Object.assign(f, { throttle: 1, speed: 6, planing: true })));
+    expect(slow.length).toBeGreaterThan(0);
+    expect(fast.length).toBeGreaterThan(0);
+    expect(Math.min(...fast)).toBeLessThan(Math.min(...slow) - 5);
+    expect(washX(jetSki((f) => Object.assign(f, { throttle: 0, speed: 0 })))).toEqual([]);
+    expect(washX(jetSki((f) => Object.assign(f, { throttle: -1, speed: 1 })))).toEqual([]);
+    expect(washX(jetSki((f) => Object.assign(f, { throttle: 1, speed: 0, sailsDown: true })))).toEqual([]);
+    expect(washX(jetSki((f) => Object.assign(f, { throttle: 1, speed: 0, sailsDown: true, sunk: true })))).toEqual([]);
+  });
+
+  it('no sail and no heel wedge: the rider (helmet) leans into the turn, gone when sunk, swimming when capsized', () => {
+    const helmetY = (log: string[]) => calls(log, 'arc').filter((a) => a[2] === 1).map((a) => a[1]);
+    const right = helmetY(jetSki((f) => Object.assign(f, { throttle: 0.7, speed: 4, rudder: 1, heel: 0.6 })));
+    const left = helmetY(jetSki((f) => Object.assign(f, { throttle: 0.7, speed: 4, rudder: -1, heel: -0.6 })));
+    expect(right.length).toBe(1);
+    expect(right[0]).toBeGreaterThan(0.5); // to starboard (+y)
+    expect(left[0]).toBeLessThan(-0.5);
+    const sunk = jetSki((f) => Object.assign(f, { sunk: true, sailsDown: true }));
+    expect(helmetY(sunk)).toEqual([]);
+    // Capsized: the hull on its side and the rider swimming beside it (his head, radius 0.9).
+    const capsized = jetSki((f) => Object.assign(f, { capsized: true, sailsDown: true, heel: 1.2 }));
+    expect(calls(capsized, 'arc').some((a) => a[2] === 0.9)).toBe(true);
+    // No rig: heeled hard it still draws no sheared (heeled) sail rig, as the sail boats do.
+    const heeled = jetSki((f) => Object.assign(f, { throttle: 1, speed: 6, heel: 1 }));
+    expect(heeled.some((c) => c.startsWith('transform('))).toBe(false);
+    expect(jetSki((f) => Object.assign(f, { vessel: 'omega', heel: 1 })).some((c) => c.startsWith('transform('))).toBe(true);
+  });
+
+  describe('windsurf rig', () => {
+    it('is raked to windward: a few degrees slogging, well over on the plane', () => {
+      expect(windsurfWindwardLeanDeg(0, 0)).toBeCloseTo(4, 9);
+      expect(windsurfWindwardLeanDeg(1, 0)).toBeCloseTo(12, 9);
+      expect(windsurfWindwardLeanDeg(0, 1)).toBeCloseTo(14, 9);
+      expect(windsurfWindwardLeanDeg(1, 1)).toBeCloseTo(24, 9);
+      expect(windsurfWindwardLeanDeg(0.5, 0.5)).toBeGreaterThan(windsurfWindwardLeanDeg(0.5, 0));
+      expect(windsurfWindwardLeanDeg(0.8, 1)).toBeGreaterThan(windsurfWindwardLeanDeg(0.4, 1));
+      expect(windsurfWindwardLeanDeg(NaN, NaN)).toBe(4);
+      expect(windsurfWindwardLeanDeg(5, -1)).toBe(12);
+    });
+
+    /** Draws a windsurfer for a second of frames: mast tip (y) and rider (y) seen from above. */
+    const windsurf = (setup: (f: VesselFrame2D) => void) => {
+      const renderer = new Vessels2D();
+      const f = createVesselFrame2D();
+      f.key = 'ws';
+      f.vessel = 'windsurf';
+      f.windAngleLocal = Math.PI / 2; // blowing toward starboard (+y): windward is -y
+      f.leewardSign = 1;
+      f.heel = 0.4; // server heel is leeward-signed
+      f.main = { deploy: 1, sheet: 0.8, side: 0 };
+      f.mainState = 'trim';
+      f.rigDown = false;
+      setup(f);
+      let log: string[] = [];
+      for (let i = 0; i < 90; i++) {
+        log = [];
+        f.phase = i * 0.04;
+        renderer.draw(recordingContext(log), f);
+      }
+      // The mast: the light stroke over its dark outline, foot -> tip.
+      const at = log.indexOf('strokeStyle=#f2f4f6');
+      const tip = log.slice(at).find((c) => c.startsWith('lineTo('))!;
+      const tipY = Number(tip.slice(7, -1).split(',')[1]);
+      const rider = calls(log, 'ellipse').find((a) => a[2] === 1.85 && a[3] === 1.05)!;
+      return { tipY, riderY: rider[1] };
+    };
+
+    it('puts the mast tip and the rider on the windward side while the sail draws, further out on the plane', () => {
+      const slog = windsurf(() => undefined);
+      const plane = windsurf((f) => {
+        f.planing = true;
+        f.speed = 5;
+      });
+      expect(slog.tipY).toBeLessThan(0);
+      expect(plane.tipY).toBeLessThan(slog.tipY);
+      expect(slog.riderY).toBeLessThan(0);
+      expect(plane.riderY).toBeLessThan(slog.riderY);
+      // The rider hangs out beyond the boom (the rig leans over him, he leans further).
+      expect(plane.riderY).toBeLessThan(-4);
+      // Mirrored on the other tack.
+      const port = windsurf((f) => {
+        f.windAngleLocal = -Math.PI / 2;
+        f.leewardSign = -1;
+        f.heel = -0.4;
+        f.planing = true;
+      });
+      expect(port.tipY).toBeCloseTo(-plane.tipY, 1);
+      expect(port.riderY).toBeGreaterThan(4);
+      // Luffing (uphauled) the rig still flags to leeward.
+      const luff = windsurf((f) => {
+        f.mainState = 'luff';
+        f.heel = 0;
+      });
+      expect(luff.tipY).toBeGreaterThan(0);
+    });
+  });
+});
+
 describe('2D navigation lights at night (handbook pp. 81-85)', () => {
   type Lamp = { rgb: string; x: number; y: number };
 
@@ -682,6 +840,18 @@ describe('2D navigation lights at night (handbook pp. 81-85)', () => {
       expect(draw(vessel, {})).toEqual([]);
       expect(draw(vessel, { anchored: true })).toEqual([]);
     }
+  });
+
+  it('lights the jet ski like a small power boat: sidelights and stern light, one white light at anchor', () => {
+    const ls = draw('jetski', {});
+    expect(colours(ls)).toEqual([green, red, white].sort());
+    const r = ls.find((l) => l.rgb === red)!;
+    const w = ls.find((l) => l.rgb === white)!;
+    expect(r.y).toBeLessThan(BY);
+    expect(r.x).toBeGreaterThan(w.x);
+    expect(colours(draw('jetski', { anchored: true }))).toEqual([white]);
+    expect(draw('jetski', { capsized: true })).toEqual([]);
+    expect(draw('jetski', { sunk: true })).toEqual([]);
   });
 
   it('dims with the dusk and keeps the lamps a few pixels wide at any zoom', () => {

@@ -11,6 +11,10 @@ import { GraphicsQuality } from '../../../../store/simulation/simulation.models'
  *   ripples, shore and crest foam) and terrain detail.
  * - high: medium plus bigger, softer shadows, bloom with MSAA, sun-lit clouds
  *   and a denser water mesh.
+ *
+ * The water mesh decides how close to a shore the waves can run (they fade
+ * out over about one mesh step before the waterline, see WaveField): 150 units
+ * over 120 / 160 / 240 segments = 1.25 / 0.94 / 0.63 units per step.
  */
 export interface QualityProfile {
   quality: GraphicsQuality;
@@ -52,7 +56,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     shadowExtent: 20,
     postprocess: false,
     litClouds: false,
-    waterSegments: 120,
+    waterSegments: 160,
     maxPixelRatio: 1.5,
     maxRenderPixels: 2_000_000,
     exposure: 1.2,
@@ -65,7 +69,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     shadowExtent: 28,
     postprocess: true,
     litClouds: true,
-    waterSegments: 180,
+    waterSegments: 240,
     maxPixelRatio: 2,
     maxRenderPixels: 2_500_000,
     exposure: 1.2,

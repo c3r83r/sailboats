@@ -24,7 +24,8 @@ obrażeń zmiana jest zablokowana. Nowa jednostka startuje przy porcie z pełnym
 | **Dwumasztowiec** (szkuner) | ciężki, wolno przyspiesza, najszybszy kadłub w mocnym wietrze, najwytrzymalszy | 3 działa na burtę |
 | **Omega** | lekka i bardzo zwrotna, ślizg od ~16 kn, łatwo się wywraca | 1 lekkie działo na burtę |
 | **Windsurfing** | ślizg od ~10 kn, bardzo szybki, kruchy | brak — boty nie zaczepiają |
-| **Kitesurfing** | pływa od ~15 kn, najszybszy, świetnie na wiatr; w szkwale trzeba odpuścić moc | brak |
+| **Kitesurfing** | pływa od ~15 kn, najszybszy pod żaglem, świetnie na wiatr; w szkwale trzeba odpuścić moc | brak |
+| **Skuter wodny** | sam silnik, bez żagli: wiatr mu niepotrzebny; najszybszy na płaskiej wodzie, na fali zwalnia, płytkie zanurzenie (wpływa do lagun), kruchy | brak |
 
 Parametry fizyki (polary, ślizg, okno wiatru latawca, wytrzymałość, działa) są w
 `backend/simulation-service/.../model/VesselClass.java`.
@@ -35,32 +36,47 @@ opuszczony silnik, **R/V** zmienia gaz: luz → pół → cała naprzód. Daje o
 omega ok. 3,6 kn) i sumuje się z żaglami. Pod silnikiem łódź trzyma kurs nawet prosto pod wiatr.
 Opuszczony, ale wyłączony silnik lekko hamuje.
 
+**Skuter wodny** ma tylko silnik i kierownicę: **W** to gaz (trzymaj: manetka sama wraca na luz),
+**S** hamuje, a potem włącza wsteczny, **A/D** skręca kierownicą. Skręca dyszą napędu, więc bez gazu
+prawie nie reaguje na kierownicę, a przy pełnej prędkości bierze tylko szerokie łuki; w zakręcie
+kładzie się do środka i traci prędkość. **K** rzuca małą kotwicę (dodanie gazu ją podnosi); na
+kotwicy przy nabrzeżu naprawia się kadłub. Rozpędza się do ok. 26 kn. Jest lekki: staranowanie
+jachtu szkodzi głównie skuterowi.
+
 ### Deski: windsurfing i kitesurfing
 
 Deski nie mają steru, foka ani kotwicy. Zatrzymujesz się, kładąc pędnik albo latawiec na wodzie
 (**G**) lub, na kajcie, trzymając latawiec w zenicie (**Z**). Na głębokiej wodzie deska dryfuje z wiatrem;
 na płyciźnie stoisz na dnie i nic cię nie znosi. Z położonym pędnikiem lub latawcem możesz **chodzić**
 po płyciźnie i po plaży (**W/S** krok, **A/D** obrót), np. żeby przejść w miejsce z lepszym wiatrem.
-Wjazd na plażę kładzie pędnik na piasku. Na wzgórza za plażą wejść się nie da.
+Deska, która wjedzie pod żaglem na plażę, zatrzymuje się na linii wody: zawodnik schodzi na płyciźnie
+z pędnikiem w rękach i może po prostu obrócić deskę i odpłynąć. Żeby wyjść na piasek, połóż pędnik
+(**G**) i idź. Na wzgórza za plażą wejść się nie da. Deski niosą rozpęd: po odpuszczeniu mocy jeszcze
+chwilę suną.
 
 | Klawisz | Windsurfing | Kitesurfing |
 |---|---|---|
 | **A/D** | pochylenie deski (skręt, w ślizgu dużo mocniejszy) | krawędź deski (skręt) |
 | **W/S** | szot: dociągnij / luzuj | bar: więcej / mniej mocy (latawca nie da się refować, tylko depowerować) |
-| **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec skręca w tę stronę |
+| **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec spokojnie idzie w tę stronę okna; puszczony stoi w miejscu |
 | **G** | wyciągnij / połóż pędnik | postaw / połóż latawiec |
 | **Z** | — | latawiec w zenit (postój) |
 | **Spacja** | wybicie z fali | trzymaj = posłanie latawca w zenit i skok, puść nisko = lądowanie |
-| **T** | auto-szot | autopilot: latawiec w strefie mocy po stronie jazdy |
+| **T** | auto-szot | autopilot: trzyma latawiec w miejscu jazdy po stronie, w którą płyniesz |
 
 **Okno wiatrowe** latawca to ćwiartka kuli po zawietrznej zawodnika, o promieniu równym długości linek.
 Jego krawędź biegnie półokręgiem od 9:00 przez zenit (12:00) do 3:00. Najwięcej mocy jest nisko na
 środku okna; przy krawędzi i w zenicie latawiec prawie nie ciągnie, a wyżej wieje nieco mocniej.
-Latawiec leci tam, gdzie wskazuje jego krawędź natarcia: w strefie mocy szybko, przy krawędzi wolno.
-Pociągnięcie jednego końca baru skręca go w tę stronę, i to tym szybciej, im mocniej ciągniesz. Przy
-wyrównanym barze leci prosto do krawędzi okna i wspina się po niej do zenitu, gdzie się „parkuje”.
-Skierowany w dół wpada do wody. Start zawsze odbywa się z krawędzi okna. Przy prędkości wiatr pozorny
-obraca okno w stronę przeciwną do kierunku jazdy. Panel pokazuje okno widziane zza zawodnika: tarczę
+Latawcem steruje się spokojnie, małymi ruchami, jak prawdziwym: gwałtowne szarpanie obciążałoby linki
+ponad siły zawodnika. Pociągnięcie jednego końca baru przesuwa latawiec w tę stronę po tarczy okna
+(lewy koniec: ku 9:00, prawy: ku 3:00, po drodze przez 12:00) z prędkością najwyżej ok. 40° na
+sekundę, z łagodnym rozpędzaniem i wyhamowaniem; im mocniej ciągniesz, tym szybciej idzie. Przy
+wyrównanym barze latawiec stoi tam, gdzie go zostawiłeś. Na 12:00 wisi nad głową na krawędzi okna
+i nie ciągnie; sprowadzony niżej na bok wchodzi nieco w głąb okna i daje moc, a w ruchu ciągnie
+trochę mocniej. Sprowadzony za nisko wpada do wody. Start odbywa się z krawędzi okna, skąd latawiec
+sam wznosi się do pozycji jazdy. Autopilot (**T**) trzyma go w miejscu jazdy, a przy zmianie halsu
+przeprowadza górą, nie przez środek strefy mocy. Przy prędkości wiatr pozorny obraca okno w stronę
+przeciwną do kierunku jazdy. Panel pokazuje okno widziane zza zawodnika: tarczę
 zegara, kurs latawca i wychylenie baru. Opis jest wzorowany na „ABC kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
 
 **Skoki** (`BoardJumps.java`), wzorowane na tym, jak się je robi naprawdę:
@@ -79,9 +95,12 @@ zegara, kurs latawca i wychylenie baru. Opis jest wzorowany na „ABC kitesurfin
 
 Ląd jest niski i łagodny: plaże przy brzegu, zalesione pagórki w głębi wysp. Na każdym akwenie jest
 jedna duża **laguna**: płytka, płaska zatoka za piaszczystą mierzeją z szerokim przesmykiem (przy
-dużych lagunach z dwoma), z której zawsze da się wypłynąć. Woda sięga tam
-do kolan, więc deski startują w lagunie, a zawodnik zawsze może stanąć. Jachty, szkunery i omegi
-osiadają na mierzei; szlaki wodne i porty omijają laguny.
+dużych lagunach z dwoma), z której zawsze da się wypłynąć. Woda ma tam od ok. 0,7 m nad mierzeją do
+ok. 1,5 m pośrodku (miejscami 1,7 m), więc deski startują w lagunie, a zawodnik zawsze może stanąć. Jachty, szkunery
+i omegi osiadają na mierzei (skuter i deski przechodzą nad nią); szlaki wodne i porty omijają laguny.
+Przy brzegu fala czuje dno: nad płycizną rośnie i stromieje, po czym gaśnie na plaży, zamiast
+zalewać ląd; w lagunie zostaje z niej drobna zmarszczka. Na krawędzi akwenu jednostka ślizga się
+wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 ## Stack

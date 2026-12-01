@@ -21,16 +21,22 @@ export function vesselWorldLength(vessel: VesselClass): number {
 }
 
 /**
- * Chase-camera framing per class: distance factor and look height (world
- * units) — the yacht keeps the original view; small boards are framed closer
- * and lower, the kite a little higher so its canopy stays in the picture.
+ * The player's view per class. Chase-camera distance factor and look height
+ * (world units): the yacht keeps the original view; small boards and the jet
+ * ski are framed closer and lower, the kite a little higher so its canopy
+ * stays in the picture (the camera backs off by itself while the kite flies).
+ * `wake`: the player's wake (Kelvin V and bow wave) relative to what the hull
+ * length alone gives — the jet ski's powered deep-V throws one like a boat
+ * half again its size (which also puts the wake's stern and bow points at its
+ * own stern and bow).
  */
-export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look: number }>> = {
-  sloop: { radius: 1, look: 1.45 },
-  schooner: { radius: 1.22, look: 1.75 },
-  omega: { radius: 0.86, look: 1.15 },
-  windsurf: { radius: 0.74, look: 0.95 },
-  kite: { radius: 1, look: 1.3 },
+export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look: number; wake: number }>> = {
+  sloop: { radius: 1, look: 1.45, wake: 1 },
+  schooner: { radius: 1.22, look: 1.75, wake: 1 },
+  omega: { radius: 0.86, look: 1.15, wake: 1 },
+  windsurf: { radius: 0.74, look: 0.95, wake: 1 },
+  kite: { radius: 0.86, look: 1.15, wake: 1 },
+  jetski: { radius: 0.74, look: 0.9, wake: 1.5 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */
@@ -93,10 +99,12 @@ export interface RigParams {
   kiteHeading: number | null;
   /** Kite: bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   kiteSteer: number;
-  /** Keelboat outboard: lowered into the water, running, throttle 0..1. */
+  /** Keelboat outboard: lowered into the water, running, throttle 0..1. Jet ski: throttle -1 (astern) .. 1 (ahead). */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;
+  /** Helm -1 (port) .. +1 (starboard): the jet ski's handlebars and nozzle. */
+  rudder: number;
   /** Night: navigation lights on (0..1, from the environment). */
   lamps: number;
   /** Where the camera stands seen from the boat: bearing off the bow (rad, + toward starboard / +Z), for the light sectors. */
@@ -146,6 +154,7 @@ export function createRigParams(): RigParams {
     engineDown: false,
     engineOn: false,
     throttle: 0,
+    rudder: 0,
     lamps: 0,
     viewBearing: 0,
   };
@@ -181,6 +190,8 @@ export class BoatVisual {
   driver: VesselDriver | null = null;
   /** Navigation lights and the anchor ball (boards have none). */
   lights: VesselDriver | null = null;
+  /** Where the navigation lights ride, in the body's model units (null = the body; the jet ski: its pitching deck). */
+  lightMount: THREE.Object3D | null = null;
   /** Masthead burgee streaming downwind (boards have none). */
   flag: THREE.Object3D | null = null;
   /** A second point the chase camera keeps in frame (the kite), in the boat frame; active while it flies. */

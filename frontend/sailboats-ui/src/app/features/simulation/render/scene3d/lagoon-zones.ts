@@ -3,8 +3,18 @@ import { Lagoon } from '../../../../store/simulation/simulation.models';
 /** Inside this share of the radius a point is fully "lagoon"; it fades out by LAGOON_OUTER. */
 const LAGOON_INNER = 0.8;
 const LAGOON_OUTER = 1.12;
-/** Only water shallower than this (normalised terrain units) counts as lagoon water. */
-export const LAGOON_MAX_DEPTH = 0.07;
+/**
+ * Only water shallower than this (normalised terrain units) counts as lagoon
+ * water. The server carves the basin from -0.026 at the rim to -0.060 in the
+ * middle, behind a bar at -0.016.
+ */
+export const LAGOON_MAX_DEPTH = 0.085;
+/**
+ * Waves inside a lagoon: the bar and the spit keep the lake's swell out, so
+ * for the waves the basin counts as this much shallower than it is (they
+ * stay ripples whatever blows outside, like the server's LAGOON_WAVES).
+ */
+export const LAGOON_WAVE_DEPTH = 0.25;
 
 /**
  * How much a world point belongs to one of the map's lagoons (0..1): full
