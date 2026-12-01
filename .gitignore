@@ -27,3 +27,6 @@ Thumbs.db
 
 # Database dumps written by the db-backup service
 backups/
+
+# Reference books (copyrighted, kept local only)
+docs/*.pdf

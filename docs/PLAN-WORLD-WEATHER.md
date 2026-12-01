@@ -173,6 +173,11 @@ Status (2026-12-01):
   - 3D: niebo i słońce wg pory dnia, chmury (cumulus, congestus, cumulonimbus z kowadłem, warstwy stratus/altostratus/cirrus), deszcz, pioruny, mgła, fale ze stanu morza, okna domków nocą, bandery i żagle na lokalnym wietrze, poziomy jakości.
   - Pominięte na razie: cienie chmur w 3D, kręgi deszczu na wodzie, szkwały widoczne na wodzie w 2D.
 - **W4 (część):** zakotwiczenie przy kei naprawia kadłub (~4 HP/s), po zatonięciu łódka wraca przy losowym porcie, pioruny uszkadzają łódki.
+- **W0+ (mapy):**
+  - Ląd jest łagodniejszy: wysokość podniesiona do potęgi 1,7, szczyty obniżone do 0,72, plaże przy brzegu.
+  - Laguny: płytkie baseny za piaszczystą mierzeją z przesmykiem, 1–3 na akwen.
+  - Dla jachtów jest osobne pole odległości „pod kil” (`keelSdf`), w którym płycizna laguny liczy się jak brzeg. Korzystają z niego kolizje, boty, spawny, porty i szlaki.
+  - Deski startują w lagunie najbardziej otwartej na wiatr. Fale są tam o 85% mniejsze.
 
 | Etap | Zakres | Backend | Frontend |
 |---|---|---|---|
