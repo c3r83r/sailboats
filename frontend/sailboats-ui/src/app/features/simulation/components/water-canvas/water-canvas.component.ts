@@ -81,7 +81,7 @@ import {
   windGust,
 } from '../../render/sim-render-utils';
 import { BUTTERFLY_BETA } from '../../helm/helm-model';
-import { RAD2DEG, clamp, deg2rad, hashId, smoothingFactor, windVector } from '../../shared/sim-math';
+import { RAD2DEG, clamp, deg2rad, hashId, hueFromId, smoothingFactor, windVector } from '../../shared/sim-math';
 
 type LakeRect = { x: number; y: number; width: number; height: number; radius: number };
 type WindParticle = { x: number; y: number; speed: number; length: number; alpha: number; local: number; life: number };
@@ -1439,7 +1439,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       return cached;
     }
     const hash = hashId(boatId);
-    const flagHue = hash % 360;
+    const flagHue = hueFromId(boatId); // the identity hue, as in 3D and on the board designs
     const woodHue = 28 + (hash % 16); // 28..43 -> warm wood
     const woodLight = 74 + (hash % 6); // 74..79 -> light timber
     const color: BoatColor = {

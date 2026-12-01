@@ -86,9 +86,22 @@ export function hashId(id: string): number {
 }
 
 /**
- * Stable 0..359 hue derived from a boat id (used for flags/accents). Must stay
- * identical to the original 2D/3D burgee colour so flags keep their colours.
+ * Stable 0..359 identity hue of a boat or rider id: its 2D flag, 3D burgee and
+ * hull trim, and the colours of its sail or kite design. The hash is mixed
+ * first, so ids that differ only at the end - a town's riders,
+ * `local:<port>:0..5` - still get hues all round the colour wheel.
  */
 export function hueFromId(id: string): number {
-  return hashId(id) % 360;
+  return mixHash(hashId(id)) % 360;
+}
+
+/** murmur3's 32-bit finaliser: every bit of `h` reaches every bit of the result. */
+export function mixHash(h: number): number {
+  let x = h >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x85ebca6b) >>> 0;
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35) >>> 0;
+  x ^= x >>> 16;
+  return x >>> 0;
 }

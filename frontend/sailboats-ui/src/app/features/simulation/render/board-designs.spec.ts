@@ -14,6 +14,8 @@ import {
   pickBoardDesign,
 } from './board-designs';
 
+import { hueFromId } from '../shared/sim-math';
+
 const SURFACES: readonly BoardSurface[] = ['sail', 'kite'];
 const ids = (n: number, prefix = 'rider-') => Array.from({ length: n }, (_, i) => prefix + i);
 /** The 3D canopy's bays (wingtips and struts at these of 32 span stations). */
@@ -125,18 +127,22 @@ describe('board designs', () => {
     }
   });
 
-  it("varies a town's riders, though their ids (and so their identity hues) differ in a digit only", () => {
+  it("varies a town's riders, though their ids differ in a digit only", () => {
     let distinctBases = 0;
     let distinctPatterns = 0;
+    let distinctHues = 0;
     const towns = 30;
     for (let t = 0; t < towns; t++) {
-      const riders = ids(6, `local:port-${t}:`).map((id) => boardDesign(id, 'sail'));
-      // Their identity colours are a degree apart: count those bases as one.
-      distinctBases += new Set(riders.map((d) => (d.colors[0] === d.identity ? 'identity' : d.colors[0]))).size;
+      const town = ids(6, `local:port-${t}:`);
+      const riders = town.map((id) => boardDesign(id, 'sail'));
+      distinctBases += new Set(riders.map((d) => d.colors[0])).size;
       distinctPatterns += new Set(riders.map((d) => d.pattern)).size;
+      // Identity hues all round the wheel, not a degree apart: count them in 12 sectors of 30 deg.
+      distinctHues += new Set(town.map((id) => Math.floor(hueFromId(id) / 30))).size;
     }
-    expect(distinctBases / towns).toBeGreaterThan(3);
+    expect(distinctBases / towns).toBeGreaterThan(4);
     expect(distinctPatterns / towns).toBeGreaterThan(3.5);
+    expect(distinctHues / towns).toBeGreaterThan(4);
   });
 
   it('lays out every pattern as finite polygons, gradients and dots; kite fades run across the span', () => {
