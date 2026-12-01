@@ -156,6 +156,11 @@ interface BoatDrawSpec {
 const VIEW_SPAN = 28;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.12;
+/** Below this zoom (only the mega / giga lakes get there) a wheel notch zooms by FAR_ZOOM_STEP. */
+const FAR_ZOOM = 0.1;
+const FAR_ZOOM_STEP = 1.35;
+/** Ring (px) around the player's boat below FAR_ZOOM, where the hull is a speck. */
+const FAR_RING_RADIUS = 9;
 const WIND_SCREEN_SPEED = 75; // px/s at nominal wind
 const WIND_PARTICLE_COUNT = 220;
 const PAN_SPEED = 0.6; // fraction of the visible span per second
@@ -509,7 +514,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private readonly onWheel = (event: WheelEvent): void => {
     event.preventDefault();
-    const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+    // Beyond a large lake's overview (mega / giga lakes) the wheel zooms faster.
+    const step = this.zoom < FAR_ZOOM ? FAR_ZOOM_STEP : ZOOM_STEP;
+    const factor = event.deltaY < 0 ? step : 1 / step;
     this.zoom = clamp(this.zoom * factor, this.minZoom(), MAX_ZOOM);
     this.clampCamera();
   };
@@ -1151,6 +1158,17 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     if (boat.anchored && !sunk && !capsized) {
       this.drawAnchorBadge(ctx, x, y, scale, headingDeg, layout.bow);
     }
+    if (isPlayer && this.zoom < FAR_ZOOM) {
+      // Zoomed out over a mega / giga lake the hull is a speck: ring it.
+      ctx.beginPath();
+      ctx.arc(x, y, FAR_RING_RADIUS, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(3, 14, 24, 0.6)';
+      ctx.stroke();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#ffe19a';
+      ctx.stroke();
+    }
     this.drawHealthBar(ctx, x, barY, scale, boat.health ?? 100, sunk, k);
     if (capsized && !sunk) {
       ctx.fillStyle = 'rgba(255, 209, 102, 0.95)';
@@ -1528,33 +1546,10 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   // Draws the visible part of one pre-rendered terrain layer (cropped source,
-  // so a zoomed-in view never scales the whole lake image).
+  // so a zoomed-in view never scales the whole lake image; detail tiles on the
+  // mega / giga lakes, see TerrainRaster).
   private drawTerrainLayer(ctx: CanvasRenderingContext2D, v: WorldView2D, layer: 'water' | 'land'): void {
-    const r = this.raster;
-    if (!r) {
-      return;
-    }
-    const t = r.pxPerUnit;
-    const rw = r.pixelWidth / t;
-    const rh = r.pixelHeight / t;
-    const x0 = Math.max(0, -v.ox / v.ppu);
-    const y0 = Math.max(0, -v.oy / v.ppu);
-    const x1 = Math.min(rw, (v.width - v.ox) / v.ppu);
-    const y1 = Math.min(rh, (v.height - v.oy) / v.ppu);
-    if (!(x1 > x0 && y1 > y0)) {
-      return;
-    }
-    ctx.drawImage(
-      layer === 'water' ? r.water : r.land,
-      x0 * t,
-      y0 * t,
-      (x1 - x0) * t,
-      (y1 - y0) * t,
-      v.ox + x0 * v.ppu,
-      v.oy + y0 * v.ppu,
-      (x1 - x0) * v.ppu,
-      (y1 - y0) * v.ppu,
-    );
+    this.raster?.draw(ctx, layer, v);
   }
 
   // Land: the terrain's land layer clipped to the vector coastline (crisp at

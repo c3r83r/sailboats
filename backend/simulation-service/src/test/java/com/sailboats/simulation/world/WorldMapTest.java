@@ -191,7 +191,6 @@ class WorldMapTest {
                 WorldMap map = WorldMap.generate(seed * 7919L, size);
                 TerrainGrid t = map.terrain();
                 for (LagoonDto l : map.dto().lagoons()) {
-                    lagoons++;
                     assertThat(l.name()).isNotBlank();
                     assertThat(l.radius()).isPositive();
                     // Knee-deep water: a rider stands, a keel grounds.
@@ -199,21 +198,53 @@ class WorldMapTest {
                     assertThat(t.heightAt(l.x(), l.y())).as("%s depth", l.name()).isBetween(-0.08, 0.0);
                     assertThat(t.keelSdfAt(l.x(), l.y())).as("%s keel clearance", l.name()).isNegative();
                     assertThat(t.inShoal(l.x(), l.y())).isTrue();
+                    assertThat(openToTheLake(t, l)).as("%s: boards can always sail out", l.name()).isTrue();
                 }
                 assertThat(map.lagoons()).hasSameSizeAs(map.dto().lagoons());
+                if (size.isArchipelago()) {
+                    continue; // one per main island there: see ArchipelagoMapTest
+                }
+                lagoons += map.dto().lagoons().size();
                 assertThat(map.dto().lagoons()).as("one big lagoon per lake").hasSizeLessThanOrEqualTo(1);
                 for (LagoonDto l : map.dto().lagoons()) {
                     assertThat(l.radius()).as("roomy for fast boards").isGreaterThanOrEqualTo(
                         0.5 * 3.2 * Math.pow(size.getWorldWidth() / 28.0, 0.7) - 0.01);
-                    assertThat(openToTheLake(t, l)).as("%s: boards can always sail out", l.name()).isTrue();
                 }
             }
         }
-        assertThat(lagoons).as("lakes with a lagoon (of 18)").isGreaterThanOrEqualTo(12);
+        assertThat(lagoons).as("SMALL..LARGE lakes with a lagoon (of 18)").isGreaterThanOrEqualTo(12);
+    }
+
+    /**
+     * SMALL, MEDIUM and LARGE generate exactly as before the archipelago lakes
+     * were added: fingerprints (SHA-256 of the client DTOs and the coastline
+     * polygons) of maps generated with the previous generator. Identical on
+     * JDK 21 and 25. Only change these on purpose: a different value means
+     * every existing seed now builds a different lake.
+     */
+    @Test
+    void theClassicSizesGenerateExactlyAsBefore() throws Exception {
+        String[][] expected = {
+            {"SMALL", "1", "2d0df56bd9cd032e"}, {"SMALL", "42", "891a1c25e4466293"},
+            {"SMALL", "209458", "28b8db7778383f48"},
+            {"MEDIUM", "1", "c484830bc77535b0"}, {"MEDIUM", "42", "09f125d408e9f659"},
+            {"MEDIUM", "209458", "41cf64a2487b11d0"},
+            {"LARGE", "1", "467086b3e064c813"}, {"LARGE", "42", "8b1e6f02fbda74f5"},
+            {"LARGE", "209458", "8a4e422ee27b959f"},
+        };
+        for (String[] e : expected) {
+            WorldMap map = WorldMap.generate(Long.parseLong(e[1]), LakeSize.valueOf(e[0]));
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(map.dto().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            md.update((byte) '|');
+            md.update(map.islands().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(java.util.HexFormat.of().formatHex(md.digest()).substring(0, 16))
+                .as("%s seed %s", e[0], e[1]).isEqualTo(e[2]);
+        }
     }
 
     /** A channel of at least 3 cells of water from the lagoon centre to the lake edge. */
-    private static boolean openToTheLake(TerrainGrid t, LagoonDto l) {
+    static boolean openToTheLake(TerrainGrid t, LagoonDto l) {
         float[] h = new float[t.cols() * t.rows()];
         for (int j = 0; j < t.rows(); j++) {
             for (int i = 0; i < t.cols(); i++) {

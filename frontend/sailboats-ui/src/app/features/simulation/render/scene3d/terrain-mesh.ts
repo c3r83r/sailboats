@@ -153,6 +153,62 @@ function lut(stops: [number, string][]): Float32Array {
   return out;
 }
 
+/**
+ * Linear vertex colour (r, g, b per node, row-major) of every grid node: land
+ * by height with rock on steep ground (slope from the scene heights `ys`),
+ * water by depth with sandy lagoon floors.
+ */
+function nodeColours(
+  field: TerrainField,
+  ys: Float32Array,
+  lagoons: readonly Lagoon[],
+  landLut: Float32Array,
+  seabed: Float32Array,
+): Float32Array {
+  const { cols, rows, cell } = field;
+  const col = new Float32Array(cols * rows * 3);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      const h = field.node(i, j);
+      let r: number;
+      let g: number;
+      let b: number;
+      if (h > 0) {
+        const li = Math.min(255, (h * 255) | 0) * 3;
+        r = landLut[li];
+        g = landLut[li + 1];
+        b = landLut[li + 2];
+        // Slope (rise per run) from the neighbouring nodes: cliffs are rock.
+        const sx = (ys[j * cols + Math.min(cols - 1, i + 1)] - ys[j * cols + Math.max(0, i - 1)]) / (2 * cell);
+        const sz = (ys[Math.min(rows - 1, j + 1) * cols + i] - ys[Math.max(0, j - 1) * cols + i]) / (2 * cell);
+        const slope = Math.hypot(sx, sz);
+        const rock = THREE.MathUtils.smoothstep(slope, ROCK_SLOPE_START, ROCK_SLOPE_FULL) * (h > BEACH_TOP ? 0.8 : 0.2);
+        r += (ROCK.r - r) * rock;
+        g += (ROCK.g - g) * rock;
+        b += (ROCK.b - b) * rock;
+      } else {
+        // Lagoon basins keep a clean sandy floor under their knee-deep water.
+        const lag = lagoons.length && -h < LAGOON_MAX_DEPTH ? lagoonFactor(lagoons, i * cell, j * cell) : 0;
+        const si = Math.min(255, (-h * (1 - LAGOON_SANDY * lag) * 255) | 0) * 3;
+        r = seabed[si];
+        g = seabed[si + 1];
+        b = seabed[si + 2];
+        if (lag > 0) {
+          const s = 0.55 * lag;
+          r += (LAGOON_SAND.r - r) * s;
+          g += (LAGOON_SAND.g - g) * s;
+          b += (LAGOON_SAND.b - b) * s;
+        }
+      }
+      col[k * 3] = r;
+      col[k * 3 + 1] = g;
+      col[k * 3 + 2] = b;
+    }
+  }
+  return col;
+}
+
 // The palette's sRGB (0..255) land table as linear colours for vertex colours.
 function linearLand(palette: TerrainPalette): Float32Array {
   const out = new Float32Array(256 * 3);
@@ -166,15 +222,43 @@ function linearLand(palette: TerrainPalette): Float32Array {
   return out;
 }
 
+/** Grids up to this many nodes are one mesh (every lake up to LARGE: 221 x 125 = 27 625). */
+const SINGLE_MESH_NODES = 65_535;
+/** Bigger grids (mega / giga lakes) are cut into square chunks of this many cells a side. */
+const CHUNK_CELLS = 64;
+/** The terrain never has more vertices than this: a bigger grid is sampled every n-th node. */
+export const MAX_TERRAIN_VERTICES = 300_000;
 /**
- * The lake bed and its islands as ONE height-field mesh straight from the
- * server's grid (LARGE: 221 x 125 nodes), vertex-coloured by height and slope:
- * sand → grass → forest → rock → snow, and a seabed that shows through the
- * shallow water. Lit by the scene's sky/sun lights, so weather and time of day
- * will tint it for free. Without a map it falls back to flat island shapes.
+ * Chunks farther than this (world units, beyond their own radius) from the
+ * player are hidden: past the fog (VIEW_RADIUS) plus the farthest chase-camera
+ * distance (24) and some margin nothing of them shows.
+ */
+export const TERRAIN_CULL_DISTANCE = 100;
+
+/** One mesh of the terrain and the circle (XZ) it covers, for distance culling. */
+interface TerrainPiece {
+  mesh: THREE.Mesh;
+  cx: number;
+  cz: number;
+  radius: number;
+}
+
+/**
+ * The lake bed and its islands as a height-field mesh straight from the
+ * server's grid (LARGE: 221 x 125 nodes, one mesh), vertex-coloured by height
+ * and slope: sand → grass → forest → rock → snow, and a seabed that shows
+ * through the shallow water. Lit by the scene's sky/sun lights, so weather and
+ * time of day will tint it for free. Without a map it falls back to flat island
+ * shapes.
+ *
+ * The grids of the mega / giga lakes (up to 601 x 339 nodes) are cut into
+ * chunks with seamless (analytic) normals; only the chunks around the player
+ * are drawn ({@link updateVisibility}), so the GPU only ever sees a few tens of
+ * thousands of vertices of a 12 km lake.
  */
 export class TerrainMesh {
   private mesh: THREE.Mesh | null = null;
+  private pieces: TerrainPiece[] = [];
   private readonly material = enhanceAlbedo(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), 'terrain');
   /** Medium / high: the same colours plus per-pixel detail (see makeDetailMaterial). */
   private detailMaterial: THREE.MeshStandardMaterial | null = null;
@@ -200,16 +284,36 @@ export class TerrainMesh {
       this.mesh.receiveShadow = profile.shadows;
       this.mesh.castShadow = profile.shadows;
     }
+    for (const piece of this.pieces) {
+      piece.mesh.material = this.landMaterial();
+      piece.mesh.receiveShadow = profile.shadows;
+      piece.mesh.castShadow = profile.shadows;
+    }
+  }
+
+  /** Chunked terrain (mega / giga lakes): shows only the chunks near the player. */
+  updateVisibility(focusX: number, focusZ: number): void {
+    for (const p of this.pieces) {
+      p.mesh.visible = Math.hypot(p.cx - focusX, p.cz - focusZ) - p.radius <= TERRAIN_CULL_DISTANCE;
+    }
+  }
+
+  /** Meshes of the terrain (one up to LARGE, chunks beyond). */
+  get meshes(): readonly THREE.Mesh[] {
+    return this.mesh ? [this.mesh] : this.pieces.map((p) => p.mesh);
   }
 
   build(field: TerrainField, relief: TerrainRelief, lagoons: readonly Lagoon[] = []): void {
     this.clear();
     const landLut = linearLand(TerrainPalette.of(field));
     const seabed = (seabedLut ??= lut(SEABED_STOPS));
+    if (field.cols * field.rows > SINGLE_MESH_NODES) {
+      this.buildChunks(field, relief, lagoons, landLut, seabed);
+      return;
+    }
     const { cols, rows, cell } = field;
     const count = cols * rows;
     const pos = new Float32Array(count * 3);
-    const col = new Float32Array(count * 3);
     const ys = new Float32Array(count);
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
@@ -220,45 +324,7 @@ export class TerrainMesh {
         pos[k * 3 + 2] = j * cell;
       }
     }
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const k = j * cols + i;
-        const h = field.node(i, j);
-        let r: number;
-        let g: number;
-        let b: number;
-        if (h > 0) {
-          const li = Math.min(255, (h * 255) | 0) * 3;
-          r = landLut[li];
-          g = landLut[li + 1];
-          b = landLut[li + 2];
-          // Slope (rise per run) from the neighbouring nodes: cliffs are rock.
-          const sx = (ys[j * cols + Math.min(cols - 1, i + 1)] - ys[j * cols + Math.max(0, i - 1)]) / (2 * cell);
-          const sz = (ys[Math.min(rows - 1, j + 1) * cols + i] - ys[Math.max(0, j - 1) * cols + i]) / (2 * cell);
-          const slope = Math.hypot(sx, sz);
-          const rock = THREE.MathUtils.smoothstep(slope, ROCK_SLOPE_START, ROCK_SLOPE_FULL) * (h > BEACH_TOP ? 0.8 : 0.2);
-          r += (ROCK.r - r) * rock;
-          g += (ROCK.g - g) * rock;
-          b += (ROCK.b - b) * rock;
-        } else {
-          // Lagoon basins keep a clean sandy floor under their knee-deep water.
-          const lag = lagoons.length && -h < LAGOON_MAX_DEPTH ? lagoonFactor(lagoons, i * cell, j * cell) : 0;
-          const si = Math.min(255, (-h * (1 - LAGOON_SANDY * lag) * 255) | 0) * 3;
-          r = seabed[si];
-          g = seabed[si + 1];
-          b = seabed[si + 2];
-          if (lag > 0) {
-            const s = 0.55 * lag;
-            r += (LAGOON_SAND.r - r) * s;
-            g += (LAGOON_SAND.g - g) * s;
-            b += (LAGOON_SAND.b - b) * s;
-          }
-        }
-        col[k * 3] = r;
-        col[k * 3 + 1] = g;
-        col[k * 3 + 2] = b;
-      }
-    }
+    const col = nodeColours(field, ys, lagoons, landLut, seabed);
     // 16-bit indices when they fit (LARGE: 27 625 nodes), for old WebGL1 GPUs.
     const indexCount = (cols - 1) * (rows - 1) * 6;
     const index = count <= 65535 ? new Uint16Array(indexCount) : new Uint32Array(indexCount);
@@ -290,6 +356,96 @@ export class TerrainMesh {
     this.scene.add(this.mesh);
   }
 
+  /**
+   * Mega / giga grids: square chunks (16-bit indices each) sharing their border
+   * vertices, with normals from the whole grid (central differences), so the
+   * light runs on across the seams. A grid beyond MAX_TERRAIN_VERTICES is
+   * sampled every `step`-th node.
+   */
+  private buildChunks(
+    field: TerrainField,
+    relief: TerrainRelief,
+    lagoons: readonly Lagoon[],
+    landLut: Float32Array,
+    seabed: Float32Array,
+  ): void {
+    const { cols, rows } = field;
+    const ys = new Float32Array(cols * rows);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        ys[j * cols + i] = relief.nodeY(i, j);
+      }
+    }
+    const colours = nodeColours(field, ys, lagoons, landLut, seabed);
+    const step = Math.max(1, Math.ceil(Math.sqrt((cols * rows) / MAX_TERRAIN_VERTICES)));
+    const sc = Math.floor((cols - 1) / step) + 1; // sampled grid
+    const sr = Math.floor((rows - 1) / step) + 1;
+    const cell = field.cell * step;
+    for (let cj = 0; cj < sr - 1; cj += CHUNK_CELLS) {
+      for (let ci = 0; ci < sc - 1; ci += CHUNK_CELLS) {
+        const cw = Math.min(CHUNK_CELLS, sc - 1 - ci) + 1; // vertices across
+        const ch = Math.min(CHUNK_CELLS, sr - 1 - cj) + 1;
+        const pos = new Float32Array(cw * ch * 3);
+        const col = new Float32Array(cw * ch * 3);
+        const nrm = new Float32Array(cw * ch * 3);
+        for (let b = 0; b < ch; b++) {
+          for (let a = 0; a < cw; a++) {
+            const i = (ci + a) * step;
+            const j = (cj + b) * step;
+            const k = j * cols + i;
+            const v = (b * cw + a) * 3;
+            pos[v] = i * field.cell;
+            pos[v + 1] = ys[k];
+            pos[v + 2] = j * field.cell;
+            col[v] = colours[k * 3];
+            col[v + 1] = colours[k * 3 + 1];
+            col[v + 2] = colours[k * 3 + 2];
+            const i0 = Math.max(0, i - step);
+            const i1 = Math.min(cols - 1, i + step);
+            const j0 = Math.max(0, j - step);
+            const j1 = Math.min(rows - 1, j + step);
+            const dx = (ys[j * cols + i1] - ys[j * cols + i0]) / ((i1 - i0) * field.cell);
+            const dz = (ys[j1 * cols + i] - ys[j0 * cols + i]) / ((j1 - j0) * field.cell);
+            const inv = 1 / Math.hypot(dx, 1, dz);
+            nrm[v] = -dx * inv;
+            nrm[v + 1] = inv;
+            nrm[v + 2] = -dz * inv;
+          }
+        }
+        const index = new Uint16Array((cw - 1) * (ch - 1) * 6);
+        let o = 0;
+        for (let b = 0; b < ch - 1; b++) {
+          for (let a = 0; a < cw - 1; a++) {
+            const p = b * cw + a;
+            const q = p + cw; // next row (+z)
+            // Counter-clockwise seen from above (normals +Y), as in the single mesh.
+            index[o++] = p;
+            index[o++] = q;
+            index[o++] = p + 1;
+            index[o++] = p + 1;
+            index[o++] = q;
+            index[o++] = q + 1;
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+        geo.setIndex(new THREE.BufferAttribute(index, 1));
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, this.landMaterial());
+        mesh.receiveShadow = this.profile.shadows;
+        mesh.castShadow = this.profile.shadows;
+        this.scene.add(mesh);
+        const x0 = ci * cell;
+        const z0 = cj * cell;
+        const x1 = (ci + cw - 1) * cell;
+        const z1 = (cj + ch - 1) * cell;
+        this.pieces.push({ mesh, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, radius: Math.hypot(x1 - x0, z1 - z0) / 2 });
+      }
+    }
+  }
+
   /** No height map (older server): flat island shapes from the coastline polygons. */
   buildFallback(islands: readonly Island[]): void {
     this.clear();
@@ -317,6 +473,11 @@ export class TerrainMesh {
       this.mesh.geometry.dispose();
       this.mesh = null;
     }
+    for (const piece of this.pieces) {
+      this.scene.remove(piece.mesh);
+      piece.mesh.geometry.dispose();
+    }
+    this.pieces = [];
   }
 
   private landMaterial(): THREE.MeshStandardMaterial {
