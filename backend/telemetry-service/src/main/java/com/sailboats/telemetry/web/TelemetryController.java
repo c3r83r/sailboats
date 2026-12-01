@@ -4,9 +4,12 @@ import com.sailboats.telemetry.domain.TelemetryEventEntity;
 import com.sailboats.telemetry.repository.TelemetryEventRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,7 +29,8 @@ public class TelemetryController {
 
     @GetMapping
     public List<TelemetryEventEntity> all() {
-        return telemetryEventRepository.findAll();
+        // Bounded: never stream a whole table to a client.
+        return telemetryEventRepository.findAll(PageRequest.of(0, 100, Sort.by(Sort.Direction.DESC, "id"))).getContent();
     }
 
     @PostMapping
@@ -41,9 +45,9 @@ public class TelemetryController {
     }
 
     public record CreateTelemetryEventRequest(
-        @NotBlank String boatId,
-        @NotBlank String eventType,
-        @NotBlank String payload
+        @NotBlank @Size(max = 64) String boatId,
+        @NotBlank @Size(max = 64) String eventType,
+        @NotBlank @Size(max = 2000) String payload
     ) {
     }
 }
