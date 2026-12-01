@@ -179,6 +179,20 @@ public enum VesselClass {
         };
     }
 
+    /**
+     * Speed under the outboard at full astern, world units/s: a propeller
+     * pitched to drive ahead pushes astern far less well, and a hull backs up
+     * stern first - some 35-45% of the speed ahead (least for the heavy schooner).
+     */
+    public double motorAsternSpeed() {
+        return switch (this) {
+            case SLOOP -> 0.52;
+            case SCHOONER -> 0.44;
+            case OMEGA -> 0.38;
+            default -> 0;
+        };
+    }
+
     public boolean armed() {
         return gunsPerSide > 0;
     }

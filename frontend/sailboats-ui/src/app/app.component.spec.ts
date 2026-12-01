@@ -134,3 +134,78 @@ describe('AppComponent: mark keys', () => {
     ]);
   });
 });
+
+/** The keelboat outboard lever on R / V: full astern, half astern, neutral, half and full ahead. */
+describe('AppComponent: outboard lever keys', () => {
+  const ME = 'user-1';
+  let app: AppComponent;
+  let dispatched: Action[];
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    const state = {
+      ...simulationReducer(undefined, { type: '@@init' }),
+      playerBoatId: ME,
+      boats: [{ boatId: ME, x: 5, y: 5, heading: 0, speed: 0, rudder: 0, sailTrim: 0, vessel: 'sloop' }],
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideMockStore({ initialState: { [simulationFeatureKey]: state } }),
+        { provide: AuthService, useValue: { refresh: () => throwError(() => new Error('no session')), token: null } },
+        { provide: PublicStatsService, useValue: { stats$: of(null), refresh: () => undefined } },
+        { provide: SimulationWsService, useValue: { status$: () => NEVER, isOpen: false } },
+      ],
+    });
+    const store = TestBed.inject(MockStore);
+    dispatched = [];
+    jest.spyOn(store, 'dispatch').mockImplementation((action: Action) => {
+      dispatched.push(action);
+    });
+    app = TestBed.runInInjectionContext(() => new AppComponent());
+    app.ngOnInit();
+    app.started = true;
+  });
+
+  afterEach(() => {
+    app.ngOnDestroy();
+    jest.useRealTimers();
+  });
+
+  const tap = (code: string, init: KeyboardEventInit = {}) => {
+    const key = code.replace(/^Key/, '').toLowerCase();
+    app.onKeyDown(new KeyboardEvent('keydown', { code, key, ...init }));
+    app.onKeyUp(new KeyboardEvent('keyup', { code, key }));
+  };
+  const sentThrottles = () =>
+    dispatched
+      .filter((a): a is ReturnType<typeof SimulationActions.controlsChanged> => a.type === SimulationActions.controlsChanged.type)
+      .map((a) => a.controls.throttle);
+
+  it('V from neutral gives half astern, then full astern; R brings the lever back up to full ahead', () => {
+    const lever: number[] = [];
+    for (const code of ['KeyV', 'KeyV', 'KeyV', 'KeyR', 'KeyR', 'KeyR', 'KeyR', 'KeyR']) {
+      tap(code);
+      lever.push(app.controls.throttle ?? 0);
+    }
+    expect(lever).toEqual([-0.5, -1, -1, -0.5, 0, 0.5, 1, 1]);
+    // Every new notch goes to the server at once.
+    expect(sentThrottles()).toEqual([-0.5, -1, -0.5, 0, 0.5, 1]);
+  });
+
+  it('a held key moves the lever one notch only', () => {
+    tap('KeyV');
+    tap('KeyV', { repeat: true });
+    tap('KeyV', { repeat: true });
+    expect(app.controls.throttle).toBe(-0.5);
+  });
+
+  it('astern the deck explains the reversed rudder once the boat makes sternway', () => {
+    app.controls = { ...app.controls, anchored: false, engineDown: true, engineOn: true };
+    tap('KeyV');
+    expect(app.vesselHint).toContain('najpierw hamuje');
+    app.playerReversing = true;
+    expect(app.vesselHint).toContain('D kieruje rufę w prawo, A w lewo');
+    tap('KeyR');
+    expect(app.vesselHint).toBe('Silnik pracuje na luzie — R: naprzód, V: wsteczny.');
+  });
+});

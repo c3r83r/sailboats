@@ -236,6 +236,49 @@ describe('vessel models', () => {
     factory.dispose();
   });
 
+  it('astern the outboard turns its prop the other way and throws the wash forward under the stern', () => {
+    const factory = new BoatModelFactory();
+    for (const vessel of ['sloop', 'schooner', 'omega'] as VesselClass[]) {
+      const visual = factory.createBoat('a-' + vessel, false, vessel);
+      const meshes: THREE.Mesh[] = [];
+      visual.group.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+      });
+      const colour = (m: THREE.Mesh) => (m.material as THREE.MeshBasicMaterial).color?.getHexString?.();
+      const cowl = meshes.find((m) => m.geometry.type === 'SphereGeometry' && colour(m) === '2a2f36')!;
+      const wash = meshes.find((m) => colour(m) === 'f4fbff')!;
+      const pivot = cowl.parent!; // on the transom bracket
+      // The blades turn in a group of their own: the one child of the pivot that is not a mesh.
+      const prop = pivot.children.find((c) => !(c as THREE.Mesh).isMesh)!;
+      /** Prop turn over one frame (rad, wrapped to -PI..PI). */
+      const spinStep = (p: RigParams): number => {
+        const before = prop.rotation.x;
+        run(factory, visual, p, p.dt);
+        return Math.atan2(Math.sin(prop.rotation.x - before), Math.cos(prop.rotation.x - before));
+      };
+      const p = sailing(createRigParams());
+      Object.assign(p, { engineDown: true, engineOn: true, throttle: 1 });
+      run(factory, visual, p, 2);
+      expect(wash.visible).toBe(true);
+      expect(wash.position.x).toBeLessThan(pivot.position.x); // aft of the transom
+      const aheadWidth = wash.scale.z;
+      expect(spinStep(p)).toBeGreaterThan(0);
+
+      p.throttle = -1;
+      run(factory, visual, p, 2);
+      expect(wash.visible).toBe(true);
+      expect(wash.position.x).toBeGreaterThan(pivot.position.x); // forward, under the stern
+      expect(wash.scale.z).toBeGreaterThan(aheadWidth); // a boil spreading out along the quarters
+      expect(spinStep(p)).toBeLessThan(0);
+
+      p.throttle = 0; // neutral: a small boil back aft
+      run(factory, visual, p, 2);
+      expect(wash.position.x).toBeLessThan(pivot.position.x);
+      assertFinite(visual.group);
+    }
+    factory.dispose();
+  });
+
   describe('server-driven kite and windsurf (new fields)', () => {
     const kiteOf = (visual: BoatVisual) =>
       visual.group.children.find((c) => c !== visual.body && (c as THREE.Group).isGroup && c.children.some((k) => (k as THREE.LineSegments).isLineSegments)) as THREE.Group;
