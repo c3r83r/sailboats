@@ -20,10 +20,12 @@ import {
   HelmControlState,
   Island,
   LightningStrike,
+  Mark,
   Projectile,
   WeatherState,
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
+import { visibleMarks } from '../../marks/player-marks';
 import { BoatInterpolator } from '../../render/boat-interpolator';
 import { BoatModelFactory, BoatVisual, RigParams, createRigParams } from '../../render/scene3d/boat-model-factory';
 import { VESSEL_FRAMING, vesselWorldLength } from '../../render/scene3d/boat-visual';
@@ -33,6 +35,7 @@ import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
 import { CompassOverlay } from '../../render/scene3d/compass-overlay';
 import { LakeShore } from '../../render/scene3d/lake-shore';
 import { LabelInfo, NameLabels } from '../../render/scene3d/name-labels';
+import { MarkLayer } from '../../render/scene3d/mark-layer';
 import { ProjectileLayer } from '../../render/scene3d/projectile-layer';
 import { FrameContext, SceneModule, VIEW_RADIUS } from '../../render/scene3d/scene-types';
 import { SkyDome } from '../../render/scene3d/sky-dome';
@@ -178,6 +181,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() lightning: LightningStrike[] = [];
   /** Detail level (pixel ratio, clouds, rain). */
   @Input() quality: GraphicsQuality = 'high';
+  /** Player marks: everyone's shared ones and the player's own private ones (dropped with B / Shift+B). */
+  @Input() sharedMarks: Mark[] = [];
+  @Input() myMarks: Mark[] = [];
   /** Emitted (asynchronously) when a WebGL context can't be created. */
   @Output() readonly webglUnavailable = new EventEmitter<void>();
   /** Emitted (with 'low') when the chosen quality can't run here (no WebGL2, shader error). */
@@ -211,6 +217,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private world?: WorldLayer;
   private shore?: LakeShore;
   private buoyLayer?: BuoyLayer;
+  private markLayer?: MarkLayer;
+  /** Every mark the player sees (shared first, private on top). */
+  private marks: Mark[] = [];
   private projectileLayer?: ProjectileLayer;
   private compass?: CompassOverlay;
   private sky?: SkyDome;
@@ -320,6 +329,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     if (changes['keyboardEnabled'] && !this.keyboardEnabled) {
       this.chase?.stopInput();
     }
+    if (changes['sharedMarks'] || changes['myMarks']) {
+      this.marks = visibleMarks(this.sharedMarks ?? [], this.myMarks ?? []);
+    }
   }
 
   ngAfterViewInit(): void {
@@ -373,6 +385,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.labels = new NameLabels(scene);
     this.shore = new LakeShore(scene);
     this.buoyLayer = new BuoyLayer(scene);
+    this.markLayer = new MarkLayer(scene);
     this.projectileLayer = new ProjectileLayer(scene);
     this.pipeline = new RenderPipeline(renderer, scene, this.chase.camera);
     this.applyQuality(this.quality);
@@ -410,6 +423,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.labels?.dispose();
     this.boatFactory?.dispose();
     this.buoyLayer?.dispose();
+    this.markLayer?.dispose();
     this.projectileLayer?.dispose();
     this.shore?.dispose();
     this.wake?.dispose();
@@ -579,6 +593,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       module.update(frame);
     }
 
+    // Player marks after the camera: their labels are sized for this view.
+    this.markLayer?.update(this.marks, frame, this.viewHeight);
     this.labels?.fitToCamera(chase.camera, this.viewHeight);
     if (this.shaderFailed) {
       this.shaderFailed = false;
@@ -598,6 +614,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       this.boats,
       this.buoys,
       this.playerBoatId,
+      this.marks,
     );
   }
 

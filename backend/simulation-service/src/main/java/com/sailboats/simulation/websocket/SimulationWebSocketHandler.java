@@ -6,6 +6,7 @@ import com.sailboats.common.dto.SimulationSnapshotDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
 import com.sailboats.simulation.model.LakeSize;
+import com.sailboats.simulation.service.MarkBoard;
 import com.sailboats.simulation.service.SimulationEngine;
 import com.sailboats.simulation.service.SimulationEngine.LakeSummary;
 import com.sailboats.simulation.service.SimulationEngine.TickResult;
@@ -146,6 +147,22 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                         com.sailboats.simulation.model.VesselClass.fromId(payload.vessel(), null));
                 }
             }
+            // Player marks: no x/y = at the boat; one shared budget for all three.
+            case "placeMark" -> {
+                if (connection.markOps.tryConsume()) {
+                    simulationEngine.placeMark(boatId, payload.shared(), payload.x(), payload.y());
+                }
+            }
+            case "removeMark" -> {
+                if (connection.markOps.tryConsume()) {
+                    simulationEngine.removeMark(boatId, payload.id());
+                }
+            }
+            case "clearMarks" -> {
+                if (connection.markOps.tryConsume()) {
+                    simulationEngine.clearMarks(boatId, payload.shared());
+                }
+            }
             case "controls" -> simulationEngine.updateControls(
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
                     payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
@@ -213,6 +230,7 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         List<LakeSummary> lakes = tick.lakes();
         Map<String, String> baseByLake = new HashMap<>();
         Map<String, String> staticByLake = new HashMap<>();
+        Map<String, String> sharedMarksByLake = new HashMap<>();
         for (ClientConnection connection : connections.values()) {
             try {
                 if (!connection.isOpen()) {
@@ -233,8 +251,26 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 String geography = needsIslands
                     ? staticByLake.computeIfAbsent(lakeId, id -> geographyFragment(snapshot))
                     : null;
-                if (connection.offer(compose(connection.quotedBoatId, geography, base)) && needsIslands) {
-                    connection.islandsSentFor = lakeId;
+                // Player marks change rarely: only to a client that has not seen
+                // this version yet (and once on joining a lake). The private ones
+                // only ever go to their owner.
+                MarkBoard board = tick.marksOf(lakeId);
+                MarkBoard.Mine mine = board.mineOf(connection.boatId);
+                boolean needsMarks = !lakeId.equals(connection.marksSentFor)
+                    || board.sharedVersion() != connection.sharedMarksSent
+                    || mine.version() != connection.myMarksSent;
+                String marks = needsMarks
+                    ? marksFragment(sharedMarksByLake.computeIfAbsent(lakeId, id -> toJson(board.shared())), mine)
+                    : null;
+                if (connection.offer(compose(connection.quotedBoatId, join(geography, marks), base))) {
+                    if (needsIslands) {
+                        connection.islandsSentFor = lakeId;
+                    }
+                    if (needsMarks) {
+                        connection.marksSentFor = lakeId;
+                        connection.sharedMarksSent = board.sharedVersion();
+                        connection.myMarksSent = mine.version();
+                    }
                 }
             } catch (RuntimeException ex) {
                 // One broken session must not cost everyone else their frame.
@@ -280,6 +316,20 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         return "\"islands\":" + toJson(snapshot.islands()) + ",\"map\":" + toJson(snapshot.map());
     }
 
+    // `"marks":{"shared":[...],"mine":[...]}`: every shared mark of the lake
+    // (pre-serialized once per lake) and this player's private ones.
+    private String marksFragment(String sharedJson, MarkBoard.Mine mine) {
+        return "\"marks\":{\"shared\":" + sharedJson + ",\"mine\":" + toJson(mine.marks()) + "}";
+    }
+
+    // Two optional fragments as one (null when both are absent).
+    static String join(String a, String b) {
+        if (a == null) {
+            return b;
+        }
+        return b == null ? a : a + ',' + b;
+    }
+
     /**
      * Prepends the per-session fields to a shared, pre-serialized envelope.
      *
@@ -308,10 +358,13 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    // Marks: `shared` (placeMark, clearMarks), the spot `x` / `y` (placeMark;
+    // both absent = at the boat) and the mark `id` (removeMark).
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
                           String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
-                          boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
+                          boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
+                          boolean shared, Double x, Double y, String id) {
     }
 }

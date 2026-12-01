@@ -83,6 +83,24 @@ describe('SimulationWsService', () => {
     expect(FakeSocket.last).not.toBe(socket);
   });
 
+  it('sends the mark requests the server expects', () => {
+    ws.connect('token').subscribe();
+    const socket = FakeSocket.last!;
+    socket.open();
+    ws.sendPlaceMark(false);
+    ws.sendPlaceMark(true, 12.5, 3.25);
+    ws.sendPlaceMark(true, Number.NaN, 3); // not a spot: over the side instead
+    ws.sendRemoveMark('mark-7');
+    ws.sendClearMarks(false);
+    expect(socket.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: 'placeMark', shared: false },
+      { type: 'placeMark', shared: true, x: 12.5, y: 3.25 },
+      { type: 'placeMark', shared: true },
+      { type: 'removeMark', id: 'mark-7' },
+      { type: 'clearMarks', shared: false },
+    ]);
+  });
+
   it('does not trip on a quiet but healthy start or after a deliberate disconnect', () => {
     ws.connect('token').subscribe();
     const socket = FakeSocket.last!;

@@ -103,6 +103,31 @@ zalewać ląd; w lagunie zostaje z niej drobna zmarszczka. Na krawędzi akwenu j
 wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
+## Boje graczy
+
+Na akwenie można stawiać własne boje, np. jako metę, punkt zwrotny albo znak dobrego wiatru. To tylko
+znaki nawigacyjne: nie mają fizyki, nic się o nie nie rozbija, a boty ich nie zauważają. Nie mylić
+z pomarańczowymi bojami naprawczymi.
+
+- **Boje prywatne** (mniejsze, fioletowe, z numerem 1–10) widzisz tylko ty. Możesz mieć 10; jedenasta
+  zastępuje najstarszą.
+- **Boje wspólne** (żółte tyczki z krzyżem na szczycie, numerowane I, II, III) widzą wszyscy na akwenie,
+  z podpisem, kto je postawił. Możesz mieć 3; czwarta przenosi twoją najstarszą wspólną boję, która
+  zachowuje swój numer.
+
+| | Widok 2D | Widok 3D |
+|---|---|---|
+| Boja prywatna | klik na wodzie albo **B** (przy łodzi) | **B**: podpłyń w to miejsce |
+| Boja wspólna | **Shift+klik** albo **Shift+B** | **Shift+B** |
+| Usuń swoją boję | prawy klik na niej albo **N** (najbliższa łodzi, do ok. 15 m) | **N** |
+| Usuń wszystkie swoje prywatne | **Shift+N** | **Shift+N** |
+
+Boję da się postawić tylko na wodzie (laguna też się liczy); klik na lądzie albo poza akwenem nic nie
+robi. Podwójny klik dalej centruje widok, dlatego boja z kliknięcia pojawia się po ułamku sekundy.
+Boje zostają po zatopieniu i po zmianie jednostki, a znikają, gdy opuścisz akwen (zmiana akwenu albo
+wyjście z gry na dłużej niż 45 s). Po zmroku świecą na żółto i fioletowo; w 3D widać je też na pasku
+kompasu.
+
 ## Stack
 
 - Backend: Java 21, Spring Boot 3.5, Spring WebSocket, Spring Data JPA, Liquibase, Lombok, JJWT
@@ -143,7 +168,9 @@ Testy: `mvn verify` (backend) i `npm test` (frontend). To samo uruchamia CI
 ## Punkty API i WebSocket
 
 - Auth API: `/api/auth/register`, `/login`, `/refresh`, `/logout`, `/me`, `/public/stats` (port 8084)
-- Simulation WS: `/ws/simulation?token=<JWT>` (port 8083)
+- Simulation WS: `/ws/simulation?token=<JWT>` (port 8083). Boje graczy: `placeMark` (`shared`, opcjonalnie
+  `x`/`y`, bez nich boja staje przy łodzi), `removeMark` (`id`), `clearMarks` (`shared`); serwer dokleja
+  `"marks":{"shared":[...],"mine":[...]}` tylko do ramki, w której coś się zmieniło
 - Simulation stats: `/api/simulation/public/stats` (port 8083)
 
 ## Co demonstruje projekt

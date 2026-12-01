@@ -31,6 +31,8 @@ const initialState: SimulationState = {
   weatherReceivedAt: 0,
   forecast: null,
   lightning: [],
+  sharedMarks: [],
+  myMarks: [],
   playerBoatId: null,
   windDirection: 0,
   windStrength: 0,
@@ -60,6 +62,9 @@ export const simulationReducer = createReducer(
     weatherReceivedAt: snapshot.weather ? Date.now() : state.weatherReceivedAt,
     forecast: snapshot.forecast ?? state.forecast,
     lightning: snapshot.lightning ?? state.lightning,
+    // Marks come only when they change: keep the last ones in between.
+    sharedMarks: snapshot.marks ? snapshot.marks.shared ?? [] : state.sharedMarks,
+    myMarks: snapshot.marks ? snapshot.marks.mine ?? [] : state.myMarks,
     playerBoatId: snapshot.yourBoatId ?? state.playerBoatId,
     windDirection: snapshot.windDirection,
     windStrength: snapshot.windStrength,
