@@ -103,6 +103,15 @@ zalewać ląd; w lagunie zostaje z niej drobna zmarszczka. Na krawędzi akwenu j
 wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
+**Życie na plażach.** Gdy mocniej wieje, z domów w miasteczkach wychodzą miejscowi windsurferzy
+i kitesurferzy (w każdym miasteczku grupka do sześciu osób, tym większa, im większe miasteczko). Każdy
+idzie ze swojego domu z deską pod pachą na najbliższą piaszczystą plażę (najchętniej nad lagunę),
+na piasku takluje żagiel albo rozkłada latawiec, a potem pływają razem przy brzegu w poprzek
+wiatru, robią zwroty przez rufę na końcach halsów i od czasu do czasu skaczą. Windsurferzy wypływają
+od ok. 10 kn, kiterzy od ok. 15 kn; gdy wiatr słabnie, schodzą z wody po kolei i wracają do swoich
+domów, a po zmroku nikt nie pływa. To tylko tło liczone w przeglądarce (bez serwera i bez ruchu
+w sieci): nie da się w nich trafić ani w nie wpłynąć, a oni sami schodzą z drogi łodziom graczy.
+
 ## Stack
 
 - Backend: Java 21, Spring Boot 3.5, Spring WebSocket, Spring Data JPA, Liquibase, Lombok, JJWT

@@ -32,6 +32,7 @@ import { BuoyLayer } from '../../render/scene3d/buoy-layer';
 import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
 import { CompassOverlay } from '../../render/scene3d/compass-overlay';
 import { LakeShore } from '../../render/scene3d/lake-shore';
+import { LocalsLayer } from '../../render/scene3d/locals-layer';
 import { LabelInfo, NameLabels } from '../../render/scene3d/name-labels';
 import { ProjectileLayer } from '../../render/scene3d/projectile-layer';
 import { FrameContext, SceneModule, VIEW_RADIUS } from '../../render/scene3d/scene-types';
@@ -206,6 +207,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private ambient: SceneModule[] = [];
   private wake?: WakeEffect;
   private boatFactory?: BoatModelFactory;
+  /** The towns' windsurfers and kiters (scenery, on the boats' own models). */
+  private locals?: LocalsLayer;
   private labels?: NameLabels;
   private water?: WaterSurface;
   private world?: WorldLayer;
@@ -370,6 +373,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     ];
     this.wake = new WakeEffect(scene);
     this.boatFactory = new BoatModelFactory();
+    this.locals = new LocalsLayer(scene, this.boatFactory, this.groundAt);
     this.labels = new NameLabels(scene);
     this.shore = new LakeShore(scene);
     this.buoyLayer = new BuoyLayer(scene);
@@ -408,6 +412,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     }
     this.boatVisuals.clear();
     this.labels?.dispose();
+    this.locals?.dispose();
     this.boatFactory?.dispose();
     this.buoyLayer?.dispose();
     this.projectileLayer?.dispose();
@@ -560,6 +565,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.waves.setBathymetry(this.world?.bathymetry(this.worldWidth, this.worldHeight) ?? null);
     this.shore?.sync(this.worldWidth, this.worldHeight);
     this.syncBoats(frame);
+    this.locals?.update(frame, this.map, this.boats);
     this.buoyLayer?.sync(this.buoys, this.waves, t);
     this.projectileLayer?.sync(this.projectiles, this.waves, t);
 

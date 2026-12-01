@@ -357,7 +357,8 @@ export class WindsurfKit implements VesselKit {
     // Rake (steering): + tilts the mast toward the tail (luff up), - toward the nose.
     d.rake += ((fallen ? 0 : clamp(p.rake, -1, 1)) - d.rake) * smoothingFactor(WS_RAKE_RATE, p.dt);
     const pivot = d.rigPivot;
-    // On foot the rig lies in the water (or on the sand) beside the rider.
+    // On foot the rig lies in the water (or on the sand) beside the rider - unless it is packed away.
+    pivot.visible = !(walking && p.stowed);
     pivot.position.set(walking ? WS_FOOT_X - 0.25 : WS_FOOT_X, walking && p.ashore ? 0.02 : fallen ? 0.01 : WS_DECK, walking ? -0.3 : 0);
     this.qRake.setFromAxisAngle(Z_AXIS, d.rake * WS_RAKE_MAX + (drawing ? WS_AFT_PLANING * d.plane : 0));
     this.qYaw.setFromAxisAngle(Y_AXIS, yaw);
