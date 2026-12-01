@@ -84,12 +84,15 @@ export interface BoatState {
   /** Window turned by the apparent wind, degrees (+ = to the right). */
   kiteWindowShift?: number;
   /**
-   * Outboard (keelboats): lowered into the water, running, throttle 0..1.
+   * Outboard (keelboats): lowered into the water, running, throttle -1 (full
+   * astern) .. 0 (neutral) .. 1 (full ahead), sent while it runs.
    * Jet ski: only `throttle`, -1 (full astern) .. 1 (full ahead), every tick.
    */
   engineDown?: boolean;
   engineOn?: boolean;
   throttle?: number;
+  /** Going astern (outboard, jet ski): the hull moves stern first, `speed` stays positive. Omitted otherwise. */
+  reversing?: boolean;
 }
 
 export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
@@ -338,7 +341,7 @@ export interface HelmControlState {
   kiteSteer?: number;
   /** Kite: autopilot keeps it in the power zone (T). */
   kiteAuto?: boolean;
-  /** Outboard: lowered (O), running (P), throttle 0 / 0.5 / 1 (R/V). */
+  /** Outboard: lowered (O), running (P), throttle -1 / -0.5 (astern) / 0 / 0.5 / 1 (R/V). */
   engineDown?: boolean;
   engineOn?: boolean;
   throttle?: number;

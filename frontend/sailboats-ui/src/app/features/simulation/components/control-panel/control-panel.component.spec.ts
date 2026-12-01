@@ -159,6 +159,46 @@ describe('ControlPanelComponent', () => {
       expect(root(fixture).querySelector('.scooter')).toBeNull();
     });
 
+    it('keelboat astern: the outboard gauge in red, WSTECZ on the chip, the rudder working the other way round', () => {
+      const engineOn = { engineDown: true, engineOn: true };
+      const fixture = deck({ ...KEELBOAT, astern: true, controls: controls({ ...engineOn, throttle: -1, rudder: 0.5 }) });
+      const gas = () => root(fixture).querySelector('.engine .m') as HTMLElement;
+      const fill = () => gas().querySelector('.fill') as HTMLElement;
+      const chips = () => Array.from(root(fixture).querySelectorAll('.chip')).map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim());
+      expect(gas().querySelector('em')?.textContent).toBe('CAŁA WSTECZ');
+      expect(fill().classList.contains('back')).toBe(true);
+      expect(fill().style.width).toBe('100%');
+      expect(chips().some((c) => c.includes('SILNIK WSTECZ'))).toBe(true);
+      expect(text(fixture, '.engine .hint')).toBe('R/V gaz: naprzód / wstecz · P: zgaś · O: podnieś');
+      // Making sternway: the stern goes where the rudder points, and the deck says so.
+      expect(text(fixture, '.steer .hint')).toBe('Wstecz: rufa w prawo');
+      expect(root(fixture).querySelector('.steer .hint')?.classList.contains('keep')).toBe(true);
+      expect(text(fixture, '.ess .lbl')).toBe('Prędkość wstecz');
+
+      fixture.componentInstance.controls = controls({ ...engineOn, throttle: -0.5, rudder: -0.5 });
+      fixture.detectChanges();
+      expect(gas().querySelector('em')?.textContent).toBe('PÓŁ WSTECZ');
+      expect(fill().style.width).toBe('50%');
+      expect(text(fixture, '.steer .hint')).toBe('Wstecz: rufa w lewo');
+
+      // Ahead again: the usual gauge, wording and rudder.
+      fixture.componentInstance.astern = false;
+      fixture.componentInstance.controls = controls({ ...engineOn, throttle: 0.5, rudder: 0.5 });
+      fixture.detectChanges();
+      expect(gas().querySelector('em')?.textContent).toBe('PÓŁ NAPRZÓD');
+      expect(fill().classList.contains('back')).toBe(false);
+      expect(fill().style.width).toBe('50%');
+      expect(chips().some((c) => c.includes('SILNIK PÓŁ'))).toBe(true);
+      expect(text(fixture, '.steer .hint')).toBe('Skręt w prawo');
+      expect(text(fixture, '.ess .lbl')).toBe('Prędkość');
+
+      // Stopped, the lever astern shows no gauge.
+      fixture.componentInstance.controls = controls({ engineDown: true, engineOn: false, throttle: -1 });
+      fixture.detectChanges();
+      expect(fill().style.width).toBe('0%');
+      expect(fill().classList.contains('back')).toBe(false);
+    });
+
     it('fills each meter to its value and says it in text', () => {
       const fixture = deck({ ...KEELBOAT, mainThrust: 0.92, controls: controls({ main: { deploy: 0.75, sheet: 0.55, side: 0 } }) });
       const sail = root(fixture).querySelector('.sail') as HTMLElement;

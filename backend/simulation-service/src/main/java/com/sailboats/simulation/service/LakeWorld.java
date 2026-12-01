@@ -137,6 +137,12 @@ public class LakeWorld {
     private static final double BROACH_RATE = 40;
     // A lowered outboard that is not running drags a little.
     private static final double ENGINE_DRAG = 0.97;
+    // The outboard pulling against the way the hull carries (astern while it
+    // still runs ahead, ahead while it backs up) slows it at this fraction of
+    // the speed-up response, well above coasting (COAST_RESPONSE). Making
+    // sternway the rudder works the other way round, with this share of its grip.
+    private static final double ENGINE_BRAKE_RESPONSE = 0.6;
+    private static final double ASTERN_RUDDER = 0.5;
     // Waves inside a lagoon, as a fraction of the open lake's.
     private static final double LAGOON_WAVES = 0.15;
     private static final long RIG_RAISE_MS = 1500;
@@ -552,11 +558,9 @@ public class LakeWorld {
             boolean engine = boat.getVessel().hasEngine();
             boat.setEngineDown(engine && input.engineDown());
             boat.setEngineOn(engine && input.engineDown() && input.engineOn()); // only runs lowered
-            if (boat.getVessel().motorOnly()) {
-                boat.setThrottle(clampFinite(input.throttle(), -1, 1)); // astern .. ahead
-            } else {
-                boat.setThrottle(engine ? clampFinite(input.throttle(), 0, 1) : 0);
-            }
+            // Astern .. ahead, the outboards and the jet ski alike; a broken value is neutral.
+            boolean throttled = engine || boat.getVessel().motorOnly();
+            boat.setThrottle(throttled && Double.isFinite(input.throttle()) ? clampFinite(input.throttle(), -1, 1) : 0);
         }
         FireOrder order;
         while ((order = pendingFire.poll()) != null) {
@@ -709,6 +713,7 @@ public class LakeWorld {
         for (BoatState boat : boats.values()) {
             if (boat.isSunk()) {
                 boat.setSpeed(0);
+                boat.setReversing(false);
                 boat.setHeel(boat.getHeel() * 0.85);
                 if (now - boat.getSunkAt() >= RESPAWN_MS) {
                     respawn(boat);
@@ -770,6 +775,7 @@ public class LakeWorld {
                 double turnRate = ANCHOR_TURN_RATE * Math.signum(delta) * Math.min(1.0, Math.abs(delta) / 30.0);
                 boat.setHeading(normalizeHeading(boat.getHeading() + turnRate * DELTA_SECONDS));
                 boat.setSpeed(0);
+                boat.setReversing(false); // the anchor holds her, whatever the engine does
                 boat.setHeel(boat.getHeel() * 0.85);
                 continue;
             }
@@ -797,17 +803,24 @@ public class LakeWorld {
                 targetSpeed *= vessel.planingBoost();
             }
             // Outboard: a small engine to motor home or through a calm. A lowered,
-            // idle propeller drags a little; running, its push adds to the sails'.
-            double motorShare = 0;
+            // idle propeller drags a little; running ahead, its push adds to the
+            // sails'. Astern it pulls the other way, far more weakly; the sails
+            // never drive a boat astern, the two simply add up (she may stop, or
+            // keep a little way ahead). Speeds are signed from here on: - = astern.
+            double enginePush = 0;
             if (vessel.hasEngine() && boat.isEngineDown()) {
-                if (boat.isEngineOn() && boat.getThrottle() > 0) {
-                    motorShare = boat.getThrottle();
-                    double motor = vessel.motorSpeed() * motorShare;
+                enginePush = boat.isEngineOn() ? clampFinite(boat.getThrottle(), -1, 1) : 0;
+                if (enginePush > 0) {
+                    double motor = vessel.motorSpeed() * enginePush;
                     targetSpeed += motor * (1 - Math.min(1, targetSpeed / vessel.maxSpeed()));
+                } else if (enginePush < 0) {
+                    targetSpeed += vessel.motorAsternSpeed() * enginePush;
                 } else {
                     targetSpeed *= ENGINE_DRAG;
                 }
             }
+            double motorShare = Math.abs(enginePush);
+            double velocity = boat.isReversing() ? -boat.getSpeed() : boat.getSpeed();
 
             // Heeling spills drive: a boat laid over sails slower (podręcznik s. 35),
             // which is what makes reefing pay off in a blow.
@@ -821,28 +834,41 @@ public class LakeWorld {
             double flowNow = Math.min(1.0, boat.getSpeed() / TURN_SPEED_REF);
             targetSpeed *= 1 - RUDDER_OVERSTEER_BRAKE * overSteer * flowNow;
             // A hull carries its way: it slows more gently than it speeds up, so a
-            // brisk tack keeps much of its speed (s. 47).
-            double response = targetSpeed < boat.getSpeed()
-                ? vessel.speedResponse() * COAST_RESPONSE : vessel.speedResponse();
-            double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * response;
-            nextSpeed = Math.max(0, Math.min(vessel.maxSpeed(), nextSpeed));
+            // brisk tack keeps much of its speed (s. 47). The engine pulling the
+            // other way stops it much sooner (then it gathers way the other way).
+            double response;
+            if (targetSpeed * velocity >= 0 && Math.abs(targetSpeed) > Math.abs(velocity)) {
+                response = vessel.speedResponse(); // gathering way, ahead or astern
+            } else if (enginePush * velocity < 0) {
+                response = vessel.speedResponse() * ENGINE_BRAKE_RESPONSE;
+            } else {
+                response = vessel.speedResponse() * COAST_RESPONSE;
+            }
+            double nextSpeed = velocity + (targetSpeed - velocity) * response;
+            nextSpeed = Math.max(-vessel.motorAsternSpeed(), Math.min(vessel.maxSpeed(), nextSpeed));
 
             double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
-            double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
-            double turn = vessel.turnGain() * Math.sin(2 * rudderRad) * flow * (1 - RUDDER_OVERSTEER_TURN * overSteer);
+            double flow = Math.min(1.0, Math.abs(nextSpeed) / TURN_SPEED_REF);
+            // Making sternway the water meets the rudder from aft: it works the
+            // other way round and bites less - the stern goes where the blade
+            // points, the bow swings the opposite way.
+            double rudderSense = nextSpeed < 0 ? -ASTERN_RUDDER : 1.0;
+            double turn = rudderSense * vessel.turnGain() * Math.sin(2 * rudderRad) * flow
+                * (1 - RUDDER_OVERSTEER_TURN * overSteer);
             // Sail balance (podręcznik s. 37-38): more main than jib luffs the boat
-            // up, more jib bears it away. Keelboat clients send main-minus-jib drive
-            // in the otherwise unused rake field.
-            turn += SAIL_BALANCE_TURN * clampFinite(boat.getRake(), -1, 1) * flow
+            // up, more jib bears it away - with way on ahead. Keelboat clients send
+            // main-minus-jib drive in the otherwise unused rake field.
+            double headway = Math.min(1.0, Math.max(0, nextSpeed) / TURN_SPEED_REF);
+            turn += SAIL_BALANCE_TURN * clampFinite(boat.getRake(), -1, 1) * headway
                 * Math.signum(signedDelta(windFrom, boat.getHeading()));
             double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 
             double rudderBrake = 1.0 - RUDDER_DRAG * Math.abs(Math.sin(rudderRad)) * flow;
             nextSpeed *= Math.max(0.5, rudderBrake);
 
-            // Under power the boat holds its course even head to wind.
+            // Under power (ahead or astern) the boat holds its course even head to wind.
             double idle = 1.0 - Math.min(1.0, (boat.getSailTrim() + motorShare) / FALL_OFF_DRIVE_REF);
-            double slow = 1.0 - Math.min(1.0, nextSpeed / FALL_OFF_SPEED_REF);
+            double slow = 1.0 - Math.min(1.0, Math.abs(nextSpeed) / FALL_OFF_SPEED_REF);
             double blow = idle * slow;
             if (blow > 0.001) {
                 double offIrons = signedDelta(nextHeading, windFrom);
@@ -883,7 +909,8 @@ public class LakeWorld {
             nextX += wx * downwind * DELTA_SECONDS;
             nextY += wy * downwind * DELTA_SECONDS;
 
-            nextSpeed *= lakeEdgeBrake(nextX, nextY, headingRad);
+            // Backing up she meets the edge stern first: brake along her real direction of travel.
+            nextSpeed *= lakeEdgeBrake(nextX, nextY, nextSpeed < 0 ? headingRad + Math.PI : headingRad);
             nextX = clampAxis(nextX, worldWidth);
             nextY = clampAxis(nextY, worldHeight);
 
@@ -901,7 +928,8 @@ public class LakeWorld {
             boat.setWindSide(side);
 
             boat.setHeading(nextHeading);
-            boat.setSpeed(nextSpeed);
+            boat.setSpeed(Math.abs(nextSpeed));
+            boat.setReversing(nextSpeed < 0);
             boat.setX(nextX);
             boat.setY(nextY);
 
@@ -912,7 +940,8 @@ public class LakeWorld {
             double relRad = Math.toRadians(signedDelta(windFrom, nextHeading));
             double lateral = Math.sin(relRad);
             double sailLoad = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
-            // The sails feel the apparent wind: stronger close-hauled, weaker running.
+            // The sails feel the apparent wind: stronger close-hauled, weaker running
+            // (backing up, the boat's own motion counts the other way).
             double k = APPARENT_SPEED * nextSpeed / Math.max(0.1, windUnits);
             double cosBeta = Math.cos(Math.toRadians(signedDelta(windFrom, nextHeading)));
             double apparent = Math.sqrt(Math.max(0, 1 + k * k + 2 * k * cosBeta));
@@ -939,6 +968,7 @@ public class LakeWorld {
                 boat.setCapsized(true);
                 boat.setCapsizedAt(now);
                 boat.setSpeed(0);
+                boat.setReversing(false);
                 boat.setSailTrim(0);
                 boat.setHeelLoad(0);
             }
@@ -1541,24 +1571,27 @@ public class LakeWorld {
                 b.setX(b.getX() + nx * push);
                 b.setY(b.getY() + ny * push);
 
-                double afx = Math.cos(Math.toRadians(a.getHeading()));
-                double afy = Math.sin(Math.toRadians(a.getHeading()));
-                double bfx = Math.cos(Math.toRadians(b.getHeading()));
-                double bfy = Math.sin(Math.toRadians(b.getHeading()));
+                // Direction of motion: along the bow, or the other way when going astern.
+                double aSign = a.isReversing() ? -1.0 : 1.0;
+                double bSign = b.isReversing() ? -1.0 : 1.0;
+                double afx = Math.cos(Math.toRadians(a.getHeading())) * aSign;
+                double afy = Math.sin(Math.toRadians(a.getHeading())) * aSign;
+                double bfx = Math.cos(Math.toRadians(b.getHeading())) * bSign;
+                double bfy = Math.sin(Math.toRadians(b.getHeading())) * bSign;
                 double avx = afx * a.getSpeed();
                 double avy = afy * a.getSpeed();
                 double bvx = bfx * b.getSpeed();
                 double bvy = bfy * b.getSpeed();
                 double closing = (avx - bvx) * nx + (avy - bvy) * ny;
 
-                // Solid hulls: cancel the part of each boat's forward motion that
-                // drives it into the other (n points from a to b), so the boats
-                // stop against each other instead of sailing through like sponges.
-                double aInto = afx * nx + afy * ny; // a's bow aimed toward b
+                // Solid hulls: cancel the part of each boat's motion that drives
+                // it into the other (n points from a to b), so the boats stop
+                // against each other instead of sailing through like sponges.
+                double aInto = afx * nx + afy * ny; // a heading (or backing) toward b
                 if (aInto > 0) {
                     a.setSpeed(a.getSpeed() * Math.max(0.0, 1.0 - aInto));
                 }
-                double bInto = -(bfx * nx + bfy * ny); // b's bow aimed toward a
+                double bInto = -(bfx * nx + bfy * ny); // b heading (or backing) toward a
                 if (bInto > 0) {
                     b.setSpeed(b.getSpeed() * Math.max(0.0, 1.0 - bInto));
                 }
@@ -1722,8 +1755,10 @@ public class LakeWorld {
                     .kiteWindowShift(kite ? round1(boat.getKiteShift()) : null)
                     .engineDown(engine ? boat.isEngineDown() : null)
                     .engineOn(engine ? boat.isEngineOn() : null)
+                    // Signed: astern < 0 (the wash is thrown forward), for the outboard while it runs.
                     .throttle(jet ? Double.valueOf(round2(boat.getThrottle()))
                         : engine && boat.isEngineOn() ? round2(boat.getThrottle()) : null)
+                    .reversing(boat.isReversing() && boat.getSpeed() > 0 ? Boolean.TRUE : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
@@ -2335,8 +2370,7 @@ public class LakeWorld {
                 // to turn round and sail off again (or to lay the rig down and walk).
                 double[] off = terrain.awayFromLand(boat.getX(), boat.getY());
                 if (off[0] == 0 && off[1] == 0) {
-                    double h = Math.toRadians(boat.getHeading());
-                    off = new double[] {-Math.cos(h), -Math.sin(h)};
+                    off = backFromTravel(boat);
                 }
                 double back = -sdf + BEACH_STOP_MARGIN;
                 boat.setX(clampAxis(boat.getX() + off[0] * back, worldWidth));
@@ -2347,8 +2381,7 @@ public class LakeWorld {
             boolean sand = terrain.sdfAt(boat.getX(), boat.getY()) >= 0;
             double[] away = bottom.awayFromLand(boat.getX(), boat.getY());
             if (away[0] == 0 && away[1] == 0) {
-                double h = Math.toRadians(boat.getHeading());
-                away = new double[] {-Math.cos(h), -Math.sin(h)};
+                away = backFromTravel(boat);
             }
             double push = -sdf + SHORE_MARGIN;
             boat.setX(clampAxis(boat.getX() + away[0] * push, worldWidth));
@@ -2367,6 +2400,13 @@ public class LakeWorld {
                 applyDamage(boat, ground, now, null);
             }
         }
+    }
+
+    // Unit vector back the way a boat came: astern of it, or ahead when it backed in.
+    private static double[] backFromTravel(BoatState boat) {
+        double h = Math.toRadians(boat.getHeading());
+        double back = boat.isReversing() ? 1.0 : -1.0;
+        return new double[] {back * Math.cos(h), back * Math.sin(h)};
     }
 
     // ---- Health buoys -----------------------------------------------------

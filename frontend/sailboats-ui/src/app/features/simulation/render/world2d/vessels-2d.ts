@@ -118,7 +118,7 @@ export interface VesselFrame2D {
   kiteHeading: number;
   /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   kiteSteer: number;
-  /** Keelboat outboard: lowered into the water / running, throttle 0..1. Jet ski: throttle -1 (astern) .. 1 (ahead). */
+  /** Keelboat outboard: lowered into the water / running, throttle -1 (astern) .. 1 (ahead), as the jet ski's. */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;
@@ -1399,25 +1399,30 @@ function outboardVisible(f: VesselFrame2D): boolean {
 }
 
 /**
- * Prop wash behind a running, lowered outboard: churned foam spreading aft,
- * longer and wider with the throttle (a small boil at idle). Drawn under the hull.
+ * Prop wash of a running, lowered outboard: churned foam spreading aft,
+ * longer and wider with the throttle (a small boil at idle). Going astern the
+ * prop throws it forward instead: a shorter boil running up along the quarter
+ * on the motor's side. Drawn under the hull.
  */
 function drawPropWash(ctx: CanvasRenderingContext2D, f: VesselFrame2D, m: OutboardMount): void {
   if (!f.engineOn || !f.engineDown || !outboardVisible(f)) {
     return;
   }
-  const t = clamp(Number.isFinite(f.throttle) ? f.throttle : 0, 0, 1);
+  const lever = clamp(Number.isFinite(f.throttle) ? f.throttle : 0, -1, 1);
+  const astern = lever < 0;
+  const t = Math.abs(lever);
   const k = m.size;
-  const len = (5 + 16 * t) * k;
-  const x0 = m.x - 3.2 * k;
+  const len = (astern ? 4 + 9 * t : 5 + 16 * t) * k;
+  const x0 = m.x - 3.2 * k; // at the prop
+  const out = m.y < 0 ? -1 : 1; // the motor's side of the hull
   ctx.save();
   ctx.fillStyle = SPRAY;
   for (let i = 0; i < 6; i++) {
-    const u = (i + ((f.phase * (1.5 + 2.5 * t)) % 1)) / 6; // bubbles drift aft
-    const x = x0 - u * len;
-    const y = m.y + Math.sin(f.phase * 7 + i * 1.9) * 0.5 * k * u;
+    const u = (i + ((f.phase * (1.5 + 2.5 * t)) % 1)) / 6; // bubbles drift away from the prop
+    const x = astern ? x0 + u * len : x0 - u * len;
+    const y = m.y + Math.sin(f.phase * 7 + i * 1.9) * 0.5 * k * u + (astern ? out * u * (2 + 4 * t) * k : 0);
     const r = (0.9 + 1.8 * u * (0.5 + t)) * k;
-    ctx.globalAlpha = (0.55 + 0.25 * t) * (1 - u);
+    ctx.globalAlpha = (0.55 + 0.25 * t) * (1 - (astern ? 0.7 : 1) * u);
     ctx.beginPath();
     ctx.ellipse(x, y, r * 1.3, r, 0, 0, TAU);
     ctx.fill();

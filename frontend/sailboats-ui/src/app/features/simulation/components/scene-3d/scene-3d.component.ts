@@ -877,8 +877,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.kiteSteer = clamp01((finiteOr(boat.kiteSteer, 0) + 1) / 2) * 2 - 1;
     p.engineDown = !!boat.engineDown;
     p.engineOn = !!boat.engineOn;
-    // Outboards send 0..1; the jet ski also goes astern (-1..0), and steers with
-    // its handlebars (the player's own helm turns them at once, as in 2D).
+    // Throttle -1 (astern) .. 1, outboards and jet ski alike; the jet ski steers
+    // with its handlebars (the player's own helm turns them at once, as in 2D).
     p.throttle = Math.max(-1, Math.min(1, finiteOr(boat.throttle, 0)));
     p.rudder = Math.max(-1, Math.min(1, finiteOr(c ? c.rudder : boat.rudder, 0)));
     p.lamps = this.frame.env.lampsOn;

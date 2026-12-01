@@ -112,9 +112,11 @@ public class BoatState {
     // spot right after a (re)launch, which the autopilot flies.
     private double kiteClockRate;
     private boolean kiteLaunching;
-    // Jet ski: going astern (speed itself stays non-negative).
+    // Going astern, stern first (jet ski; keelboats under the outboard): the
+    // speed itself stays non-negative, this flag flips the direction of motion.
     private boolean reversing;
-    // Outboard (keelboats): lowered into the water, running, throttle 0..1.
+    // Outboard (keelboats): lowered into the water, running, throttle -1 (full
+    // astern) .. 0 (neutral) .. 1 (full ahead).
     private boolean engineDown;
     private boolean engineOn;
     private double throttle;

@@ -101,7 +101,7 @@ export interface RigParams {
   kiteHeading: number | null;
   /** Kite: bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   kiteSteer: number;
-  /** Keelboat outboard: lowered into the water, running, throttle 0..1. Jet ski: throttle -1 (astern) .. 1 (ahead). */
+  /** Keelboat outboard: lowered into the water, running, throttle -1 (astern) .. 1 (ahead), as the jet ski's. */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;

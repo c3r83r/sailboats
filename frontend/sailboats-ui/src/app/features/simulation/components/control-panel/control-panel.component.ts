@@ -11,6 +11,7 @@ import {
   landingText,
 } from '../../helm/board-helm';
 import { throttleText } from '../../helm/jetski-helm';
+import { outboardThrottleShort, outboardThrottleText } from '../../helm/outboard-helm';
 
 export type SailStateLabel = 'down' | 'luff' | 'trim' | 'stall' | 'back';
 export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad' | 'deeprun' | 'run';
@@ -106,7 +107,7 @@ const WIN_LABEL_R = 93;
 
       <div class="ess">
         <div class="tile">
-          <span class="lbl">Prędkość</span>
+          <span class="lbl">Prędkość<ng-container *ngIf="astern"> wstecz</ng-container></span>
           <span class="val">{{ boatSpeed | number : '1.1-1' }}<i>kn</i></span>
         </div>
         <div class="tile" title="Strzałka: dokąd wieje wiatr">
@@ -149,7 +150,7 @@ const WIN_LABEL_R = 93;
             <i class="mid"></i>
             <i class="tfill" [style.left.%]="rudderFillLeft" [style.width.%]="rudderFillWidth"></i>
           </div>
-          <small class="hint" [class.warn]="rudderBraking || roundingUp" [class.keep]="rudderBraking || roundingUp">{{ steerHint }}</small>
+          <small class="hint" [class.warn]="rudderBraking || roundingUp" [class.keep]="rudderBraking || roundingUp || astern">{{ steerHint }}</small>
         </article>
 
         <article class="card scooter" *ngIf="motor">
@@ -308,7 +309,7 @@ const WIN_LABEL_R = 93;
             <ng-container
               *ngTemplateOutlet="
                 meter;
-                context: { l: 'Gaz', v: controls.engineOn ? (controls.throttle ?? 0) : 0, c: 'main', t: throttleLabel, full: true }
+                context: { l: 'Gaz', v: engineGauge, c: engineGaugeClass, t: throttleLabel, full: true }
               "></ng-container>
           </div>
           <small class="hint">{{ engineHint }}</small>
@@ -623,6 +624,8 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() motor = false;
   /** Server: the hull is planing (dinghy, boards, jet ski). */
   @Input() planing = false;
+  /** Server: making sternway (outboard or jet ski astern); the rudder then works the other way round. */
+  @Input() astern = false;
 
   /** Explicit fold choice (null = automatic: folded only as the small-screen dock). */
   private foldPref: boolean | null = loadFold();
@@ -661,26 +664,34 @@ export class ControlPanelComponent implements OnDestroy {
     return this.controls.engineDown ? 'OPUSZCZONY' : 'PODNIESIONY';
   }
 
+  /** Outboard lever in words (CAŁA / PÓŁ WSTECZ, LUZ, PÓŁ / CAŁA NAPRZÓD). */
   get throttleLabel(): string {
-    const t = this.controls.throttle ?? 0;
-    return t >= 1 ? 'CAŁA NAPRZÓD' : t > 0 ? 'PÓŁ' : 'LUZ';
+    return outboardThrottleText(this.motorThrottle);
   }
 
-  /** The throttle in one word, for the header chip. */
+  /** The throttle in one word, for the header chip (astern: WSTECZ). */
   get throttleShort(): string {
-    const t = this.controls.throttle ?? 0;
-    return t >= 1 ? 'CAŁA' : t > 0 ? 'PÓŁ' : 'LUZ';
+    return outboardThrottleShort(this.motorThrottle);
+  }
+
+  /** Outboard gauge: how far the lever is from neutral while the motor runs, red astern. */
+  get engineGauge(): number {
+    return this.controls.engineOn ? Math.abs(this.motorThrottle) : 0;
+  }
+
+  get engineGaugeClass(): string {
+    return this.controls.engineOn && this.motorThrottle < 0 ? 'back' : 'main';
   }
 
   get engineHint(): string {
     if (!this.controls.engineDown) return 'O: opuść silnik do wody';
     if (!this.controls.engineOn) return 'P: uruchom · O: podnieś';
-    return 'R/V gaz · P: zgaś · O: podnieś';
+    return 'R/V gaz: naprzód / wstecz · P: zgaś · O: podnieś';
   }
 
   // ---- Jet ski ------------------------------------------------------------------
 
-  /** Jet ski throttle, -1 (full astern) .. +1 (full ahead). */
+  /** Throttle lever, -1 (full astern) .. +1 (full ahead): the jet ski's, and the outboard's. */
   get motorThrottle(): number {
     const t = this.controls.throttle ?? 0;
     return Number.isFinite(t) ? Math.max(-1, Math.min(1, t)) : 0;
@@ -918,7 +929,9 @@ export class ControlPanelComponent implements OnDestroy {
       if (Math.abs(this.controls.rudder) < 0.02) return 'Deska płasko';
       return this.controls.rudder < 0 ? 'Krawędź w lewo' : 'Krawędź w prawo';
     }
-    if (Math.abs(this.controls.rudder) < 0.02) return 'Ster na wprost';
+    // Making sternway the rudder works the other way round: the stern goes where it points.
+    if (Math.abs(this.controls.rudder) < 0.02) return this.astern ? 'Wstecz: ster na wprost' : 'Ster na wprost';
+    if (this.astern) return this.controls.rudder < 0 ? 'Wstecz: rufa w lewo' : 'Wstecz: rufa w prawo';
     return this.controls.rudder < 0 ? 'Skręt w lewo' : 'Skręt w prawo';
   }
 

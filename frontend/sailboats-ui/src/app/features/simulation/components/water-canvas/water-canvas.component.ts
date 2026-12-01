@@ -147,7 +147,7 @@ interface BoatDrawSpec {
   /** Kite flight heading on the window (deg; NaN = not sent) and bar tilt -1..1. */
   kiteHeading: number;
   kiteSteer: number;
-  /** Keelboat outboard: lowered / running, throttle 0..1. */
+  /** Keelboat outboard: lowered / running, throttle -1 (astern) .. 1 (ahead). */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;

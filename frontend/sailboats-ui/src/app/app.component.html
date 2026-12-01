@@ -233,7 +233,7 @@
     <span><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
-    <span><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz</span>
+    <span><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz naprzód / wstecz</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <!-- Player marks: the same keys on every vessel; the mouse only in 2D. -->
@@ -395,7 +395,8 @@
       [engine]="vessel.engine"
       [capsizeDeg]="vessel.capsizeDeg ?? null"
       [motor]="!!vessel.motor"
-      [planing]="playerPlaning">
+      [planing]="playerPlaning"
+      [astern]="playerReversing">
     </app-control-panel>
   </section>
 </main>

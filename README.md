@@ -32,9 +32,15 @@ Parametry fizyki (polary, ślizg, okno wiatru latawca, wytrzymałość, działa)
 
 **Silnik zaburtowy** (jacht, szkuner, omega) służy do wejścia do portu albo do płynięcia w flaucie:
 **O** opuszcza silnik do wody albo go podnosi (podniesienie go też gasi), **P** uruchamia albo gasi
-opuszczony silnik, **R/V** zmienia gaz: luz → pół → cała naprzód. Daje ok. 5 kn (szkuner ok. 4,8 kn,
-omega ok. 3,6 kn) i sumuje się z żaglami. Pod silnikiem łódź trzyma kurs nawet prosto pod wiatr.
-Opuszczony, ale wyłączony silnik lekko hamuje.
+opuszczony silnik, **R/V** przestawia manetkę o jedną pozycję w górę / w dół: cała wstecz – pół wstecz –
+luz – pół – cała naprzód. Naprzód daje ok. 5 kn (szkuner ok. 4,8 kn, omega ok. 3,6 kn) i sumuje się
+z żaglami. Pod silnikiem łódź trzyma kurs nawet prosto pod wiatr. Opuszczony, ale wyłączony silnik lekko
+hamuje. **Wsteczny** (z luzu **V**) najpierw wyraźnie hamuje: jacht z pełnej prędkości staje w ok. 2 s,
+zanim przepłynie własną długość (na luzie siłą rozpędu przepłynąłby ponad trzy razy więcej). Potem łódź
+powoli się cofa: ok. 2 kn (szkuner ok. 1,8 kn, omega ok. 1,5 kn). Żagle nigdy nie pchają łodzi do tyłu:
+gdy ciągną, a silnik pracuje wstecz, obie siły się sumują, więc łódź może stanąć albo dalej płynąć powoli
+naprzód. Cofająca się łódź słucha steru słabiej i odwrotnie: rufa idzie w stronę wychylenia steru
+(**D** w prawo, **A** w lewo), a dziób w przeciwną; bez ruchu ster nie działa.
 
 **Skuter wodny** ma tylko silnik i kierownicę: **W** to gaz (trzymaj: manetka sama wraca na luz),
 **S** hamuje, a potem włącza wsteczny, **A/D** skręca kierownicą. Skręca dyszą napędu, więc bez gazu
