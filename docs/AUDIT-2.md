@@ -28,9 +28,9 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **Ster** (s. 38: optimum 35–45°, większe wychylenie mocno hamuje i wolno skręca). Poprawka:
   kara rośnie powyżej 45°, a boty wychylają ster najwyżej o 45°.
 - [x] **Zwrot przez sztag zabija prędkość** (s. 47). Poprawka: łódź wytraca prędkość wolniej, niż ją zbiera.
-- [ ] **Brak zrównoważenia żaglowego** (s. 37–38). Poprawka: różnica ciągu grot/fok tworzy moment,
+- [x] **Brak zrównoważenia żaglowego** (s. 37–38). Poprawka: różnica ciągu grot/fok tworzy moment,
   który ostrzy albo odpada.
-- [ ] **Wiatr pozorny w przechyle i trymie** (s. 31, 35).
+- [ ] **Wiatr pozorny w przechyle i trymie** (s. 31, 35). Przechył już zrobiony (gracze i boty); trym w kliencie zostaje do zrobienia.
 - [ ] **Kąt martwy** (s. 32) jako jedna wartość na jednostkę, wspólna dla polara, helmu, HUD i botów.
 
 ## P1: pogoda i nawigacja
@@ -42,8 +42,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
   cirrusy zapowiadają front.
 - [ ] **Napływ do Cb** (s. 138; kite s. 39): przed nadejściem chmury wiatr wieje w jej stronę.
 - [ ] **Dobowy cykl termiki** (s. 130).
-- [ ] **Cień wiatrowy skalowany wysokością przeszkody** (kite s. 50: 8–20×H); mierzeja nie zasłania laguny.
-- [ ] **Venturi tylko między wysokimi przeszkodami** (kite s. 49).
+- [x] **Cień wiatrowy skalowany wysokością przeszkody** (kite s. 50: 8–20×H); mierzeja nie zasłania laguny.
+- [x] **Venturi tylko między wysokimi przeszkodami** (kite s. 49).
 - [ ] **Oznakowanie szlaków** (s. 53, 65–68): jeden system i jeden kierunek na szlak; dziś kolory
   zamieniają się w połowie trasy.
 - [ ] **Światła jednostek** (s. 81–85): burtowe, rufowe, masztowe, kotwiczne; w dzień kula kotwiczna.

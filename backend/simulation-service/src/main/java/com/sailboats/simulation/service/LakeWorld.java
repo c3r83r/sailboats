@@ -114,6 +114,10 @@ public class LakeWorld {
     private static final double KITE_LANDING_EL = 10;
     // A kite pulling harder than this drags a rider standing on the sand.
     private static final double BEACH_DRAG_PULL = 1.2;
+    // Board speed vs. wind in apparent-wind sums (speed units vs. wind units).
+    private static final double APPARENT_SPEED = 0.4;
+    // Weather helm / lee helm from an unbalanced rig, deg/s at full imbalance.
+    private static final double SAIL_BALANCE_TURN = 10;
     // Rudder: best at up to ~45 deg; beyond it brakes (fraction of the target speed
     // at full lock) and turns less. Bots stay at the optimum.
     private static final double RUDDER_OPTIMUM_DEG = 45;
@@ -160,6 +164,12 @@ public class LakeWorld {
     private static final double VENTURI_RANGE = 6.0;
     private static final double VENTURI_MAX = 0.6;
     private static final double SHADOW_LENGTH = 9.0;
+    // Shadow reach = SHADOW_PER_HEIGHT x obstacle height (world units); terrain
+    // height 1.0 ~ TERRAIN_HEIGHT_UNITS world units; venturi needs walls this high.
+    private static final double SHADOW_PER_HEIGHT = 12;
+    private static final double TERRAIN_HEIGHT_UNITS = 3.0;
+    private static final double SHADOW_SEARCH = 30;
+    private static final double VENTURI_TALL = 0.15;
     private static final int SHADOW_SAMPLES = 9;
     private static final double SHADOW_STRENGTH = 0.6;
     private static final double WIND_BLOCK_FACTOR = 0.12;
@@ -680,6 +690,11 @@ public class LakeWorld {
             double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
             double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
             double turn = vessel.turnGain() * Math.sin(2 * rudderRad) * flow * (1 - RUDDER_OVERSTEER_TURN * overSteer);
+            // Sail balance (podręcznik s. 37-38): more main than jib luffs the boat
+            // up, more jib bears it away. Keelboat clients send main-minus-jib drive
+            // in the otherwise unused rake field.
+            turn += SAIL_BALANCE_TURN * clampFinite(boat.getRake(), -1, 1) * flow
+                * Math.signum(signedDelta(windFrom, boat.getHeading()));
             double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 
             double rudderBrake = 1.0 - RUDDER_DRAG * Math.abs(Math.sin(rudderRad)) * flow;
@@ -739,7 +754,11 @@ public class LakeWorld {
             double relRad = Math.toRadians(signedDelta(windFrom, nextHeading));
             double lateral = Math.sin(relRad);
             double sailLoad = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
-            double heelPressure = windUnits * sailLoad * Math.abs(lateral);
+            // The sails feel the apparent wind: stronger close-hauled, weaker running.
+            double k = APPARENT_SPEED * nextSpeed / Math.max(0.1, windUnits);
+            double cosBeta = Math.cos(Math.toRadians(signedDelta(windFrom, nextHeading)));
+            double apparent = Math.sqrt(Math.max(0, 1 + k * k + 2 * k * cosBeta));
+            double heelPressure = windUnits * apparent * sailLoad * Math.abs(lateral);
             double rawHeel = vessel.heelGain() * heelPressure;
             // A ballasted hull stiffens as it heels (righting moment grows): the
             // heel saturates well short of a knock-down.
@@ -1606,7 +1625,10 @@ public class LakeWorld {
         // angle, so optimal trim is full draught) - but reef in strong wind so the
         // heel stays below BOT_MAX_HEEL_DEG instead of capsizing.
         double lateral = Math.abs(Math.sin(Math.toRadians(signedDelta(windFrom, bot.getHeading()))));
-        double fullHeel = bot.getVessel().heelGain() * windUnits * lateral;
+        double kb = APPARENT_SPEED * bot.getSpeed() / Math.max(0.1, windUnits);
+        double cosB = Math.cos(Math.toRadians(signedDelta(windFrom, bot.getHeading())));
+        double fullHeel = bot.getVessel().heelGain() * windUnits * lateral
+            * Math.sqrt(Math.max(0, 1 + kb * kb + 2 * kb * cosB));
         bot.setSailTrim(fullHeel > BOT_MAX_HEEL_DEG ? Math.max(0.25, BOT_MAX_HEEL_DEG / fullHeel) : 1.0);
     }
 
@@ -1933,25 +1955,31 @@ public class LakeWorld {
         double wy = Math.sin(windRad);
         double factor = 1.0;
 
-        // Lee shadow: march upwind until the first land, if any.
+        // Lee shadow: an obstacle of height H shelters about 8-20 H downwind (kite
+        // book s. 50). Look upwind for the strongest shadow, so a low sand spit
+        // barely shades a lagoon while a wooded hill shelters a bay.
+        double shadow = 0;
         for (int k = 1; k <= SHADOW_SAMPLES; k++) {
-            double d = SHADOW_LENGTH * k / SHADOW_SAMPLES;
+            double d = SHADOW_SEARCH * k / SHADOW_SAMPLES;
             double h = terrain.heightAt(x - wx * d, y - wy * d);
             if (h > 0) {
-                double reach = SHADOW_LENGTH * (0.6 + 0.8 * Math.min(1.0, h * 2));
-                double strength = SHADOW_STRENGTH * Math.max(0, 1 - d / reach);
-                factor *= 1 - strength;
-                break;
+                double reach = Math.max(0.5, Math.min(SHADOW_SEARCH, SHADOW_PER_HEIGHT * h * TERRAIN_HEIGHT_UNITS));
+                shadow = Math.max(shadow, SHADOW_STRENGTH * Math.max(0, 1 - d / reach));
             }
         }
+        factor *= 1 - shadow;
 
-        // Venturi: land within range on both sides, across the wind.
+        // Venturi: wind squeezed between two high obstacles (kite book s. 49) - low
+        // sand banks do not funnel it.
         if (here < VENTURI_RANGE) {
             double left = terrain.distanceToLand(x, y, -wy, wx, VENTURI_RANGE);
             double right = terrain.distanceToLand(x, y, wy, -wx, VENTURI_RANGE);
             if (left < VENTURI_RANGE && right < VENTURI_RANGE) {
                 double closeness = Math.max(0, 1 - (left + right) / (2 * VENTURI_RANGE));
-                factor *= 1 + VENTURI_MAX * closeness;
+                double hl = terrain.heightAt(x - wy * (left + 0.5), y + wx * (left + 0.5));
+                double hr = terrain.heightAt(x + wy * (right + 0.5), y - wx * (right + 0.5));
+                double tall = Math.max(0, Math.min(1, Math.min(hl, hr) / VENTURI_TALL));
+                factor *= 1 + VENTURI_MAX * closeness * tall;
             }
         }
         return Math.max(0.05, Math.min(1.7, factor));

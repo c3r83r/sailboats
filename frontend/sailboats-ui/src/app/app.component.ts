@@ -1067,6 +1067,11 @@ export class AppComponent implements OnInit, OnDestroy {
       this.heel = visualHeel(drive, this.playerHeading, this.helmWindDir);
       sailTrim = drive.sailTrim;
       heelLoad = drive.heelLoad;
+      // Sail balance for the server: main drive minus jib drive (sent as rake).
+      const balance = this.vessel.hasJib ? clamp(drive.mainThrust - drive.jibThrust, -1, 1) : 0;
+      if (Math.abs((this.controls.rake ?? 0) - balance) > 0.01) {
+        this.controls = { ...this.controls, rake: balance };
+      }
     }
 
     const rudderRad = deg2rad(this.controls.rudder * MAX_RUDDER_DEG);
