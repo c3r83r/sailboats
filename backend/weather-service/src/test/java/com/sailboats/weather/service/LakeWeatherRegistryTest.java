@@ -29,6 +29,17 @@ class LakeWeatherRegistryTest {
     }
 
     @Test
+    void megaAndGigaLakesGetWeatherToo() {
+        LakeWeatherRegistry registry = new LakeWeatherRegistry(60_000);
+        long now = System.currentTimeMillis();
+        var out = registry.lease(List.of(
+            new LakeWeatherRequest("mega", 1, 840, 472.5, 90, now, null),
+            new LakeWeatherRequest("giga", 2, 2520, 1417.5, 90, now, null),
+            new LakeWeatherRequest("too-big", 3, 9000, 5000, 90, now, null)));
+        assertThat(out).extracting(dto -> dto.lakeId()).containsExactlyInAnyOrder("mega", "giga");
+    }
+
+    @Test
     void invalidRequestsAreIgnored() {
         LakeWeatherRegistry registry = new LakeWeatherRegistry(60_000);
         var bad = new LakeWeatherRequest("", 1, -5, 10, Double.NaN, 0, null);

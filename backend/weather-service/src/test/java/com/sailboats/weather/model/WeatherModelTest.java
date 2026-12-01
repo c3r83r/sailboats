@@ -9,6 +9,7 @@ import com.sailboats.common.dto.LakeWeatherDto;
 import com.sailboats.common.dto.LakeWeatherRequest;
 import com.sailboats.common.dto.LightningDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -275,6 +276,60 @@ class WeatherModelTest {
         assertThat(s).isEqualTo(WeatherSettingsDto.DEFAULT);
         assertThat(WeatherSettingsDto.normalize(new WeatherSettingsDto("FIXED", "Tornado", null)).regime())
             .isEqualTo("fair");
+    }
+
+    /**
+     * A GIGA lake (2520 x 1417.5): the sky still goes to every client once a
+     * second, so the cells stay capped (a little above a large lake's) and one
+     * update stays cheap; and the cells cover the whole lake, not just the
+     * stretch they reach drifting in from the upwind edge before they die.
+     */
+    @Test
+    void aGigaLakeKeepsItsSkyBoundedAndSpreadOverTheWholeLake() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (String regime : List.of("thunderstorm", "showers", "fair")) {
+            WeatherModel model = new WeatherModel(new LakeWeatherRequest("giga", 9, 2520, 1417.5, 90, T0,
+                new WeatherSettingsDto("fixed", regime, null)));
+            int maxCells = 0;
+            int maxBytes = 0;
+            long nanos = 0;
+            int updates = 1800; // half an hour of real time, once a second
+            for (int s = 0; s < updates; s++) {
+                long t0 = System.nanoTime();
+                model.update(T0 + s * 1000L);
+                nanos += System.nanoTime() - t0;
+                var state = model.latest().state();
+                maxCells = Math.max(maxCells, state.clouds().size());
+                if (s % 60 == 0) {
+                    maxBytes = Math.max(maxBytes, json.writeValueAsString(model.latest()).length());
+                }
+            }
+            assertThat(maxCells).as("%s: cloud cells", regime).isPositive().isLessThanOrEqualTo(180);
+            assertThat(maxBytes).as("%s: weather update bytes", regime).isLessThan(32_000);
+            assertThat(nanos / (double) updates / 1e6).as("%s: ms per update", regime).isLessThan(2.0);
+            // Thirds of the lake along the drift of the cells: every one has clouds.
+            var clouds = model.latest().state().clouds();
+            // As tall as on a large lake at most: the 3D view sees ~70 units through its haze.
+            assertThat(clouds).allSatisfy(c -> assertThat(c.top()).isLessThanOrEqualTo(34 * Math.pow(10, 0.25) + 0.01));
+            double vx = clouds.get(0).vx();
+            double vy = clouds.get(0).vy();
+            double len = Math.hypot(vx, vy);
+            double ux = vx / len;
+            double uy = vy / len;
+            // Extent of the lake along the drift: the corners projected onto it.
+            double from = Math.min(Math.min(0, 2520 * ux), Math.min(1417.5 * uy, 2520 * ux + 1417.5 * uy));
+            double to = Math.max(Math.max(0, 2520 * ux), Math.max(1417.5 * uy, 2520 * ux + 1417.5 * uy));
+            int[] thirds = new int[3];
+            for (var c : clouds) {
+                double along = (c.x() * ux + c.y() * uy - from) / (to - from);
+                if (along >= 0 && along < 1) {
+                    thirds[(int) (along * 3)]++;
+                }
+            }
+            assertThat(Arrays.stream(thirds).min().orElse(0))
+                .as("%s: cells per third of the lake, upwind to downwind %s", regime, Arrays.toString(thirds))
+                .isGreaterThanOrEqualTo(2);
+        }
     }
 
     private static int changesInADay(WeatherSettingsDto settings, long seed) {

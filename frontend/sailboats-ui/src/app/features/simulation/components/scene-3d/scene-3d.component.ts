@@ -20,6 +20,7 @@ import {
   HelmControlState,
   Island,
   LightningStrike,
+  Port,
   Projectile,
   WeatherState,
   WorldMap,
@@ -80,6 +81,9 @@ const CANNON_MAX_ELEV = 0.22; // rad the muzzles lift mid-reload
 const CANNON_EASE_RATE = 10; // 1/s
 /** The yacht's hull length in world units: the wake is sized relative to it. */
 const SLOOP_WORLD_LENGTH = vesselWorldLength('sloop');
+/** Lakes wider than a LARGE one (280) get harbour bearings on the compass. */
+const COMPASS_HARBOURS_FROM_WIDTH = 300;
+const NO_PORTS: readonly Port[] = [];
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -598,6 +602,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       this.boats,
       this.buoys,
       this.playerBoatId,
+      // Mega / giga lakes: the next harbours lie far beyond the haze, show their bearings.
+      this.worldWidth > COMPASS_HARBOURS_FROM_WIDTH ? this.map?.ports ?? NO_PORTS : NO_PORTS,
     );
   }
 

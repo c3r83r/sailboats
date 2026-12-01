@@ -37,15 +37,27 @@ final class HarborPlanner {
     static final double CHANNEL_CLEARANCE = 0.7;
     private static final double DOCK_OFFSET = 1.2;
     private static final int MAX_MARKS = 160;
+    // Compactness (4 pi area / perimeter^2) assumed for an archipelago's main island.
+    private static final double ROUND_ISLAND = 0.75;
+    private static final double ARCHIPELAGO_PORT_SPACING = 85;
 
     private HarborPlanner() {
     }
 
     static Plan plan(long seed, TerrainGenerator.Result terrain, double width, double height) {
+        return plan(seed, terrain, width, height, false);
+    }
+
+    /**
+     * @param archipelago mega / giga lake: big main islands get a harbour every
+     *                    {@code spacing} or so of coast instead of at most two, and
+     *                    the towns draw from a longer list of names
+     */
+    static Plan plan(long seed, TerrainGenerator.Result terrain, double width, double height, boolean archipelago) {
         TerrainGrid grid = terrain.grid();
         double s = width / 28.0;
         double scale = Math.sqrt(s);
-        List<Port> ports = placePorts(seed, terrain, width, height, s, scale);
+        List<Port> ports = placePorts(seed, terrain, width, height, s, scale, archipelago);
         // Channels are for keelboats: lagoon shoals count as shore.
         List<Waterway> waterways = linkPorts(grid.keelView(), ports, scale);
         List<Landmark> landmarks = placeLighthouses(grid, terrain.coastlines(), ports, s, scale);
@@ -58,10 +70,12 @@ final class HarborPlanner {
     }
 
     private static List<Port> placePorts(long seed, TerrainGenerator.Result terrain, double width, double height,
-                                         double s, double scale) {
+                                         double s, double scale, boolean archipelago) {
         TerrainGrid grid = terrain.grid();
         int maxPorts = (int) Math.round(2 * Math.pow(s, 0.6));
-        double spacing = 8 * Math.pow(s, 0.75);
+        // Archipelago: a harbour every ~85 (MEGA) to ~115 (GIGA) units of coast,
+        // so that around the big islands there is always one within reach.
+        double spacing = archipelago ? ARCHIPELAGO_PORT_SPACING * Math.pow(s / 30.0, 0.27) : 8 * Math.pow(s, 0.75);
         double shelterRadius = 3 * scale;
         double townDistance = 1.2 * scale;
         double minIslandArea = 3 * s;
@@ -104,14 +118,19 @@ final class HarborPlanner {
         candidates.sort(Comparator.comparingDouble(Candidate::score).reversed());
 
         List<Port> ports = new ArrayList<>();
-        PlaceNames names = new PlaceNames(seed);
+        PlaceNames names = new PlaceNames(seed, archipelago);
         int[] perIsland = new int[terrain.islandArea().length];
         for (Candidate c : candidates) {
             if (ports.size() >= maxPorts) {
                 break;
             }
             double area = terrain.islandArea()[c.island()];
-            if (perIsland[c.island()] >= (area > 25 * s ? 2 : 1)) {
+            int allowed = area > 25 * s ? 2 : 1;
+            if (archipelago && area > 25 * s) {
+                // One harbour per `spacing` of coast (perimeter of a fairly round island).
+                allowed = Math.max(2, (int) Math.round(Math.sqrt(4 * Math.PI * area / ROUND_ISLAND) / spacing));
+            }
+            if (perIsland[c.island()] >= allowed) {
                 continue;
             }
             boolean tooClose = false;

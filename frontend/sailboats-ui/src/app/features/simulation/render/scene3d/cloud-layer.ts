@@ -37,6 +37,8 @@ const CB_ANVIL = 0.78;
 const CONGESTUS_DIM = 0.72;
 
 // Cloud layers (heights × the lake's cloud scale, like the server's cells).
+/** Lake width (a LARGE lake) beyond which cloud heights stop growing, as on the server. */
+export const CLOUD_SCALE_MAX_WIDTH = 280;
 const LAYER_SIZE = 260;
 const STRATUS_HEIGHT = 7;
 const ALTOSTRATUS_HEIGHT = 18;
@@ -158,7 +160,9 @@ export class CloudLayer implements SceneModule {
   private updateLayers(frame: FrameContext): void {
     const w = frame.weather;
     const env = frame.env;
-    const scale = Math.pow(Math.max(1, frame.worldWidth / 28), 0.25);
+    // Height scale of the server's cells: grows with the lake up to LARGE, then
+    // stays (mega / giga clouds would otherwise rise out of the view's haze).
+    const scale = Math.pow(Math.min(CLOUD_SCALE_MAX_WIDTH / 28, Math.max(1, frame.worldWidth / 28)), 0.25);
     // Wind aloft (veered ~20°), at the server's cell drift speed.
     const aloft = ((frame.windDirection + 20) * Math.PI) / 180;
     const speed = (0.05 + 0.006 * (w?.windKnots ?? 6)) * Math.sqrt(Math.max(1, frame.worldWidth / 28));

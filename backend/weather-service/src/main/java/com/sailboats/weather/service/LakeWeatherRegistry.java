@@ -29,6 +29,8 @@ public class LakeWeatherRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(LakeWeatherRegistry.class);
     private static final int MAX_LAKES = 500;
+    // Largest lake side accepted (a GIGA lake is 2520 x 1417.5 world units).
+    private static final double MAX_LAKE_SIDE = 4000;
 
     private record Entry(WeatherModel model, long lastSeenMs) {
     }
@@ -107,7 +109,7 @@ public class LakeWeatherRegistry {
 
     private static boolean valid(LakeWeatherRequest r) {
         return r != null && r.lakeId() != null && !r.lakeId().isBlank() && r.lakeId().length() <= 64
-            && r.width() > 0 && r.width() <= 2000 && r.height() > 0 && r.height() <= 2000
+            && r.width() > 0 && r.width() <= MAX_LAKE_SIDE && r.height() > 0 && r.height() <= MAX_LAKE_SIDE
             && Double.isFinite(r.prevailingDirection());
     }
 }

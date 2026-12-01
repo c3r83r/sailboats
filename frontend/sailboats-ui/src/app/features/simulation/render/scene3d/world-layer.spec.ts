@@ -6,6 +6,7 @@ import { syntheticGrid, syntheticPort } from '../terrain-test-utils';
 import { ROOF_OVERHANG, buildTownLayouts } from '../town-layout';
 import { computeEnvironment, createEnvironment } from '../weather-visuals';
 import { FrameContext } from './scene-types';
+import { MAX_TERRAIN_VERTICES, TERRAIN_CULL_DISTANCE } from './terrain-mesh';
 import { WaveField } from './wave-field';
 import { WorldLayer } from './world-layer';
 
@@ -148,6 +149,79 @@ describe('WorldLayer (3D geography)', () => {
     expect(towerTop).toBeGreaterThan(3); // ~16 m to the gallery
     expect(towerTop).toBeGreaterThan(houseTop * 1.8);
     world.dispose();
+  });
+
+  /** Terrain meshes (not the instanced towns, lighthouses or marks) and their vertex counts. */
+  const terrainMeshes = (scene: THREE.Scene) =>
+    scene.children.filter((o) => (o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && !(o as THREE.Sprite).isSprite) as THREE.Mesh[];
+  const vertices = (meshes: THREE.Mesh[]) => meshes.reduce((n, m) => n + m.geometry.getAttribute('position').count, 0);
+
+  it('keeps a LARGE lake as one terrain mesh, as before', () => {
+    const scene = new THREE.Scene();
+    const world = new WorldLayer(scene);
+    const large: WorldMap = { seed: 3, grid: syntheticGrid(280, 157.5, 280 / 220, [{ cx: 140, cy: 80, radius: 30 }]), ports: [], waterways: [], landmarks: [] };
+    world.sync(large, []);
+    const meshes = terrainMeshes(scene);
+    expect(meshes).toHaveLength(1);
+    expect(vertices(meshes)).toBe(221 * 125);
+    world.dispose();
+  });
+
+  it('builds a GIGA lake in chunks, draws only those around the player and keeps the wave bed bounded', () => {
+    const scene = new THREE.Scene();
+    const world = new WorldLayer(scene);
+    const giga: WorldMap = {
+      seed: 11,
+      grid: syntheticGrid(2520, 1417.5, 4.2, [
+        { cx: 420, cy: 350, radius: 130 },
+        { cx: 1260, cy: 900, radius: 150 },
+        { cx: 2100, cy: 400, radius: 120 },
+      ]),
+      ports: [],
+      waterways: [],
+      landmarks: [],
+    };
+    const t0 = performance.now();
+    expect(world.sync(giga, [])).toBe(true);
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(10_000); // one-off per lake (well under a second in a browser)
+    const meshes = terrainMeshes(scene);
+    expect(meshes.length).toBeGreaterThan(20);
+    expect(vertices(meshes)).toBeLessThanOrEqual(MAX_TERRAIN_VERTICES);
+    for (const m of meshes) {
+      expect(m.geometry.getAttribute('position').count).toBeLessThanOrEqual(65 * 65); // 16-bit indices
+      expect(m.geometry.getIndex()?.array).toBeInstanceOf(Uint16Array);
+    }
+    // Ground under the island and in open water, as on any lake.
+    expect(world.groundY(1260, 900)).toBeGreaterThan(1);
+    expect(world.groundY(1260, 300)).toBeLessThan(0);
+
+    // On the water off the big island: only the nearby chunks are drawn.
+    const f = frame(0);
+    f.focusX = 1260;
+    f.focusY = 700;
+    world.update(f);
+    const visible = meshes.filter((m) => m.visible);
+    expect(visible.length).toBeGreaterThan(0);
+    expect(visible.length).toBeLessThanOrEqual(9);
+    expect(vertices(visible)).toBeLessThan(40_000);
+    for (const m of visible) {
+      m.geometry.computeBoundingSphere();
+      const s = m.geometry.boundingSphere as THREE.Sphere;
+      expect(Math.hypot(s.center.x - 1260, s.center.z - 700) - s.radius).toBeLessThanOrEqual(TERRAIN_CULL_DISTANCE);
+    }
+    // Chunk normals run on across the seams (no lighting steps between chunks).
+    const n = meshes[0].geometry.getAttribute('normal');
+    expect(n.count).toBe(meshes[0].geometry.getAttribute('position').count);
+
+    // The wave bed covers the lake and its bank on the terrain's own grid: bounded.
+    const bed = world.bathymetry(2520, 1417.5) as NonNullable<ReturnType<WorldLayer['bathymetry']>>;
+    expect(bed.cols).toBeGreaterThan(600);
+    expect(bed.cols * bed.rows).toBeLessThan(220_000);
+    expect(bed.x0 + (bed.cols - 1) * bed.cell).toBeGreaterThanOrEqual(2520);
+
+    world.dispose();
+    expect(terrainMeshes(scene)).toHaveLength(0);
   });
 
   it('lights the lighthouse only at night, flashing its character', () => {
