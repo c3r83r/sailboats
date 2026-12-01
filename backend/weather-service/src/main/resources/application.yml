@@ -1,0 +1,13 @@
+server:
+  port: 8085
+  forward-headers-strategy: native
+  shutdown: graceful
+
+spring:
+  application:
+    name: weather-service
+
+app:
+  weather:
+    # A lake not reported by simulation-service for this long is dropped.
+    lease-ms: 60000
