@@ -5,7 +5,12 @@
 #   - firewall (ufw): SSH, HTTP, HTTPS (incl. HTTP/3)
 #   - 2 GB swap file (headroom for image builds on a 4 GB machine)
 #   - automatic security updates
+#   - "deploy" user for GitHub Actions, restricted to scripts/deploy-gate.sh
+#     (its SSH key is added by hand, see README "Automatyczny deploy")
 set -euo pipefail
+
+APP_DIR=/opt/sailboats
+DEPLOY_USER=deploy
 
 if [[ $EUID -ne 0 ]]; then
   echo "Uruchom jako root (sudo $0)." >&2
@@ -50,6 +55,23 @@ grep -q '^vm.swappiness' /etc/sysctl.conf || echo 'vm.swappiness=10' >> /etc/sys
 
 # --- Automatic security updates ---
 dpkg-reconfigure -f noninteractive unattended-upgrades
+
+# --- Deploy user (GitHub Actions) ---
+# Member of the docker group, which is root-equivalent: its key is therefore
+# pinned to the forced command /usr/local/bin/sailboats-deploy in
+# authorized_keys, so it can only deploy commits of origin/main.
+if ! id "$DEPLOY_USER" >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash "$DEPLOY_USER"
+fi
+usermod -aG docker "$DEPLOY_USER"
+install -m 0700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" -d "/home/${DEPLOY_USER}/.ssh"
+install -m 0755 -o root -g root "$(dirname "$0")/deploy-gate.sh" /usr/local/bin/sailboats-deploy
+if [[ -d "${APP_DIR}/.git" ]]; then
+  chown -R "${DEPLOY_USER}:${DEPLOY_USER}" "$APP_DIR"
+  # root (and other admins) may still run git there.
+  git config --system --get-all safe.directory | grep -qxF "$APP_DIR" \
+    || git config --system --add safe.directory "$APP_DIR"
+fi
 
 docker --version
 docker compose version
