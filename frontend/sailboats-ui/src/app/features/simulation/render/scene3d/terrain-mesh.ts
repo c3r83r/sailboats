@@ -108,9 +108,13 @@ const BERM_SPAN = 0.025;
 const SMOOTH_PASSES = 2;
 /** Smoothing never lowers land below this (just above the water). */
 const BEACH_Y = 0.03;
-/** Lagoon floors: clean sand (sRGB), and how far toward the shallow end of the seabed scale they are pulled. */
+/**
+ * Lagoon floors: clean sand (sRGB), and how far toward the shallow end of the
+ * seabed scale they are pulled (the waist-deep middle stays a shade cooler
+ * than the rim, so the basin reads as deeper there).
+ */
 const LAGOON_SAND = new THREE.Color('#dccb94');
-const LAGOON_SANDY = 0.8;
+const LAGOON_SANDY = 0.72;
 
 // Seabed tints by depth (sRGB, converted to linear). Land colours come from
 // the per-map TerrainPalette shared with the 2D view.
@@ -372,7 +376,7 @@ diffuseColor.rgb *= 0.86 + 0.28 * stN;
 float stSlope = 1.0 - clamp(vTerrainNormal.y, 0.0, 1.0);
 float stRock = smoothstep(0.32, 0.6, stSlope) * smoothstep(0.05, 0.25, vTerrainPos.y);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.25, 0.235, 0.215) * (0.8 + 0.4 * stN), stRock * 0.7);
-float stWet = (1.0 - smoothstep(0.0, 0.08, vTerrainPos.y)) * step(-0.25, vTerrainPos.y);
+float stWet = (1.0 - smoothstep(0.0, 0.08, vTerrainPos.y)) * smoothstep(-0.55, -0.12, vTerrainPos.y);
 diffuseColor.rgb *= 1.0 - 0.3 * stWet;`,
       )
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>

@@ -8,7 +8,7 @@ import { Lagoon, Landmark, Waterway, WaterwayMark } from '../../../../store/simu
 import { hashId } from '../../shared/sim-math';
 import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
 import { isRedCan } from '../sim-render-utils';
-import { TownHouse, TownLayout } from '../town-layout';
+import { ROOF_OVERHANG, TownHouse, TownLayout } from '../town-layout';
 
 /** World → screen mapping for one frame (CSS pixels). */
 export interface WorldView2D {
@@ -41,8 +41,11 @@ const MARK_LIGHT_RED = '255, 72, 52';
 const MARK_LIGHT_GREEN = '72, 255, 132';
 const PIER_WOOD = '#8a6a44';
 const PIER_EDGE = '#4e3a22';
-const ROOF_OVERHANG = 0.04;
-const LIGHTHOUSE_RADIUS = 0.17;
+/**
+ * The tower seen from above: the disc with its red rim reaches ~0.35 units
+ * from the centre, like the 3D tower's gallery and foot (about 3.5 m across).
+ */
+const LIGHTHOUSE_RADIUS = 0.3;
 const BEAM_LENGTH = 6; // world units
 const BEAM_MAX_PX = 360;
 const BEAM_HALF_ANGLE = 0.085; // rad
@@ -50,7 +53,7 @@ const BEAM_PERIOD = 6; // seconds per revolution
 /** Below this `night` (lamps on 0..1) the lighthouses are dark: no beams, no glow. */
 const LIGHTS_ON = 0.03;
 /** The light character label shows next to a tower drawn at least this big (px radius). */
-const CHARACTER_LABEL_MIN_PX = 6;
+const CHARACTER_LABEL_MIN_PX = 9;
 const PORT_LABEL_MAX_ZOOM = 3;
 /** Lagoon rims are skipped below this screen radius (px). */
 const LAGOON_RIM_MIN_PX = 14;

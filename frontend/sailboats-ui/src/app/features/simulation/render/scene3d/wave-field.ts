@@ -24,11 +24,55 @@ const MIN_LENGTH_SCALE = 0.6;
 const MAX_LENGTH_SCALE = 1.3;
 
 /**
+ * Breaker rule: a wave cannot be taller than the water is deep. The amplitude
+ * is capped at this share of the local depth, so a trough always leaves water
+ * over the seabed and the waves die out at the waterline instead of washing
+ * over the land.
+ */
+export const BREAKER_RATIO = 0.4;
+/**
+ * Shoaling: where the water is shallower than SHOAL_FAR x the breaking depth
+ * (amplitude / BREAKER_RATIO) a wave slows down and piles up - up to
+ * 1 + SHOAL_GAIN times its open-water amplitude - and its crests sharpen
+ * while the troughs flatten (SHOAL_PEAK of second harmonic; 0.25 would make
+ * the trough dead flat), before the breaker rule takes it down on the beach.
+ */
+export const SHOAL_GAIN = 0.3;
+const SHOAL_PEAK = 0.2;
+const SHOAL_FAR = 2.5;
+/** Depths at or beyond this (scene units) are open water for every sea state. */
+export const DEEP_WATER = 1e3;
+/** Default neighbourhood (world units) over which the shallowest depth counts. */
+const DEFAULT_SHOAL_REACH = 1;
+
+/**
+ * Water depth the waves feel, on a regular grid: node (i, j) sits at world
+ * (x0 + i * cell, z0 + j * cell). Depths are in scene units (the water plane
+ * is y = 0), 0 on land. Anything outside the grid is dry land: the water there
+ * lies flat. The grid therefore has to cover the whole lake and its banks.
+ */
+export interface Bathymetry {
+  cols: number;
+  rows: number;
+  cell: number;
+  x0: number;
+  z0: number;
+  /** Row-major node depths. */
+  depth: Float32Array;
+}
+
+/**
  * The sea surface height field. Wind (direction, gustiness) and sea state
  * (wave height and period from the weather) are applied once per frame via
- * {@link setWind} / {@link setSea}, so sampling a point costs only three sines.
- * Boats, buoys, marks and the water mesh all sample the same field, so they
- * ride the same waves.
+ * {@link setWind} / {@link setSea}. Boats, buoys, marks and the water mesh all
+ * sample the same field, so they ride the same waves.
+ *
+ * With a {@link Bathymetry} the waves feel the bottom: toward a shore they
+ * first pile up (shoaling), then the breaker rule limits them to a share of
+ * the depth and they fade to nothing at the waterline. Every point uses the
+ * shallowest depth in its neighbourhood ({@link setShoalReach}, about one
+ * step of the water mesh), so a mesh quad that touches land carries no wave.
+ * Without a bathymetry the whole plane is open water.
  */
 export class WaveField {
   private dx = 0;
@@ -40,11 +84,26 @@ export class WaveField {
   private kScale = 1;
   private wScale = 1;
 
+  private bathymetry: Bathymetry | null = null;
+  private reach = DEFAULT_SHOAL_REACH;
+  /** Shallowest depth within `reach` of every bathymetry node (built lazily). */
+  private shoal: Float32Array | null = null;
+  private revision = 0;
+
+  // Shoal state of the last `shoalAt` call (no allocation per sample).
+  private sF = 1;
+  private sBeta = 0;
+  private sDf = 0;
+  private sDbeta = 0;
+  /** BREAKER_RATIO / open-water amplitude: depth -> multiples of the breaking depth. */
+  private perDepth = BREAKER_RATIO / (SWELL_AMP + CHOP_AMP + RIPPLE_AMP);
+
   setWind(windDirectionDeg: number, windStrength: number): void {
     const rad = deg2rad(windDirectionDeg);
     this.dx = Math.cos(rad);
     this.dz = Math.sin(rad);
     this.gust = windGust(windStrength);
+    this.perDepth = BREAKER_RATIO / this.amplitude;
   }
 
   /**
@@ -58,11 +117,83 @@ export class WaveField {
     this.heightScale = Math.max(MIN_HEIGHT_SCALE, Math.min(MAX_HEIGHT_SCALE, Math.sqrt(h / REFERENCE_WAVE_HEIGHT)));
     this.kScale = Math.max(MIN_LENGTH_SCALE, Math.min(MAX_LENGTH_SCALE, REFERENCE_WAVE_PERIOD / p));
     this.wScale = Math.sqrt(this.kScale);
+    this.perDepth = BREAKER_RATIO / this.amplitude;
   }
 
-  /** Highest possible crest above the mean surface for the current wind and sea. */
+  /** The lake bed under the waves (null = open water everywhere). */
+  setBathymetry(bathymetry: Bathymetry | null): void {
+    if (bathymetry !== this.bathymetry) {
+      this.bathymetry = bathymetry;
+      this.shoal = null;
+      this.revision++;
+    }
+  }
+
+  /**
+   * How far (world units) a point looks for the shallowest water around it.
+   * The water mesh sets it to its vertex spacing.
+   */
+  setShoalReach(reach: number): void {
+    if (reach > 0 && Math.abs(reach - this.reach) > 1e-6) {
+      this.reach = reach;
+      this.shoal = null;
+      this.revision++;
+    }
+  }
+
+  /** Changes whenever the shoal depths do (new bathymetry or reach): cached samples are stale. */
+  get shoalRevision(): number {
+    return this.revision;
+  }
+
+  /** True when the waves feel a lake bed. */
+  get hasBathymetry(): boolean {
+    return this.bathymetry !== null;
+  }
+
+  /** Highest possible crest above the mean surface in open water for the current wind and sea. */
   get amplitude(): number {
     return (SWELL_AMP + CHOP_AMP) * this.gust * this.heightScale + RIPPLE_AMP * this.heightScale;
+  }
+
+  /** Depth (scene units) at which the open-water waves start to break. */
+  get breakingDepth(): number {
+    return this.amplitude / BREAKER_RATIO;
+  }
+
+  /**
+   * The depth the waves feel at world (x, z): the shallowest water within the
+   * shoal reach, 0 on (or right next to) land, {@link DEEP_WATER} without a
+   * bathymetry.
+   */
+  shoalDepth(wx: number, wz: number): number {
+    const b = this.bathymetry;
+    if (!b) {
+      return DEEP_WATER;
+    }
+    const grid = this.shoal ?? this.buildShoal(b);
+    const fx = (wx - b.x0) / b.cell;
+    const fz = (wz - b.z0) / b.cell;
+    if (!(fx >= 0 && fz >= 0 && fx <= b.cols - 1 && fz <= b.rows - 1)) {
+      return 0;
+    }
+    const i = Math.min(fx | 0, b.cols - 2);
+    const j = Math.min(fz | 0, b.rows - 2);
+    const tx = fx - i;
+    const tz = fz - j;
+    const k = j * b.cols + i;
+    const a = grid[k] + (grid[k + 1] - grid[k]) * tx;
+    const c = grid[k + b.cols] + (grid[k + b.cols + 1] - grid[k + b.cols]) * tx;
+    return a + (c - a) * tz;
+  }
+
+  /**
+   * Share of the open-water amplitude a wave keeps over water `depth` deep
+   * (0 at the waterline, up to 1 + SHOAL_GAIN where it piles up, 1 in open water).
+   */
+  amplitudeFactor(depth: number): number {
+    this.shoalAt(depth * this.perDepth);
+    return this.sF;
   }
 
   /** Surface height at world (x, z) and time t. */
@@ -72,17 +203,25 @@ export class WaveField {
     const a = this.gust * this.heightScale;
     const k = this.kScale;
     const w = this.wScale;
-    return (
-      SWELL_AMP * a * Math.sin(along * SWELL_K * k - t * SWELL_W * w) +
-      CHOP_AMP * a * Math.sin((along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k - t * CHOP_W * w) +
-      RIPPLE_AMP * this.heightScale * Math.sin(cross * RIPPLE_K + t * RIPPLE_W)
-    );
+    const s1 = Math.sin(along * SWELL_K * k - t * SWELL_W * w);
+    const s2 = Math.sin((along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k - t * CHOP_W * w);
+    const s3 = Math.sin(cross * RIPPLE_K + t * RIPPLE_W);
+    const a1 = SWELL_AMP * a;
+    const a2 = CHOP_AMP * a;
+    const a3 = RIPPLE_AMP * this.heightScale;
+    if (!this.bathymetry) {
+      return a1 * s1 + a2 * s2 + a3 * s3;
+    }
+    this.shoalAt(this.shoalDepth(wx, wz) * this.perDepth);
+    const beta = this.sBeta;
+    return this.sF * (a1 * (s1 - beta * (1 - 2 * s1 * s1)) + a2 * (s2 - beta * (1 - 2 * s2 * s2)) + a3 * s3);
   }
 
   /**
    * Writes the height into `pos[i + 1]` and the analytic (unit) surface normal
    * into `nrm[i .. i + 2]` for world point (wx, wz). Exact derivative of
-   * {@link height}, so no `computeVertexNormals()` pass is needed.
+   * {@link height} in open water; near a shore the depth gradient is taken by
+   * central differences over the shoal reach.
    */
   sampleInto(wx: number, wz: number, t: number, pos: Float32Array, nrm: Float32Array, i: number): void {
     const dx = this.dx;
@@ -95,17 +234,251 @@ export class WaveField {
     const p1 = along * SWELL_K * k - t * SWELL_W * w;
     const p2 = (along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k - t * CHOP_W * w;
     const p3 = cross * RIPPLE_K + t * RIPPLE_W;
-    const ripple = RIPPLE_AMP * this.heightScale;
-    pos[i + 1] = SWELL_AMP * a * Math.sin(p1) + CHOP_AMP * a * Math.sin(p2) + ripple * Math.sin(p3);
-    // d(along)/dx = dx, d(along)/dz = dz, d(cross)/dx = -dz, d(cross)/dz = dx.
-    const c1 = SWELL_AMP * a * SWELL_K * k * Math.cos(p1);
-    const c2 = CHOP_AMP * a * k * Math.cos(p2);
-    const c3 = ripple * RIPPLE_K * Math.cos(p3);
-    const hx = c1 * dx + c2 * (CHOP_K_ALONG * dx - CHOP_K_CROSS * dz) - c3 * dz;
-    const hz = c1 * dz + c2 * (CHOP_K_ALONG * dz + CHOP_K_CROSS * dx) + c3 * dx;
+    const a1 = SWELL_AMP * a;
+    const a2 = CHOP_AMP * a;
+    const a3 = RIPPLE_AMP * this.heightScale;
+    let depth = DEEP_WATER;
+    let depthX = 0;
+    let depthZ = 0;
+    if (this.bathymetry) {
+      const e = this.reach * 0.5;
+      depth = this.shoalDepth(wx, wz);
+      depthX = (this.shoalDepth(wx + e, wz) - this.shoalDepth(wx - e, wz)) / (2 * e);
+      depthZ = (this.shoalDepth(wx, wz + e) - this.shoalDepth(wx, wz - e)) / (2 * e);
+    }
+    this.write(
+      pos,
+      nrm,
+      i,
+      Math.sin(p1),
+      Math.cos(p1),
+      Math.sin(p2),
+      Math.cos(p2),
+      Math.sin(p3),
+      Math.cos(p3),
+      a1,
+      a2,
+      a3,
+      // d(along)/dx = dx, d(along)/dz = dz, d(cross)/dx = -dz, d(cross)/dz = dx.
+      SWELL_K * k * dx,
+      SWELL_K * k * dz,
+      (CHOP_K_ALONG * dx - CHOP_K_CROSS * dz) * k,
+      (CHOP_K_ALONG * dz + CHOP_K_CROSS * dx) * k,
+      -RIPPLE_K * dz,
+      RIPPLE_K * dx,
+      depth,
+      depthX,
+      depthZ,
+    );
+  }
+
+  /**
+   * {@link sampleInto} for a whole regular grid in one go: vertex (i, j) at
+   * world (x0 + i * step, z0 + j * step), stored row-major at offset
+   * 3 * (j * cols + i) of `pos` / `nrm`. The phases advance by a fixed angle
+   * from one vertex to the next, so each row needs only its first sines and
+   * cosines; the rest follow by rotation - no trigonometry per vertex.
+   *
+   * `shoal` holds (depth, d depth / dx, d depth / dz) per vertex, as cached
+   * by the caller from {@link shoalDepth}; null = open water everywhere.
+   */
+  sampleGrid(
+    x0: number,
+    z0: number,
+    step: number,
+    cols: number,
+    rows: number,
+    t: number,
+    pos: Float32Array,
+    nrm: Float32Array,
+    shoal: Float32Array | null,
+  ): void {
+    const dx = this.dx;
+    const dz = this.dz;
+    const a = this.gust * this.heightScale;
+    const k = this.kScale;
+    const w = this.wScale;
+    const a1 = SWELL_AMP * a;
+    const a2 = CHOP_AMP * a;
+    const a3 = RIPPLE_AMP * this.heightScale;
+    // Phase gradients: phase_n = kx_n * x + kz_n * z -/+ t * w_n.
+    const k1x = SWELL_K * k * dx;
+    const k1z = SWELL_K * k * dz;
+    const k2x = (CHOP_K_ALONG * dx - CHOP_K_CROSS * dz) * k;
+    const k2z = (CHOP_K_ALONG * dz + CHOP_K_CROSS * dx) * k;
+    const k3x = -RIPPLE_K * dz;
+    const k3z = RIPPLE_K * dx;
+    const t1 = -t * SWELL_W * w;
+    const t2 = -t * CHOP_W * w;
+    const t3 = t * RIPPLE_W;
+    // Rotation by one column step.
+    const r1c = Math.cos(k1x * step);
+    const r1s = Math.sin(k1x * step);
+    const r2c = Math.cos(k2x * step);
+    const r2s = Math.sin(k2x * step);
+    const r3c = Math.cos(k3x * step);
+    const r3s = Math.sin(k3x * step);
+    let o = 0;
+    for (let j = 0; j < rows; j++) {
+      const z = z0 + j * step;
+      const p1 = k1x * x0 + k1z * z + t1;
+      const p2 = k2x * x0 + k2z * z + t2;
+      const p3 = k3x * x0 + k3z * z + t3;
+      let s1 = Math.sin(p1);
+      let c1 = Math.cos(p1);
+      let s2 = Math.sin(p2);
+      let c2 = Math.cos(p2);
+      let s3 = Math.sin(p3);
+      let c3 = Math.cos(p3);
+      for (let i = 0; i < cols; i++, o += 3) {
+        if (shoal) {
+          this.write(pos, nrm, o, s1, c1, s2, c2, s3, c3, a1, a2, a3, k1x, k1z, k2x, k2z, k3x, k3z, shoal[o], shoal[o + 1], shoal[o + 2]);
+        } else {
+          pos[o + 1] = a1 * s1 + a2 * s2 + a3 * s3;
+          const hx = a1 * c1 * k1x + a2 * c2 * k2x + a3 * c3 * k3x;
+          const hz = a1 * c1 * k1z + a2 * c2 * k2z + a3 * c3 * k3z;
+          const inv = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
+          nrm[o] = -hx * inv;
+          nrm[o + 1] = inv;
+          nrm[o + 2] = -hz * inv;
+        }
+        // Advance every phase by one column.
+        let n = s1 * r1c + c1 * r1s;
+        c1 = c1 * r1c - s1 * r1s;
+        s1 = n;
+        n = s2 * r2c + c2 * r2s;
+        c2 = c2 * r2c - s2 * r2s;
+        s2 = n;
+        n = s3 * r3c + c3 * r3s;
+        c3 = c3 * r3c - s3 * r3s;
+        s3 = n;
+      }
+    }
+  }
+
+  // One surface sample from the sines / cosines of the three phases, their
+  // gradients and the local shoal depth with its gradient.
+  private write(
+    pos: Float32Array,
+    nrm: Float32Array,
+    o: number,
+    s1: number,
+    c1: number,
+    s2: number,
+    c2: number,
+    s3: number,
+    c3: number,
+    a1: number,
+    a2: number,
+    a3: number,
+    k1x: number,
+    k1z: number,
+    k2x: number,
+    k2z: number,
+    k3x: number,
+    k3z: number,
+    depth: number,
+    depthX: number,
+    depthZ: number,
+  ): void {
+    const perDepth = this.perDepth;
+    this.shoalAt(depth * perDepth);
+    const f = this.sF;
+    const beta = this.sBeta;
+    // Peaked wave shape S = sin - beta * cos(2 phase), dS/dphase = cos * (1 + 4 beta sin).
+    const q1 = 1 - 2 * s1 * s1;
+    const q2 = 1 - 2 * s2 * s2;
+    const unit = a1 * (s1 - beta * q1) + a2 * (s2 - beta * q2) + a3 * s3;
+    pos[o + 1] = f * unit;
+    const d1 = a1 * c1 * (1 + 4 * beta * s1);
+    const d2 = a2 * c2 * (1 + 4 * beta * s2);
+    const d3 = a3 * c3;
+    // The amplitude changes with the depth too: (dη/df) f' + (dη/dβ) β', along the depth gradient.
+    const along = (unit * this.sDf - f * (a1 * q1 + a2 * q2) * this.sDbeta) * perDepth;
+    const hx = f * (d1 * k1x + d2 * k2x + d3 * k3x) + along * depthX;
+    const hz = f * (d1 * k1z + d2 * k2z + d3 * k3z) + along * depthZ;
     const inv = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
-    nrm[i] = -hx * inv;
-    nrm[i + 1] = inv;
-    nrm[i + 2] = -hz * inv;
+    nrm[o] = -hx * inv;
+    nrm[o + 1] = inv;
+    nrm[o + 2] = -hz * inv;
+  }
+
+  /**
+   * Shoal state for x = depth / breaking depth: amplitude factor `sF` and
+   * crest sharpening `sBeta`, with their derivatives by x.
+   */
+  private shoalAt(x: number): void {
+    if (x >= SHOAL_FAR) {
+      this.sF = 1;
+      this.sBeta = 0;
+      this.sDf = 0;
+      this.sDbeta = 0;
+      return;
+    }
+    if (!(x > 0)) {
+      // Dry (or NaN): no wave at all.
+      this.sF = 0;
+      this.sBeta = SHOAL_PEAK;
+      this.sDf = x === 0 ? 1 : 0;
+      this.sDbeta = 0;
+      return;
+    }
+    let shoaling = 1;
+    let slope = 0;
+    if (x > 1) {
+      const u = (x - 1) / (SHOAL_FAR - 1);
+      shoaling = 1 - u * u * (3 - 2 * u);
+      slope = (-6 * u * (1 - u)) / (SHOAL_FAR - 1);
+    }
+    const piled = 1 + SHOAL_GAIN * shoaling;
+    if (x < piled) {
+      // Breaking: the amplitude follows the depth down to the waterline.
+      this.sF = x;
+      this.sDf = 1;
+    } else {
+      this.sF = piled;
+      this.sDf = SHOAL_GAIN * slope;
+    }
+    this.sBeta = SHOAL_PEAK * shoaling;
+    this.sDbeta = SHOAL_PEAK * slope;
+  }
+
+  // Shallowest depth within `reach` of every node: a square minimum filter,
+  // one axis at a time.
+  private buildShoal(b: Bathymetry): Float32Array {
+    const { cols, rows, depth } = b;
+    const half = Math.max(1, Math.ceil(this.reach / b.cell - 1e-6));
+    const tmp = new Float32Array(depth.length);
+    for (let j = 0; j < rows; j++) {
+      const row = j * cols;
+      for (let i = 0; i < cols; i++) {
+        let m = depth[row + i];
+        const i1 = Math.min(cols - 1, i + half);
+        for (let n = Math.max(0, i - half); n <= i1 && m > 0; n++) {
+          const v = depth[row + n];
+          if (v < m) {
+            m = v;
+          }
+        }
+        tmp[row + i] = m > 0 ? m : 0;
+      }
+    }
+    const out = new Float32Array(depth.length);
+    for (let j = 0; j < rows; j++) {
+      const j0 = Math.max(0, j - half);
+      const j1 = Math.min(rows - 1, j + half);
+      for (let i = 0; i < cols; i++) {
+        let m = tmp[j * cols + i];
+        for (let n = j0; n <= j1 && m > 0; n++) {
+          const v = tmp[n * cols + i];
+          if (v < m) {
+            m = v;
+          }
+        }
+        out[j * cols + i] = m;
+      }
+    }
+    this.shoal = out;
+    return out;
   }
 }

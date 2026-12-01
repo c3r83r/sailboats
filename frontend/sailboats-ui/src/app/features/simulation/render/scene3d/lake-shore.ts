@@ -12,6 +12,18 @@ const SAND = new THREE.Color('#d8c68f');
 const GRASS = new THREE.Color('#6f9350');
 
 /**
+ * Water depth (scene units) over the bank `outside` world units beyond the
+ * lake rectangle: the sand toe at the edge, dry from where the first slope
+ * crosses the waterline. The waves use it to die out on the bank instead of
+ * washing over it.
+ */
+export function bankDepth(outside: number): number {
+  const d = Math.max(0, outside);
+  const rise = (RING_HEIGHTS[1] - RING_HEIGHTS[0]) / (RING_OFFSETS[1] - RING_OFFSETS[0]);
+  return Math.max(0, -RING_HEIGHTS[0] - rise * d);
+}
+
+/**
  * The visible boundary of the playable area: a sloped shore ringing the whole
  * lake, so it reads as a real lake instead of a glass box. Rebuilt whenever the
  * lake size changes (switching between a small and a large lake).

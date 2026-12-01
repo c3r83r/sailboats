@@ -4,12 +4,66 @@ import {
   HOUSES_BY_SIZE,
   HOUSE_MAX_HEIGHT,
   HOUSE_MIN_HEIGHT,
+  ROOF_OVERHANG,
+  STOREY_HEIGHT,
+  TownLayout,
   buildTownLayout,
   buildTownLayouts,
   houseCorners,
   mulberry32,
   seedToUint32,
 } from './town-layout';
+
+/** A board rider stands this tall (world units; one unit is about 5 m). */
+const RIDER_HEIGHT = 0.39;
+
+/** Separating-axis test of two convex quads given as corner lists (x0, y0, x1, y1, ...). */
+function quadsOverlap(a: number[], b: number[]): boolean {
+  for (const poly of [a, b]) {
+    for (let k = 0; k < 8; k += 2) {
+      const nx = -(poly[(k + 3) % 8] - poly[k + 1]);
+      const ny = poly[(k + 2) % 8] - poly[k];
+      const pa = [0, 2, 4, 6].map((m) => a[m] * nx + a[m + 1] * ny);
+      const pb = [0, 2, 4, 6].map((m) => b[m] * nx + b[m + 1] * ny);
+      if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Points along the outline of a quad (corner list), `perEdge` per side. */
+function outline(corners: number[], perEdge = 6): [number, number][] {
+  const pts: [number, number][] = [];
+  for (let k = 0; k < 8; k += 2) {
+    const x1 = corners[(k + 2) % 8];
+    const y1 = corners[(k + 3) % 8];
+    for (let s = 0; s < perEdge; s++) {
+      pts.push([corners[k] + ((x1 - corners[k]) * s) / perEdge, corners[k + 1] + ((y1 - corners[k + 1]) * s) / perEdge]);
+    }
+  }
+  return pts;
+}
+
+/** Every roof (eaves included) and the plaza stand on dry land, and no two roofs touch. */
+function expectBuiltOnDryLand(layout: TownLayout, field: TerrainField): void {
+  const eaves = layout.houses.map((h) => houseCorners(h, ROOF_OVERHANG));
+  for (let a = 0; a < eaves.length; a++) {
+    for (const [x, y] of outline(eaves[a])) {
+      expect(field.heightAt(x, y)).toBeGreaterThan(HOUSE_MIN_HEIGHT);
+    }
+    for (let b = a + 1; b < eaves.length; b++) {
+      expect(quadsOverlap(eaves[a], eaves[b])).toBe(false);
+    }
+  }
+  for (let k = 0; k < 16; k++) {
+    const ang = (k * Math.PI) / 8;
+    const x = layout.plazaX + Math.cos(ang) * layout.plazaRadius;
+    const y = layout.plazaY + Math.sin(ang) * layout.plazaRadius;
+    expect(field.heightAt(x, y)).toBeGreaterThan(HOUSE_MIN_HEIGHT);
+  }
+}
 
 describe('town layout', () => {
   const field = TerrainField.fromGrid(syntheticGrid(30, 20, 0.25, [{ cx: 15, cy: 10, radius: 6 }])) as TerrainField;
@@ -59,15 +113,64 @@ describe('town layout', () => {
     }
   });
 
-  it('keeps houses from overlapping each other', () => {
-    const layout = buildTownLayout(syntheticPort({ seed: 99 }), field);
-    const hs = layout.houses;
-    for (let a = 0; a < hs.length; a++) {
-      for (let b = a + 1; b < hs.length; b++) {
-        const minCentreGap = (Math.min(hs[a].width, hs[a].length) + Math.min(hs[b].width, hs[b].length)) / 2;
-        expect(Math.hypot(hs[a].x - hs[b].x, hs[a].y - hs[b].y)).toBeGreaterThan(minCentreGap * 0.99);
+  it('builds to the world scale: cottages tower over a board rider, town houses have a second floor', () => {
+    let cottages = 0;
+    let townHouses = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      for (const size of [1, 2, 3] as const) {
+        const layout = buildTownLayout(syntheticPort({ seed, size }), field);
+        for (const h of layout.houses) {
+          // 6-8 m long, 4-5 m wide (there is room for full-size houses on this island).
+          expect(h.length).toBeGreaterThanOrEqual(1.2);
+          expect(h.length).toBeLessThanOrEqual(1.6);
+          expect(h.width).toBeGreaterThanOrEqual(0.85);
+          expect(h.width).toBeLessThanOrEqual(1.05);
+          const ridge = h.wallHeight + h.roofHeight;
+          if (h.storeys === 1) {
+            cottages++;
+            expect(ridge).toBeGreaterThanOrEqual(0.85); // the ridge about a unit up
+            expect(ridge).toBeLessThanOrEqual(1.15);
+          } else {
+            townHouses++;
+            expect(size).toBeGreaterThan(1); // hamlets are all cottages
+            expect(h.wallHeight).toBeGreaterThanOrEqual(0.52 + STOREY_HEIGHT);
+            expect(ridge).toBeGreaterThanOrEqual(1.35);
+          }
+          expect(ridge).toBeGreaterThan(RIDER_HEIGHT * 2);
+          expect(Math.min(h.length, h.width)).toBeGreaterThan(RIDER_HEIGHT * 2);
+        }
       }
     }
+    expect(cottages).toBeGreaterThan(100);
+    expect(townHouses).toBeGreaterThan(5);
+  });
+
+  it('keeps every roof over dry land and clear of the other roofs', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      for (const size of [1, 2, 3] as const) {
+        expectBuiltOnDryLand(buildTownLayout(syntheticPort({ seed, size }), field), field);
+      }
+    }
+  });
+
+  it('gives a small islet smaller cottages rather than no houses at all', () => {
+    const islet = TerrainField.fromGrid(syntheticGrid(30, 20, 0.25, [{ cx: 15, cy: 10, radius: 2 }])) as TerrainField;
+    let smaller = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      for (const size of [1, 2, 3] as const) {
+        const layout = buildTownLayout(syntheticPort({ seed, size, landX: 16.1, landY: 10, x: 18.2, y: 10 }), islet);
+        expect(layout.houses.length).toBeGreaterThanOrEqual(1);
+        expect(layout.plazaRadius).toBeLessThanOrEqual(0.7);
+        expectBuiltOnDryLand(layout, islet);
+        for (const h of layout.houses) {
+          expect(h.length).toBeGreaterThanOrEqual(1.2 * 0.66 - 1e-9); // a fishing hut at the smallest
+          if (h.length < 1.2) {
+            smaller++;
+          }
+        }
+      }
+    }
+    expect(smaller).toBeGreaterThan(0);
   });
 
   it('runs a pier from the shore out to the quay', () => {

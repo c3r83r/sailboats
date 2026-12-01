@@ -17,7 +17,8 @@ describe('lagoon water', () => {
     const atRim = lagoonWeight(4.9, 5, 0.02);
     expect(atRim).toBeGreaterThan(0);
     expect(atRim).toBeLessThan(0.2);
-    const deeper = lagoonWeight(1, 5, 0.06);
+    expect(lagoonWeight(1, 5, 0.06)).toBe(1); // the middle of the basin is still lagoon
+    const deeper = lagoonWeight(1, 5, 0.078);
     expect(deeper).toBeGreaterThan(0);
     expect(deeper).toBeLessThan(1);
   });
@@ -26,7 +27,7 @@ describe('lagoon water', () => {
     const shallow: Rgb = [0, 0, 0];
     const deep: Rgb = [0, 0, 0];
     lagoonWaterRgb(0.008, 0.5, shallow);
-    lagoonWaterRgb(0.045, 0.5, deep);
+    lagoonWaterRgb(0.06, 0.5, deep);
     for (const c of [shallow, deep]) {
       expect(c[1]).toBeGreaterThan(c[0]); // turquoise: green over red
       expect(c[2]).toBeGreaterThan(c[0]);

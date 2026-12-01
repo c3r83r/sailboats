@@ -18,16 +18,18 @@ const SHADOW_NEAR = 0.3;
 const SHADOW_FAR = 0.65;
 /**
  * Lagoons: water shallower than this (height units) inside a lagoon's circle is
- * drawn as knee-deep turquoise over sand; the tint fades out between
- * LAGOON_FADE_DEPTH and LAGOON_MAX_DEPTH and over the last LAGOON_EDGE of the radius.
+ * drawn as clear turquoise over sand; the tint fades out between
+ * LAGOON_FADE_DEPTH and LAGOON_MAX_DEPTH and over the last LAGOON_EDGE of the
+ * radius. The server carves the basin from -0.026 at the rim to -0.060 in the
+ * middle behind a bar at -0.016 (the same limit as the 3D view's lagoon-zones).
  */
-export const LAGOON_MAX_DEPTH = 0.07;
-const LAGOON_FADE_DEPTH = 0.05;
-/** Depth (height units) where the lagoon colour reaches its deepest turquoise. */
-const LAGOON_FULL_DEPTH = 0.045;
+export const LAGOON_MAX_DEPTH = 0.085;
+const LAGOON_FADE_DEPTH = 0.07;
+/** Depth (height units) where the lagoon colour reaches its deepest turquoise: the middle of the basin. */
+const LAGOON_FULL_DEPTH = 0.062;
 const LAGOON_EDGE = 0.2;
 const LAGOON_SHALLOW: Rgb = hexRgb('#a8e6d2'); // sand seen through a hand's depth of water
-const LAGOON_DEEP: Rgb = hexRgb('#3cbcc4'); // knee- to waist-deep turquoise
+const LAGOON_DEEP: Rgb = hexRgb('#34b4c0'); // waist-deep turquoise
 
 /**
  * How strongly a water point at `dist` from a lagoon's centre (radius
