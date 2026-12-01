@@ -34,10 +34,13 @@ final class TerrainGenerator {
     private static final double LAND_PEAK = 0.72;
     private static final double BEACH_FLOOR = 0.2;
     // Lagoon floor and the sand bar around it (heights below sea level; a rider
-    // stands everywhere, see LakeWorld.BOARD_STAND_DEPTH = -0.08).
-    private static final float BAR_DEPTH = -0.008f;
-    private static final double FLOOR_SHALLOW = 0.014;
-    private static final double FLOOR_DEEP = 0.045;
+    // stands everywhere, see LakeWorld.BOARD_STAND_DEPTH = -0.08). Deep enough
+    // that the sand stays under water in a chop: waist-deep on the bar (~0.7 m),
+    // chest-deep in the middle (~1.7 m at 5 m per world unit). The client keys
+    // its lagoon water on these (lagoon-zones.ts LAGOON_MAX_DEPTH).
+    private static final float BAR_DEPTH = -0.016f;
+    private static final double FLOOR_SHALLOW = 0.026;
+    private static final double FLOOR_DEEP = 0.060;
     private static final double SPIT_HEIGHT = 0.014;
     // One big lagoon per lake: radius = LAGOON_RADIUS * (width / 28)^0.7 world
     // units (about 3 on a small lake, 16 on a large one); inlets at least this
@@ -308,6 +311,9 @@ final class TerrainGenerator {
                 } else {
                     double floor = -(FLOOR_SHALLOW + (FLOOR_DEEP - FLOOR_SHALLOW) * (1 - rr)
                         * (0.75 + 0.25 * noise.fbm(x * 0.6 + 3.1, y * 0.6, 2, 2.0, 0.5)));
+                    // The floor shelves up onto the bar instead of ending in a step.
+                    double shelf = smoothstep(0.62, 0.8, rr);
+                    floor += (BAR_DEPTH - floor) * shelf;
                     h[n] = (float) Math.max(h[n], Math.min(BAR_DEPTH, floor));
                 }
                 shoal[n] = true;
