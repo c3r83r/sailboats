@@ -1,29 +1,33 @@
 server:
   port: 8083
+  # Trust X-Forwarded-* from the Caddy edge (private network) so the client IP,
+  # scheme and same-origin checks reflect the real browser request.
+  forward-headers-strategy: native
+  shutdown: graceful
 
 spring:
   application:
     name: simulation-service
-  datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/sailboats_simulation}
-    username: ${SPRING_DATASOURCE_USERNAME:sailboats}
-    password: ${SPRING_DATASOURCE_PASSWORD:sailboats}
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    open-in-view: false
-  liquibase:
-    change-log: classpath:db/changelog/db.changelog-master.yaml
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
 
 app:
   cors:
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:*}
+    # Comma-separated browser origins allowed to open the WebSocket / call REST.
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:4200}
   jwt:
     # Must match auth-service's APP_JWT_SECRET so tokens validate here.
     secret: ${APP_JWT_SECRET:dev-only-insecure-secret-change-me-please-0123456789abcdef}
+  ws:
+    # Max simultaneous WebSocket connections per account (tabs/devices).
+    max-sessions-per-user: ${APP_WS_MAX_SESSIONS_PER_USER:3}
+    # A client whose previous frame is still unsent after this long is dropped.
+    send-stall-timeout-ms: ${APP_WS_SEND_STALL_MS:5000}
+    # Server closes sessions that sent nothing for this long (client heartbeats every 1 s).
+    idle-timeout-ms: ${APP_WS_IDLE_TIMEOUT_MS:120000}
+    max-text-message-bytes: 8192
+  weather:
+    # weather-service base URL (internal network); when unreachable lakes run
+    # on a built-in fair-weather fallback.
+    url: ${APP_WEATHER_URL:http://localhost:8085}
+    enabled: ${APP_WEATHER_ENABLED:true}

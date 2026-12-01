@@ -1,4 +1,4 @@
-package com.sailboats.simulation.domain;
+package com.sailboats.simulation.model;
 
 /**
  * The three akwen sizes. World size is the side length of the square lake in
