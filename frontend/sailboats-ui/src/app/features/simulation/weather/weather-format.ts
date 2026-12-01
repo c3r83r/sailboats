@@ -1,5 +1,6 @@
 // Presentation helpers for weather: labels, icons, units. No Angular, no three.js.
 import { WeatherPace, WeatherRegime, WeatherSettings } from '../../../store/simulation/simulation.models';
+import { daysToFullMoon, moonPhaseLabel } from '../render/moon';
 
 /**
  * The physics runs on "game knots" (a fair breeze is ~6, a gale ~13). The HUD
@@ -131,4 +132,25 @@ export function windFromName(windDirection: number): string {
   const bearing = (from + 90) % 360;
   const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   return names[Math.round(bearing / 22.5) % 16];
+}
+
+/**
+ * Moon line for the HUD, e.g. "🌔 przybywający garb · pełnia za 1,5 dnia"
+ * (half-day steps; just the name while the moon is full).
+ */
+export function moonPhaseText(phase: number): string {
+  const { name, icon } = moonPhaseLabel(phase);
+  if (name === 'pełnia') {
+    return `${icon} ${name}`;
+  }
+  return `${icon} ${name} · pełnia za ${daysText(daysToFullMoon(phase))}`;
+}
+
+/** "1 dzień", "3 dni", "1,5 dnia" (Polish, rounded to half a day). */
+export function daysText(days: number): string {
+  const d = Math.round(Math.max(0, days) * 2) / 2;
+  if (d % 1 !== 0) {
+    return `${String(d).replace('.', ',')} dnia`;
+  }
+  return d === 1 ? '1 dzień' : `${d} dni`;
 }

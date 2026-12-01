@@ -31,6 +31,7 @@ import { TownLayout, buildTownLayouts } from '../../render/town-layout';
 import { TerrainRaster } from '../../render/world2d/terrain-raster';
 import { Weather2D } from '../../render/world2d/weather-2d';
 import { computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
+import { applyNightSky } from '../../render/night-sky';
 import {
   WorldView2D,
   drawChannelMarkLights,
@@ -442,6 +443,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     this.phase += dt * 2.4;
     this.frameDt = dt;
     computeEnvironment(this.weather, this.env);
+    applyNightSky(this.env, this.weather, this.map?.seed ?? 0);
     if (this.cssWidth > 0) {
       this.weather2d.update(dt, Date.now(), this.lightning, this.updateView(this.getLakeRect(this.cssWidth, this.cssHeight)));
     }
@@ -869,6 +871,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     // 1. The world: water, land, man-made features, wind, wakes, boats.
     this.drawTerrainLayer(ctx, view, 'water');
     this.drawWater(ctx, lake);
+    const focus = this.playerFocus();
+    this.weather2d.drawMoonGlint(ctx, view, env, focus.x, focus.y, this.quality);
     this.drawLand(ctx, view);
     const map = this.map;
     if (map) {
@@ -899,7 +903,6 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     const wind = windVector(this.windDirection);
     this.weather2d.drawCloudShadows(ctx, view, this.weather, cloudAge, env);
     this.weather2d.drawRain(ctx, view, this.weather, cloudAge, env, wind.x, wind.y, this.quality, this.frameDt);
-    const focus = this.playerFocus();
     this.weather2d.drawFogVeil(ctx, view, focus.x, focus.y, env);
     this.weather2d.drawTint(ctx, view, env);
 

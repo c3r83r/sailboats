@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { smoothstep } from '../weather-visuals';
 import { AtmosphereSky } from './atmosphere-sky';
+import { NightSkyLayer } from './night-sky-layer';
 import { setSrgb } from './three-color';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
 import { FOG_NEAR_FRACTION, FrameContext, HORIZON_COLOR, SceneModule, SKY_TOP_COLOR, VIEW_RADIUS } from './scene-types';
@@ -8,9 +9,15 @@ import { FOG_NEAR_FRACTION, FrameContext, HORIZON_COLOR, SceneModule, SKY_TOP_CO
 const SKY_RADIUS = 200;
 const SUN_DISTANCE = 170;
 const SUN_SIZE = 16;
-const STAR_COUNT = 600;
-const STAR_RADIUS = 185;
 const LIGHT_DISTANCE = 100;
+/** Moonlight at full strength (environment `moonlight` = 1): a weak cool key light and an ambient lift. */
+const MOON_COLOR = new THREE.Color(0.62, 0.72, 0.95);
+const MOON_LIGHT = 0.42;
+const MOON_AMBIENT = 0.14;
+const PBR_MOON_LIGHT = 0.75;
+const PBR_MOON_AMBIENT = 0.1;
+/** The lowest a light stands (rad): it never lights the scene from below. */
+const MIN_LIGHT_ELEVATION = 0.12;
 /** PBR levels get their ambient from the environment map: dim the hemisphere fill. */
 const PBR_AMBIENT = 0.2;
 const PBR_SUN = 1.7;
@@ -24,11 +31,13 @@ const SHADOW_NORMAL_BIAS = 0.035;
 /**
  * Sky, sun, fog and the scene's lights, driven by the frame's {@link Environment}
  * (time of day + weather): a gradient dome (blue day, warm dusk, grey overcast,
- * dark night with stars on high quality), a sun disc that crosses the sky from
- * east to west, a hemisphere fill and a directional sun whose colour and
- * strength follow the hour and the cloud cover, and a linear fog closing in
- * with the visibility. Everything else in the scene is lit by these two lights,
- * so terrain, towns and boats follow the weather automatically.
+ * dark night), a sun disc that crosses the sky from east to west, the moon and
+ * the stars ({@link NightSkyLayer}), a hemisphere fill and a directional sun
+ * whose colour and strength follow the hour and the cloud cover, a weak cool
+ * moonlight, and a linear fog closing in with the visibility. Everything else
+ * in the scene is lit by these lights, so terrain, towns and boats follow the
+ * weather automatically; the moonlight's specular also draws a silver moon
+ * path on the shaded (medium/high) water.
  *
  * On the medium/high quality levels an {@link AtmosphereSky} (atmospheric
  * scattering + environment map) shows through: the gradient dome then becomes
@@ -41,14 +50,14 @@ export class SkyDome implements SceneModule {
   private readonly mat: THREE.ShaderMaterial;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
+  /** Moonlight (never casts shadows); at deep night the shadow-casting `sun` light takes it over. */
+  private readonly moon: THREE.DirectionalLight;
   private readonly fog: THREE.Fog;
   private readonly background: THREE.Color;
   private readonly sunSprite: THREE.Sprite;
   private readonly sunTex: THREE.CanvasTexture;
   private readonly sunMat: THREE.SpriteMaterial;
-  private readonly stars: THREE.Points;
-  private readonly starGeo: THREE.BufferGeometry;
-  private readonly starMat: THREE.PointsMaterial;
+  private readonly night: NightSkyLayer;
   private readonly topUniform: THREE.Color;
   private readonly horizonUniform: THREE.Color;
   private readonly opacityUniform = { value: 1 };
@@ -76,6 +85,10 @@ export class SkyDome implements SceneModule {
     this.sun.shadow.normalBias = SHADOW_NORMAL_BIAS;
     scene.add(this.sun);
     scene.add(this.sun.target); // the light (and its shadow box) follows the player
+    // Always in the scene (intensity 0 by day): toggling a light would recompile every material.
+    this.moon = new THREE.DirectionalLight(MOON_COLOR, 0);
+    scene.add(this.moon);
+    scene.add(this.moon.target);
 
     this.topUniform = new THREE.Color(SKY_TOP_COLOR);
     this.horizonUniform = horizon.clone();
@@ -132,38 +145,7 @@ export class SkyDome implements SceneModule {
     this.sunSprite.frustumCulled = false;
     scene.add(this.sunSprite);
 
-    // Stars on the upper hemisphere (shown at night on high quality).
-    const starPos = new Float32Array(STAR_COUNT * 3);
-    let s = 0x1234567;
-    const rand = () => {
-      s ^= s << 13;
-      s ^= s >>> 17;
-      s ^= s << 5;
-      return ((s >>> 0) % 100000) / 100000;
-    };
-    for (let i = 0; i < STAR_COUNT; i++) {
-      const az = rand() * Math.PI * 2;
-      const el = Math.asin(0.08 + 0.92 * rand());
-      starPos[i * 3] = Math.cos(az) * Math.cos(el) * STAR_RADIUS;
-      starPos[i * 3 + 1] = Math.sin(el) * STAR_RADIUS;
-      starPos[i * 3 + 2] = Math.sin(az) * Math.cos(el) * STAR_RADIUS;
-    }
-    this.starGeo = new THREE.BufferGeometry();
-    this.starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    this.starMat = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 1.6,
-      sizeAttenuation: false,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      fog: false,
-    });
-    this.stars = new THREE.Points(this.starGeo, this.starMat);
-    this.stars.frustumCulled = false;
-    this.stars.visible = false;
-    this.stars.renderOrder = -1;
-    scene.add(this.stars);
+    this.night = new NightSkyLayer(scene);
   }
 
   /** Renderer used to bake the environment map on the PBR levels. */
@@ -174,6 +156,7 @@ export class SkyDome implements SceneModule {
 
   setQuality(profile: QualityProfile): void {
     this.profile = profile;
+    this.night.setQuality(profile);
     if (profile.pbr && !this.atmosphere) {
       this.atmosphere = new AtmosphereSky(this.scene, this.geo, this.mat);
       this.atmosphere.setRenderer(this.renderer);
@@ -214,9 +197,8 @@ export class SkyDome implements SceneModule {
   update(frame: FrameContext): void {
     const env = frame.env;
     const { focusX, focusY } = frame;
-    // Keep the dome (and stars) centred on the player so the horizon never drifts.
+    // Keep the dome centred on the player so the horizon never drifts.
     this.sky.position.set(focusX, 0, focusY);
-    this.stars.position.set(focusX, 0, focusY);
 
     // In thick fog the whole sky turns to the fog colour (no seam at the horizon).
     const fogAmount = smoothstep(0.1, 0.8, env.fog);
@@ -236,21 +218,29 @@ export class SkyDome implements SceneModule {
     setSrgb(this.hemi.color, env.skyLight);
     setSrgb(this.hemi.groundColor, env.groundLight);
     const pbr = this.profile.pbr;
-    this.hemi.intensity = env.ambientIntensity * (pbr ? PBR_AMBIENT : 1);
-    setSrgb(this.sun.color, env.sunColor);
-    this.sun.intensity = env.sunIntensity * (pbr ? PBR_SUN : 1);
+    const moonlight = env.moonlight;
+    // Moonlit nights: a cooler, brighter fill.
+    this.hemi.color.lerp(MOON_COLOR, 0.5 * moonlight);
+    this.hemi.intensity = env.ambientIntensity * (pbr ? PBR_AMBIENT : 1) + moonlight * (pbr ? PBR_MOON_AMBIENT : MOON_AMBIENT);
     const el = env.sun.elevation;
     const az = env.sun.azimuth;
-    // Direction toward the sun: world (x, y) is scene (x, z). Keep the light a
-    // little above the horizon so it never lights the scene from below.
-    const lightEl = Math.max(0.12, el);
-    this.sun.target.position.set(focusX, 0, focusY);
-    this.sun.position.set(
-      focusX + Math.cos(az) * Math.cos(lightEl) * LIGHT_DISTANCE,
-      Math.sin(lightEl) * LIGHT_DISTANCE,
-      focusY + Math.sin(az) * Math.cos(lightEl) * LIGHT_DISTANCE,
-    );
-    this.sun.target.updateMatrixWorld();
+    const moonIntensity = moonlight * (pbr ? PBR_MOON_LIGHT : MOON_LIGHT);
+    // Once the sun is down (its light is exactly zero below -0.03 rad) the
+    // shadow-casting key light swings over to the moon and takes its light over
+    // gradually: moon shadows on medium/high at no extra cost, and the sum of
+    // the two lights never jumps.
+    const handover = env.sunIntensity > 0 ? 0 : smoothstep(-0.03, -0.12, el);
+    if (handover > 0) {
+      this.sun.color.copy(MOON_COLOR);
+      this.sun.intensity = moonIntensity * handover;
+      this.placeLight(this.sun, env.moon.elevation, env.moon.azimuth, focusX, focusY);
+    } else {
+      setSrgb(this.sun.color, env.sunColor);
+      this.sun.intensity = env.sunIntensity * (pbr ? PBR_SUN : 1);
+      this.placeLight(this.sun, el, az, focusX, focusY);
+    }
+    this.moon.intensity = moonIntensity * (1 - handover);
+    this.placeLight(this.moon, env.moon.elevation, env.moon.azimuth, focusX, focusY);
 
     if (this.atmosphere) {
       // The gradient dome only shows through for overcast, fog and night.
@@ -275,25 +265,36 @@ export class SkyDome implements SceneModule {
       this.sunMat.opacity = sunVisible * (this.atmosphere ? 0.55 : 1);
     }
 
-    // Stars: night, clear sky, high quality only.
-    const starAlpha = frame.quality === 'high' ? (1 - env.daylight) * (1 - env.overcast) * (1 - fogAmount) : 0;
-    this.stars.visible = starAlpha > 0.02;
-    this.starMat.opacity = starAlpha * 0.9;
+    // Moon and stars.
+    this.night.update(env, frame.camera, focusX, focusY, frame.t, this.renderer?.getPixelRatio() ?? 1);
   }
 
   dispose(): void {
     this.atmosphere?.dispose();
     this.atmosphere = null;
     this.sun.shadow.map?.dispose();
-    this.scene.remove(this.sky, this.hemi, this.sun, this.sun.target, this.sunSprite, this.stars);
+    this.night.dispose();
+    this.scene.remove(this.sky, this.hemi, this.sun, this.sun.target, this.moon, this.moon.target, this.sunSprite);
     this.geo.dispose();
     this.mat.dispose();
     this.hemi.dispose();
     this.sun.dispose();
+    this.moon.dispose();
     this.sunMat.dispose();
     this.sunTex.dispose();
-    this.starGeo.dispose();
-    this.starMat.dispose();
+  }
+
+  // Points a directional light at the player from (elevation, azimuth), kept a
+  // little above the horizon. World (x, y) is scene (x, z).
+  private placeLight(light: THREE.DirectionalLight, el: number, az: number, focusX: number, focusY: number): void {
+    const lightEl = Math.max(MIN_LIGHT_ELEVATION, el);
+    light.target.position.set(focusX, 0, focusY);
+    light.position.set(
+      focusX + Math.cos(az) * Math.cos(lightEl) * LIGHT_DISTANCE,
+      Math.sin(lightEl) * LIGHT_DISTANCE,
+      focusY + Math.sin(az) * Math.cos(lightEl) * LIGHT_DISTANCE,
+    );
+    light.target.updateMatrixWorld();
   }
 }
 

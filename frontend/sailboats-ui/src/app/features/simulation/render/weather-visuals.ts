@@ -109,6 +109,16 @@ export interface Environment {
   tint2D: Rgb;
   /** 2D: strength of the fog veil 0..1 around the clear circle. */
   fogVeil: number;
+
+  // Night sky, filled by `applyNightSky` (night-sky.ts) after computeEnvironment.
+  /** Moon position (same convention as `sun`). */
+  moon: SunPosition;
+  /** Moon phase 0..1 (0 = new, 0.5 = full). */
+  moonPhase: number;
+  /** Moonlight strength 0..1: zero by day, at new moon, below the horizon; less under cloud. */
+  moonlight: number;
+  /** Star field visibility 0..1 (night, clear sky, dimmer under a bright moon). */
+  stars: number;
 }
 
 export function createEnvironment(): Environment {
@@ -139,6 +149,10 @@ export function createEnvironment(): Environment {
     waterTint: [1, 1, 1],
     tint2D: [1, 1, 1],
     fogVeil: 0,
+    moon: { elevation: -1, azimuth: 0 },
+    moonPhase: 0,
+    moonlight: 0,
+    stars: 0,
   };
 }
 

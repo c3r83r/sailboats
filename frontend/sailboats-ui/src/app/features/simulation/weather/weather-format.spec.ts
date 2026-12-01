@@ -1,4 +1,4 @@
-import { beaufort, clock, displayKnots, pressureTendency, settingsLabel, windFromName } from './weather-format';
+import { beaufort, clock, daysText, displayKnots, moonPhaseText, pressureTendency, settingsLabel, windFromName } from './weather-format';
 
 describe('weather format', () => {
   it('maps knots to the Beaufort scale', () => {
@@ -39,5 +39,22 @@ describe('weather format', () => {
     expect(settingsLabel({ mode: 'fixed', regime: 'thunderstorm' })).toContain('burza');
     expect(settingsLabel({ mode: 'dynamic', pace: 'very_dynamic' })).toContain('bardzo dynamiczna');
     expect(settingsLabel(undefined)).toBe('');
+  });
+
+  it('describes the moon phase with a countdown to the full moon', () => {
+    expect(moonPhaseText(0.32)).toBe('🌔 przybywający garb · pełnia za 1,5 dnia');
+    expect(moonPhaseText(0.5)).toBe('🌕 pełnia');
+    expect(moonPhaseText(0.47)).toBe('🌕 pełnia');
+    expect(moonPhaseText(0)).toBe('🌑 nów · pełnia za 4 dni');
+    expect(moonPhaseText(0.75)).toBe('🌗 ostatnia kwadra · pełnia za 6 dni');
+    expect(moonPhaseText(0.375)).toBe('🌔 przybywający garb · pełnia za 1 dzień');
+  });
+
+  it('counts days in Polish, to half a day', () => {
+    expect(daysText(1)).toBe('1 dzień');
+    expect(daysText(3)).toBe('3 dni');
+    expect(daysText(1.5)).toBe('1,5 dnia');
+    expect(daysText(0.3)).toBe('0,5 dnia');
+    expect(daysText(7.9)).toBe('8 dni');
   });
 });

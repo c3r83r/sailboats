@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { WeatherState } from '../../../../store/simulation/simulation.models';
+import { MOON_CYCLE_DAYS, moonPhase } from '../../render/moon';
 import { WeatherPanelComponent } from './weather-panel.component';
 
 function weather(pressureTrend: number): WeatherState {
@@ -56,5 +57,31 @@ describe('WeatherPanelComponent barometer', () => {
     const row = barometer(-1.5);
     expect(row.classList.contains('falling')).toBe(false);
     expect(row.textContent).toContain('stałe');
+  });
+});
+
+describe('WeatherPanelComponent moon', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [WeatherPanelComponent] }));
+
+  function moonLine(seed: number | null, gameMinutes: number): HTMLElement | null {
+    const fixture = TestBed.createComponent(WeatherPanelComponent);
+    fixture.componentInstance.weather = { ...weather(0), gameMinutes };
+    fixture.componentInstance.seed = seed;
+    fixture.detectChanges();
+    return fixture.nativeElement.querySelector('.wx-moon');
+  }
+
+  it('shows the phase of the lake moon next to the clock', () => {
+    // Pick the game minute at which the lake (seed 7) shows a waxing gibbous, phase 0.32.
+    const cycle = MOON_CYCLE_DAYS * 24 * 60;
+    const minutes = ((((0.32 - moonPhase(0, 7)) % 1) + 1) % 1) * cycle;
+    const line = moonLine(7, minutes);
+    expect(line?.textContent?.trim()).toBe('🌔 przybywający garb · pełnia za 1,5 dnia');
+    // Four game days later the moon has waned past full.
+    expect(moonLine(7, minutes + 4 * 24 * 60)?.textContent).toContain('ubywający sierp');
+  });
+
+  it('waits for the lake before naming the moon', () => {
+    expect(moonLine(null, 600)).toBeNull();
   });
 });

@@ -234,7 +234,8 @@
           [weather]="weather$ | async"
           [forecast]="forecast$ | async"
           [localWindKnots]="playerWindKnots"
-          [localWindDir]="playerWindDir">
+          [localWindDir]="playerWindDir"
+          [seed]="(worldMap$ | async)?.seed ?? null">
         </app-weather-panel>
       </div>
 

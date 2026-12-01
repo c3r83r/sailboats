@@ -58,6 +58,7 @@ import {
 } from '../../render/sim-render-utils';
 import { RAD2DEG, clamp01, deg2rad, pointOfSailBeta, smoothingFactor } from '../../shared/sim-math';
 import { LightningTracker, computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
+import { applyNightSky } from '../../render/night-sky';
 
 const MAX_FRAME_DT = 0.05; // s — clamp after a hidden tab / long frame
 
@@ -622,6 +623,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       }
     }
     computeEnvironment(this.weather, env, VIEW_RADIUS);
+    applyNightSky(env, this.weather, this.map?.seed ?? 0);
   }
 
   private syncBoats(frame: FrameContext): void {
