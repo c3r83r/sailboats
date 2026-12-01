@@ -108,9 +108,16 @@ jedna duża **laguna**: płytka, płaska zatoka za piaszczystą mierzeją z szer
 dużych lagunach z dwoma), z której zawsze da się wypłynąć. Woda ma tam od ok. 0,7 m nad mierzeją do
 ok. 1,5 m pośrodku (miejscami 1,7 m), więc deski startują w lagunie, a zawodnik zawsze może stanąć. Jachty, szkunery
 i omegi osiadają na mierzei (skuter i deski przechodzą nad nią); szlaki wodne i porty omijają laguny.
-Przy brzegu fala czuje dno: nad płycizną rośnie i stromieje, po czym gaśnie na plaży, zamiast
-zalewać ląd; w lagunie zostaje z niej drobna zmarszczka. Na krawędzi akwenu jednostka ślizga się
-wzdłuż granicy, zamiast się na niej zatrzymywać.
+**Fale** rosną z wiatrem według skali Beauforta. Wysokość fali to wysokość typowa dla rozwiniętego
+morza przy danym średnim wietrze, w porywistym wietrze trochę większa: przy bryzie ok. 15 kn ok. 1,3 m,
+przy wietrze 7°B (ok. 30 kn) ok. 4 m, przy sztormie 8°B (34–40 kn) ok. 5,5 m. Morze nie narasta od razu,
+tylko w ciągu kilku minut po tym, jak wiatr się wzmoże. W 3D fala jest rysowana w skali od ok. 1,3 m
+w górę (sztormowa fala 5,5 m ma 5,5 m od grzbietu do doliny), a w sztormie jest też dłuższa, do ok.
+150 m. Fala zwalnia łodzie, ale nie bez końca: opór rośnie tylko do fali ok. 6 m.
+Przy brzegu fala czuje dno: nad płycizną rośnie i stromieje, a fala wyższa niż pozwala głębokość
+załamuje się i gaśnie na plaży, zamiast zalewać ląd. Na płytszym dużym akwenie sztormowa fala
+zostaje więc niższa niż na głębokich akwenach mega i giga. W lagunie zostaje z niej drobna
+zmarszczka. Na krawędzi akwenu jednostka ślizga się wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 **Mega i giga akweny.** Poza małymi, średnimi i dużymi są dwa ogromne rozmiary: **mega** (ok. 4,2 × 2,4 km,

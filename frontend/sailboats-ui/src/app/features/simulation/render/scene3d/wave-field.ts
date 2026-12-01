@@ -15,13 +15,21 @@ const RIPPLE_AMP = 0.02;
 const RIPPLE_K = 0.7;
 const RIPPLE_W = 0.7;
 
-/** Sea state of the original look (fair weather): 0.32 m waves, 3.13 s period. */
-const REFERENCE_WAVE_HEIGHT = 0.32;
-const REFERENCE_WAVE_PERIOD = 3.13;
-const MIN_HEIGHT_SCALE = 0.5;
-const MAX_HEIGHT_SCALE = 2.3;
-const MIN_LENGTH_SCALE = 0.6;
+/**
+ * Sea state of the base look (a fair-weather breeze, Beaufort 4): 1.33 m
+ * waves of 4.3 s. That is the height the base amplitudes draw crest to trough
+ * (2 x 0.133 units x 5 m per unit), so from it up the sea is drawn to scale -
+ * a gale's 5.5 m sea stands 5.5 m high - and lower seas keep a gentle swell,
+ * shrinking with the square root of their height.
+ */
+const REFERENCE_WAVE_HEIGHT = 1.33;
+const REFERENCE_WAVE_PERIOD = 4.31;
+const MIN_HEIGHT_SCALE = 0.45;
+const MAX_HEIGHT_SCALE = 12;
+const MIN_LENGTH_SCALE = 0.45;
 const MAX_LENGTH_SCALE = 1.3;
+/** The height of the sea already follows the wind: gusts only add this share of their own swing. */
+const GUST_SHARE = 0.35;
 
 /**
  * Breaker rule: a wave cannot be taller than the water is deep. The amplitude
@@ -151,14 +159,15 @@ export class WaveField {
   }
 
   /**
-   * Sea state from the weather: higher waves scale the amplitude (~ sqrt of the
-   * height, capped), a longer period gives longer, slower waves (deep-water
-   * dispersion: ω ∝ √k). Null keeps the fair-weather sea.
+   * Sea state from the weather: the wave height sets the amplitude (to scale
+   * from the fair-weather sea up, gentler below it), a longer period gives
+   * longer, slower waves (deep-water dispersion: ω ∝ √k). Null keeps the
+   * fair-weather sea.
    */
   setSea(waveHeight: number | null | undefined, wavePeriod: number | null | undefined): void {
     const h = waveHeight != null && waveHeight > 0 ? waveHeight : REFERENCE_WAVE_HEIGHT;
     const p = wavePeriod != null && wavePeriod > 0 ? wavePeriod : REFERENCE_WAVE_PERIOD;
-    this.targetHeight = Math.max(MIN_HEIGHT_SCALE, Math.min(MAX_HEIGHT_SCALE, Math.sqrt(h / REFERENCE_WAVE_HEIGHT)));
+    this.targetHeight = seaHeightScale(h);
     this.targetK = Math.max(MIN_LENGTH_SCALE, Math.min(MAX_LENGTH_SCALE, REFERENCE_WAVE_PERIOD / p));
     if (!this.stepping) {
       this.applyTargets();
@@ -279,7 +288,12 @@ export class WaveField {
 
   /** Highest possible crest above the mean surface in open water for the current wind and sea. */
   get amplitude(): number {
-    return (SWELL_AMP + CHOP_AMP) * this.gust * this.heightScale + RIPPLE_AMP * this.heightScale;
+    return (SWELL_AMP + CHOP_AMP) * this.gustFactor * this.heightScale + RIPPLE_AMP * this.heightScale;
+  }
+
+  /** Swell and chop amplitude multiplier from the gusts (around 1). */
+  private get gustFactor(): number {
+    return 1 + GUST_SHARE * (this.gust - 1);
   }
 
   /** Depth (scene units) at which the open-water waves start to break. */
@@ -326,7 +340,7 @@ export class WaveField {
   height(wx: number, wz: number, t: number): number {
     const along = wx * this.dx + wz * this.dz;
     const cross = -wx * this.dz + wz * this.dx;
-    const a = this.gust * this.heightScale;
+    const a = this.gustFactor * this.heightScale;
     const k = this.kScale;
     const s1 = Math.sin(along * SWELL_K * k + this.time1(t));
     const s2 = Math.sin((along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k + this.time2(t));
@@ -351,7 +365,7 @@ export class WaveField {
   sampleInto(wx: number, wz: number, t: number, pos: Float32Array, nrm: Float32Array, i: number): void {
     const dx = this.dx;
     const dz = this.dz;
-    const a = this.gust * this.heightScale;
+    const a = this.gustFactor * this.heightScale;
     const k = this.kScale;
     const along = wx * dx + wz * dz;
     const cross = -wx * dz + wz * dx;
@@ -419,7 +433,7 @@ export class WaveField {
   ): void {
     const dx = this.dx;
     const dz = this.dz;
-    const a = this.gust * this.heightScale;
+    const a = this.gustFactor * this.heightScale;
     const k = this.kScale;
     const a1 = SWELL_AMP * a;
     const a2 = CHOP_AMP * a;
@@ -614,4 +628,15 @@ function ease(k: number, dt: number): number {
 /** Keeps an accumulated phase small (sin / cos are 2 pi periodic). */
 function wrapPhase(p: number): number {
   return p - Math.round(p / TWO_PI) * TWO_PI;
+}
+
+/**
+ * Amplitude multiplier for a sea of `waveHeight` metres: to scale from the
+ * fair-weather sea up (a 5.5 m gale sea is drawn 5.5 m from crest to trough),
+ * with the square root of the height below it, so a calm keeps a gentle swell.
+ */
+export function seaHeightScale(waveHeight: number): number {
+  const h = Number.isFinite(waveHeight) && waveHeight > 0 ? waveHeight : REFERENCE_WAVE_HEIGHT;
+  const scale = h >= REFERENCE_WAVE_HEIGHT ? h / REFERENCE_WAVE_HEIGHT : Math.sqrt(h / REFERENCE_WAVE_HEIGHT);
+  return Math.max(MIN_HEIGHT_SCALE, Math.min(MAX_HEIGHT_SCALE, scale));
 }

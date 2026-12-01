@@ -42,6 +42,44 @@ class WeatherModelTest {
     }
 
     @Test
+    void wavesFollowTheBeaufortScale() {
+        // Probable heights of a well-developed sea (Met Office), in knots as the players see them.
+        assertThat(WeatherModel.beaufortWave(0)).isZero();
+        assertThat(WeatherModel.beaufortWave(9)).isCloseTo(0.6, offset(1e-9)); // force 3
+        assertThat(WeatherModel.beaufortWave(19)).isCloseTo(2.0, offset(1e-9)); // force 5
+        assertThat(WeatherModel.beaufortWave(37)).isCloseTo(5.5, offset(1e-9)); // force 8, gale
+        assertThat(WeatherModel.beaufortWave(40)).isBetween(5.5, 7.0); // 40 kn: big waves
+        assertThat(WeatherModel.beaufortWave(52)).isCloseTo(9.0, offset(1e-9)); // force 10, storm
+        assertThat(WeatherModel.beaufortWave(90)).isCloseTo(14.0, offset(1e-9)); // hurricane: no further
+        // Rising with the wind all the way.
+        for (double kn = 1; kn < 70; kn += 1) {
+            assertThat(WeatherModel.beaufortWave(kn + 1)).isGreaterThan(WeatherModel.beaufortWave(kn));
+        }
+    }
+
+    @Test
+    void aGaleRaisesAHighSeaAndACalmLeavesItFlat() {
+        // Gale (14.5 game knots ~ 36 kn) on one lake, calm on another: run until the sea has built up.
+        double gale = 0;
+        double calm = Double.MAX_VALUE;
+        for (long seed = 1; seed <= 60; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed));
+            for (int m = 0; m <= 240; m += 2) {
+                model.update(at(m));
+                var s = model.latest().state();
+                if ("gale".equals(s.regime()) && m > 60) {
+                    gale = Math.max(gale, s.waveHeight());
+                }
+                if ("calm".equals(s.regime()) && m > 60) {
+                    calm = Math.min(calm, s.waveHeight());
+                }
+            }
+        }
+        assertThat(gale).as("a gale's sea, m").isGreaterThan(4.0);
+        assertThat(calm).as("a calm's sea, m").isLessThan(0.6);
+    }
+
+    @Test
     void timelineIsDeterministicPerSeed() {
         WeatherModel a = new WeatherModel(lake(5));
         WeatherModel b = new WeatherModel(lake(5));
