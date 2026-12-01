@@ -168,10 +168,10 @@ Status (2026-12-01):
 - **W1 backend:** gotowy (`weather-service`, lokalny wiatr, refowanie botów, pioruny, fale).
 - **W0/W3 frontend:** teren z heightmapy, miasteczka, keje, latarnie, boje IALA i szlaki w 2D/3D gotowe.
 - **W1 frontend:** HUD pogody, prognozy i ostrzeżeń gotowy. Wybór pogody przy tworzeniu akwenu gotowy.
-- **W2 (część):**
-  - 2D: cienie chmur, deszcz, mgła, pioruny, pora dnia, światła nocą;
-  - 3D: niebo i słońce wg pory dnia, mgła, fale ze stanu morza, rozbłyski piorunów, poziomy jakości.
-  - Chmury, deszcz i zygzaki piorunów w 3D: moduły napisane, do podpięcia.
+- **W2:** gotowy.
+  - 2D: cienie chmur, deszcz, mgła, pioruny, pora dnia, okna i latarnie nocą.
+  - 3D: niebo i słońce wg pory dnia, chmury (cumulus, congestus, cumulonimbus z kowadłem, warstwy stratus/altostratus/cirrus), deszcz, pioruny, mgła, fale ze stanu morza, okna domków nocą, bandery i żagle na lokalnym wietrze, poziomy jakości.
+  - Pominięte na razie: cienie chmur w 3D, kręgi deszczu na wodzie, szkwały widoczne na wodzie w 2D.
 - **W4 (część):** zakotwiczenie przy kei naprawia kadłub (~4 HP/s), po zatonięciu łódka wraca przy losowym porcie, pioruny uszkadzają łódki.
 
 | Etap | Zakres | Backend | Frontend |

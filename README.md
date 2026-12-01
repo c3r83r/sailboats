@@ -10,6 +10,8 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 | ![Widok 2D](docs/screenshots/game-2d.jpg) | ![Widok 3D](docs/screenshots/game-3d.jpg) |
 | **Nowy akwen: pogoda zmienna lub stała** | **Stała burza: ostrzeżenie, prognoza, refowanie** |
 | ![Tworzenie akwenu](docs/screenshots/create-lake-weather.jpg) | ![Burza 3D](docs/screenshots/storm-3d.jpg) |
+| **Mgła w 2D: czysta strefa wokół gracza** | **Mgła w 3D** |
+| ![Mgła 2D](docs/screenshots/fog-2d.jpg) | ![Mgła 3D](docs/screenshots/fog-3d.jpg) |
 
 ## Stack
 
