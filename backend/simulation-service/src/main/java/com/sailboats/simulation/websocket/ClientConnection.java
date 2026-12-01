@@ -35,6 +35,8 @@ final class ClientConnection {
     final String quotedBoatId;
     final TokenBucket messages = new TokenBucket(MESSAGE_BURST, MESSAGES_PER_SECOND);
     final TokenBucket lakeOps = new TokenBucket(LAKE_OP_BURST, LAKE_OPS_PER_SECOND);
+    // Vessel switches have their own budget (they must not eat the lake-change one).
+    final TokenBucket vesselOps = new TokenBucket(2, 0.5);
 
     private final long stallTimeoutMs;
     private final AtomicBoolean sending = new AtomicBoolean(false);

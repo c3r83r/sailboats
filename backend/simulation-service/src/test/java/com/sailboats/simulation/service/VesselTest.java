@@ -108,7 +108,7 @@ class VesselTest {
         world.chooseVessel("user-1", VesselClass.KITE);
         var snap = world.tick(System.currentTimeMillis());
         assertThat(boat.getVessel()).isEqualTo(VesselClass.KITE);
-        assertThat(boat.getHealth()).isEqualTo(100.0); // fresh craft
+        assertThat(boat.getHealth()).isEqualTo(40.0); // the hull keeps its percentage: no free repair
         assertThat(snap.boats().get(0).vessel()).isEqualTo("kite");
     }
 

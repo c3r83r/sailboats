@@ -104,6 +104,15 @@ public enum VesselClass {
         return 100.0 / hitPoints;
     }
 
+    /**
+     * Ballasted keelboats (sloop, schooner) have positive stability to ~120 deg
+     * and right themselves: they heel hard and round up, but never capsize
+     * (podręcznik żeglarza s. 12, 39). Dinghies and boards can.
+     */
+    public boolean ballasted() {
+        return this == SLOOP || this == SCHOONER;
+    }
+
     /** Keelboats carry a small outboard; boards do not. */
     public boolean hasEngine() {
         return this == SLOOP || this == SCHOONER || this == OMEGA;

@@ -141,7 +141,7 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 }
             }
             case "chooseVessel" -> {
-                if (connection.lakeOps.tryConsume()) {
+                if (connection.vesselOps.tryConsume()) {
                     simulationEngine.chooseVessel(boatId,
                         com.sailboats.simulation.model.VesselClass.fromId(payload.vessel(), null));
                 }

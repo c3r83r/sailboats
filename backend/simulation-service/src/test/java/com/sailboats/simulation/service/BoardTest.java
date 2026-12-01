@@ -431,4 +431,32 @@ class BoardTest {
         run(world, boat, T0, 20, 10, 0.2, t -> kiteBar(0.5, 1.0)); // pull right: turns down into the window
         assertThat(boat.getKiteElevation()).isLessThan(75);
     }
+
+    @Test
+    void aStoppedBoardHeadToWindCanStillBeTurned() {
+        LakeWorld world = lake();
+        BoatState boat = board(world, VesselClass.WINDSURF);
+        boat.setHeading(270); // straight into the wind (wind blows toward +y, from 270)
+        boat.setSpeed(0);
+        long now = run(world, boat, T0, 40, 6, 0.2, t -> windsurf(0.5, 0, false, false)); // uphauled, in irons
+        double before = boat.getHeading();
+        run(world, boat, now, 30, 6, 0.2, t -> new ControlInput(ID, 1, 0, 0.5, false, 0, 0, false, false, false, 0, 0, false));
+        assertThat(Math.abs(KiteFlight.wrap(boat.getHeading() - before))).as("pivoted").isGreaterThan(30);
+    }
+
+    @Test
+    void inDeepWaterWithTheRigDownTheRiderSwimsTheBoard() {
+        LakeWorld world = lake();
+        BoatState boat = board(world, VesselClass.KITE);
+        boat.setHeading(0);
+        long now = T0;
+        for (int t = 0; t < 60; t++) {
+            world.updateControls(new ControlInput(ID, 0, 0, 0, false, 0, 0, true, false, false, 1, 0, false));
+            boat.setY(3);
+            world.tick(now, weather(now, 2, 0.2)); // too light for the kite
+            now += 50;
+        }
+        assertThat(boat.isSwimming()).isTrue();
+        assertThat(boat.getX()).as("swam forward").isGreaterThan(3.25);
+    }
 }

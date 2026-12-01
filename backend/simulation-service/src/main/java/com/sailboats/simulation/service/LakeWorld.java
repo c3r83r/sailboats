@@ -101,8 +101,20 @@ public class LakeWorld {
     private static final double WALK_SPEED = 0.35;
     private static final double WADE_SPEED = 0.22;
     private static final double WALK_TURN_RATE = 110;
+    // Boards: pivot rate when slow or stopped (deg/s at full A/D), swimming speed
+    // with the board in deep water (units/s), minimum rake effect on a flagging sail.
+    private static final double BOARD_PIVOT_RATE = 45;
+    private static final double SWIM_SPEED = 0.12;
+    private static final double RAKE_MIN_DRIVE = 0.3;
     // A kite pulling harder than this drags a rider standing on the sand.
     private static final double BEACH_DRAG_PULL = 1.2;
+    // Heel: free up to this angle, then the drive falls off as cos^2 of the excess.
+    private static final double HEEL_FREE_DEG = 12;
+    // Ballasted keelboats: heel saturates toward this limit; past BROACH_HEEL_DEG
+    // they round up into the wind at up to BROACH_RATE deg/s.
+    private static final double BALLAST_HEEL_LIMIT = 62;
+    private static final double BROACH_HEEL_DEG = 35;
+    private static final double BROACH_RATE = 40;
     // A lowered outboard that is not running drags a little.
     private static final double ENGINE_DRAG = 0.97;
     // Waves inside a lagoon, as a fraction of the open lake's.
@@ -328,6 +340,11 @@ public class LakeWorld {
     }
 
     public void addBoat(String boatId, String name) {
+        addBoat(boatId, name, VesselClass.SLOOP);
+    }
+
+    /** Joins with the vessel the player sailed last (boards launch from their spot). */
+    public void addBoat(String boatId, String name, VesselClass vessel) {
         boats.computeIfAbsent(boatId, id -> {
             BoatState boat = new BoatState();
             boat.setBoatId(id);
@@ -342,6 +359,10 @@ public class LakeWorld {
             boat.setAnchored(true);
             boat.setHealth(100);
             boat.setSunk(false);
+            if (vessel != null && vessel != VesselClass.SLOOP) {
+                boat.setVessel(vessel);
+                respawn(boat);
+            }
             return boat;
         });
     }
@@ -448,9 +469,12 @@ public class LakeWorld {
             if (now - boat.getLastDamagedAt() < VESSEL_SWITCH_LOCK_MS) {
                 continue; // still in a fight
             }
-            // Fresh crew and craft, launched from a harbour.
+            // New craft launched from a harbour (boards: from the lagoon). The hull
+            // keeps its percentage: switching is not a free repair.
+            double health = boat.isSunk() ? 100 : Math.max(1, boat.getHealth());
             boat.setVessel(e.getValue());
             respawn(boat);
+            boat.setHealth(health);
         }
     }
 
@@ -560,6 +584,7 @@ public class LakeWorld {
                     boat.setHeel(boat.getHeel() * 0.3);
                     boat.setSpeed(0);
                     boat.setSailTrim(0);
+                    boat.setHeelLoad(0);
                     if (isBoard(boat)) {
                         boat.setRigDown(true); // catapult / kite crash: rig in the water
                     } else {
@@ -619,6 +644,11 @@ public class LakeWorld {
                     targetSpeed *= ENGINE_DRAG;
                 }
             }
+
+            // Heeling spills drive: a boat laid over sails slower (podręcznik s. 35),
+            // which is what makes reefing pay off in a blow.
+            double overHeel = Math.toRadians(Math.max(0, Math.abs(boat.getHeel()) - HEEL_FREE_DEG));
+            targetSpeed *= Math.pow(Math.cos(Math.min(overHeel, Math.PI / 2)), 2);
 
             double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * vessel.speedResponse();
             nextSpeed = Math.max(0, Math.min(vessel.maxSpeed(), nextSpeed));
@@ -686,17 +716,30 @@ public class LakeWorld {
             double lateral = Math.sin(relRad);
             double sailLoad = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
             double heelPressure = windUnits * sailLoad * Math.abs(lateral);
-            double heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, vessel.heelGain() * heelPressure);
+            double rawHeel = vessel.heelGain() * heelPressure;
+            // A ballasted hull stiffens as it heels (righting moment grows): the
+            // heel saturates well short of a knock-down.
+            double heelMagnitude = vessel.ballasted()
+                ? BALLAST_HEEL_LIMIT * Math.tanh(rawHeel / BALLAST_HEEL_LIMIT)
+                : Math.min(MAX_HEEL_DEG, rawHeel);
+            double heelTarget = -Math.signum(lateral) * heelMagnitude;
             double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
             boat.setHeel(newHeel);
+            if (vessel.ballasted() && Math.abs(newHeel) > BROACH_HEEL_DEG) {
+                // Laid over, the rudder loses grip and the boat rounds up into the wind.
+                double toward = Math.signum(signedDelta(windFrom, boat.getHeading()));
+                double broach = BROACH_RATE * Math.min(1, (Math.abs(newHeel) - BROACH_HEEL_DEG) / 20);
+                boat.setHeading(normalizeHeading(boat.getHeading() + toward * broach * DELTA_SECONDS));
+            }
             boolean kiteCrash = vessel.needsKiteWind() && kiteUp
                 && windUnits * sailLoad > VesselClass.KITE_OVERPOWER;
-            if (Math.abs(newHeel) >= vessel.capsizeDeg() || kiteCrash) {
+            if ((!vessel.ballasted() && Math.abs(newHeel) >= vessel.capsizeDeg()) || kiteCrash) {
                 // Knocked down: laid flat, sails spilled, dead in the water.
                 boat.setCapsized(true);
                 boat.setCapsizedAt(now);
                 boat.setSpeed(0);
                 boat.setSailTrim(0);
+                boat.setHeelLoad(0);
             }
         }
 
@@ -772,6 +815,9 @@ public class LakeWorld {
         boolean onFoot = (!rigUp && (ashore || boardStands(boat.getX(), boat.getY()))) || (ashore && kite);
         boat.setWalking(onFoot);
         boat.setAshore(ashore);
+        if (onFoot) {
+            boat.setSwimming(false);
+        }
         if (onFoot) {
             walkBoard(boat, ashore, kite, localDir, windUnits);
             return;
@@ -869,7 +915,8 @@ public class LakeWorld {
             }
             // Rig rake: to the stern (+) luffs toward the wind, to the bow (-) bears away.
             double towardWind = Math.signum(signedDelta(windFrom, heading));
-            turn += RAKE_TURN_RATE * boat.getRake() * clampFinite(boat.getSailTrim(), 0, 1)
+            // Tilting the rig turns the board even with the sail flagging (uphauled).
+            turn += RAKE_TURN_RATE * boat.getRake() * Math.max(RAKE_MIN_DRIVE, clampFinite(boat.getSailTrim(), 0, 1))
                 * (planing ? 0.5 : 1.0) * towardWind;
             // The rider hangs off the boom and holds the rig up to a point; past
             // that (sheeted in too hard for the wind) the rig wins: catapult.
@@ -889,6 +936,9 @@ public class LakeWorld {
         double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
         double carve = kite ? 1.0 : (planing ? 1.0 : 0.35);
         turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve;
+        // Slow or stopped, the rider pivots the board with the feet (or swims it
+        // round): never stuck head to wind.
+        turn += BOARD_PIVOT_RATE * clampFinite(boat.getRudder(), -1, 1) * (1 - flow);
         if (kite && !boat.isKiteSending()) {
             // While the kite is being sent the rider holds the edge until the pop.
             BoardJumps.loadEdge(boat, signedDelta(heading, localDir), turn, nextSpeed, rigUp);
@@ -901,6 +951,15 @@ public class LakeWorld {
         // No anchor: in deep water rider + rig drift downwind; in the shallows the
         // rider stands on the bottom.
         boolean standing = boardStands(nextX, nextY);
+        boolean swimming = !rigUp && !standing;
+        boat.setSwimming(swimming);
+        if (swimming) {
+            // Deep water, rig / kite in the water: swim with the board (book p. 52, 54).
+            double stroke = boat.getWalkInput();
+            double swim = SWIM_SPEED * (stroke >= 0 ? stroke : stroke * 0.6);
+            nextX += Math.cos(headingRad) * swim * DELTA_SECONDS;
+            nextY += Math.sin(headingRad) * swim * DELTA_SECONDS;
+        }
         if (!standing) {
             double windRad = Math.toRadians(localDir);
             double drift = nextSpeed < 0.3 ? BOARD_DRIFT : BASE_DRIFT;
@@ -1086,6 +1145,7 @@ public class LakeWorld {
         BoardJumps.reset(boat);
         boat.setWalking(false);
         boat.setAshore(false);
+        boat.setSwimming(false);
         boat.setWalkInput(0);
         boat.setKiteHeading(0);
         boat.setKiteSteer(0);
@@ -1248,53 +1308,63 @@ public class LakeWorld {
             .serverTime(now)
             .windDirection(round3(weather.baseDirection()))
             .windStrength(round3(weather.headlineKnots()))
-            .boats(boats.values().stream().map(boat -> BoatStateDto.builder()
-                .boatId(boat.getBoatId())
-                .name(boat.getName())
-                .x(round3(boat.getX()))
-                .y(round3(boat.getY()))
-                .heading(round3(boat.getHeading()))
-                .speed(round3(boat.getSpeed()))
-                .rudder(round3(boat.getRudder()))
-                .sailTrim(round3(boat.getSailTrim()))
-                .anchored(boat.isAnchored())
-                .health(round3(boat.getHealth()))
-                .sunk(boat.isSunk())
-                .kills(boat.getKills())
-                .deaths(boat.getDeaths())
-                .bot(boat.isBot())
-                .heel(round3(boat.getHeel()))
-                .capsized(boat.isCapsized())
-                .windDir(Math.round(boat.getWindDir() * 10.0) / 10.0)
-                .windKnots(Math.round(boat.getWindKnots() * 10.0) / 10.0)
-                .repairing(boat.isRepairing())
-                .vessel(boat.getVessel().id())
-                .planing(boat.isPlaning())
-                .kiteUp(boat.isKiteUp())
-                .vesselLockMs(Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt())))
-                .kiteAngle(Math.round(boat.getKiteAngle() * 10.0) / 10.0)
-                .kiteElevation(Math.round(boat.getKiteElevation() * 10.0) / 10.0)
-                .kiteZenith(boat.getVessel() == VesselClass.KITE && boat.getKiteElevation() >= 80)
-                .rigDown(isBoard(boat) && boat.isRigDown())
-                .rake(Math.round(boat.getRake() * 100.0) / 100.0)
-                .airborne(boat.isAirborne())
-                .jumpHeight(Math.round(boat.getJumpZ() * 100.0) / 100.0)
-                .jumpPitch(Math.round(boat.getJumpPitch() * 10.0) / 10.0)
-                .ramp(Math.round(boat.getRamp() * 100.0) / 100.0)
-                .edge(Math.round(boat.getEdge() * 100.0) / 100.0)
-                .landing(now - boat.getLandingAt() < BoardJumps.LANDING_SHOW_MS ? boat.getLastLanding() : null)
-                .lastJumpHeight(Math.round(boat.getLastJumpHeight() * 10.0) / 10.0)
-                .lastJumpAir(Math.round(boat.getLastJumpAir() * 10.0) / 10.0)
-                .bestJump(Math.round(boat.getBestJump() * 10.0) / 10.0)
-                .walking(boat.isWalking())
-                .ashore(boat.isAshore())
-                .kiteHeading(Math.round(boat.getKiteHeading() * 10.0) / 10.0)
-                .kiteSteer(Math.round(boat.getKiteSteer() * 100.0) / 100.0)
-                .kiteWindowShift(Math.round(boat.getKiteShift() * 10.0) / 10.0)
-                .engineDown(boat.isEngineDown())
-                .engineOn(boat.isEngineOn())
-                .throttle(boat.getThrottle())
-                .build()).toList())
+            .boats(boats.values().stream().map(boat -> {
+                VesselClass v = boat.getVessel();
+                boolean board = isBoard(boat);
+                boolean kite = v == VesselClass.KITE;
+                boolean windsurf = v == VesselClass.WINDSURF;
+                boolean engine = v.hasEngine();
+                long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
+                boolean jumped = board && boat.getLastJumpHeight() > 0;
+                return BoatStateDto.builder()
+                    .boatId(boat.getBoatId())
+                    .name(boat.getName())
+                    .x(round3(boat.getX()))
+                    .y(round3(boat.getY()))
+                    .heading(round3(boat.getHeading()))
+                    .speed(round3(boat.getSpeed()))
+                    .rudder(round3(boat.getRudder()))
+                    .sailTrim(round3(boat.getSailTrim()))
+                    .anchored(boat.isAnchored())
+                    .health(round3(boat.getHealth()))
+                    .sunk(boat.isSunk())
+                    .kills(boat.getKills())
+                    .deaths(boat.getDeaths())
+                    .bot(boat.isBot())
+                    .heel(round3(boat.getHeel()))
+                    .capsized(boat.isCapsized())
+                    .windDir(round1(boat.getWindDir()))
+                    .windKnots(round1(boat.getWindKnots()))
+                    .repairing(boat.isRepairing() ? Boolean.TRUE : null)
+                    .vessel(v.id())
+                    .planing(boat.isPlaning() ? Boolean.TRUE : null)
+                    .kiteUp(kite ? boat.isKiteUp() : null)
+                    .vesselLockMs(lock > 0 ? lock : null)
+                    .kiteAngle(kite ? round1(boat.getKiteAngle()) : null)
+                    .kiteElevation(kite ? round1(boat.getKiteElevation()) : null)
+                    .kiteZenith(kite ? boat.getKiteElevation() >= 80 : null)
+                    .rigDown(board ? boat.isRigDown() : null)
+                    .rake(windsurf ? round2(boat.getRake()) : null)
+                    .airborne(board ? boat.isAirborne() : null)
+                    .jumpHeight(board && boat.isAirborne() ? round2(boat.getJumpZ()) : null)
+                    .jumpPitch(windsurf && boat.isAirborne() ? round1(boat.getJumpPitch()) : null)
+                    .ramp(windsurf ? round2(boat.getRamp()) : null)
+                    .edge(kite ? round2(boat.getEdge()) : null)
+                    .landing(now - boat.getLandingAt() < BoardJumps.LANDING_SHOW_MS ? boat.getLastLanding() : null)
+                    .lastJumpHeight(jumped ? round1(boat.getLastJumpHeight()) : null)
+                    .lastJumpAir(jumped ? round1(boat.getLastJumpAir()) : null)
+                    .bestJump(board && boat.getBestJump() > 0 ? round1(boat.getBestJump()) : null)
+                    .walking(board ? boat.isWalking() : null)
+                    .ashore(board && boat.isAshore() ? Boolean.TRUE : null)
+                    .swimming(board && boat.isSwimming() ? Boolean.TRUE : null)
+                    .kiteHeading(kite ? round1(boat.getKiteHeading()) : null)
+                    .kiteSteer(kite ? round2(boat.getKiteSteer()) : null)
+                    .kiteWindowShift(kite ? round1(boat.getKiteShift()) : null)
+                    .engineDown(engine ? boat.isEngineDown() : null)
+                    .engineOn(engine ? boat.isEngineOn() : null)
+                    .throttle(engine && boat.isEngineOn() ? round2(boat.getThrottle()) : null)
+                    .build();
+            }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
                 .id(p.id)
                 .ownerId(p.ownerId)
@@ -1314,6 +1384,14 @@ public class LakeWorld {
             .forecast(forecastToSend(now))
             .lightning(strikesThisTick.isEmpty() ? null : strikesThisTick)
             .build();
+    }
+
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
     }
 
     // Three decimals is far below one pixel at any zoom and trims the JSON a lot.

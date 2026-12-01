@@ -94,6 +94,7 @@ public class BoatState {
     // down, the rider walks the board (walkInput -1 back .. +1 forward).
     private boolean walking;
     private boolean ashore;
+    private boolean swimming;
     private double walkInput;
     // Kite flight: where its leading edge points on the window (deg, 0 = up to
     // the zenith, +90 = rider's right), bar tilt, autopilot, and how far the
