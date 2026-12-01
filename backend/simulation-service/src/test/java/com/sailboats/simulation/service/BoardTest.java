@@ -147,9 +147,9 @@ class BoardTest {
     }
 
     @Test
-    void kitePullsInThePowerZoneButNotInTheZenithOrAtTheEdge() {
+    void aKiteParkedOnTheSideWeHeadToPullsButNotOverheadOrOnTheFarSide() {
         double[] speeds = new double[3];
-        double[] positions = {RIDE_POS, RIDE_POS, -1.0};
+        double[] positions = {RIDE_POS, RIDE_POS, -RIDE_POS};
         boolean[] zenith = {false, true, false};
         for (int i = 0; i < 3; i++) {
             LakeWorld world = lake();
@@ -159,9 +159,9 @@ class BoardTest {
             speeds[i] = averageSpeed(world, boat, now, 100, 10, t -> kite(0.9, positions[k], zenith[k], false));
             assertThat(boat.isKiteUp()).isTrue();
         }
-        assertThat(speeds[0]).as("power zone").isGreaterThan(2.0);
+        assertThat(speeds[0]).as("parked on the side we head to").isGreaterThan(2.0);
         assertThat(speeds[1]).as("zenith").isLessThan(0.5);
-        assertThat(speeds[2]).as("window edge").isLessThan(0.5);
+        assertThat(speeds[2]).as("far side of the window").isLessThan(0.5);
     }
 
     @Test
@@ -430,35 +430,119 @@ class BoardTest {
         return boat;
     }
 
+    /** The kite's azimuth in the apparent window (the window as the riding turns it). */
+    private static double windowAzimuth(BoatState boat) {
+        return boat.getKiteAngle() - boat.getKiteShift();
+    }
+
+    private static final org.assertj.core.data.Offset<Double> NEAR = org.assertj.core.data.Offset.offset(4.0);
+
     @Test
-    void pullingTheRightEndOfTheBarWalksTheKiteToTheRight() {
+    void pullingTheRightEndOfTheBarTurnsTheKiteToTheRightAndItFliesOnThatWay() {
         LakeWorld world = lake();
-        BoatState boat = kiteUp(world, 0, 40, 0);
-        long now = run(world, boat, T0, 10, 10, 0.2, t -> kiteBar(0.5, 1.0));
-        assertThat(boat.getKiteHeading()).as("leading edge swings toward the way it goes").isGreaterThan(40);
-        assertThat(boat.getKiteAngle()).as("on its way to the right, without darting").isBetween(2.0, 25.0);
-        run(world, boat, now, 30, 10, 0.2, t -> kiteBar(0.5, 1.0));
-        assertThat(boat.getKiteAngle()).as("well to the right of the window").isGreaterThan(30);
+        BoatState boat = kiteUp(world, 0, 40, 0); // nose up, in the middle of the window
+        long now = run(world, boat, T0, 6, 10, 0.2, t -> kiteBar(0.5, 1.0));
+        assertThat(boat.getKiteHeading()).as("turned to the right").isBetween(25.0, 110.0);
+        assertThat(boat.getKiteAngle()).as("on its way to the right").isGreaterThan(0.5);
+        // Bar level: it flies on the way it points, to the edge of the window, and parks there.
+        run(world, boat, now, 80, 10, 0.2, t -> kiteBar(0.5, 0));
         assertThat(boat.isKiteUp()).isTrue();
+        assertThat(windowAzimuth(boat)).as("at the right edge").isCloseTo(KiteFlight.parkingEdge(0.5), NEAR);
+        assertThat(boat.getKiteHeading()).as("nose into the wind, wingtip over wingtip").isCloseTo(90.0, NEAR);
+        assertThat(KiteFlight.isParked(boat, boat.getKiteShift())).isTrue();
     }
 
     @Test
-    void withALevelBarTheKiteHoldsItsPlace() {
+    void aKiteParkedAtTheEdgeStaysThereWithALevelBar() {
         LakeWorld world = lake();
-        BoatState boat = kiteUp(world, -36, 35, 0);
+        double edge = KiteFlight.parkingEdge(0.5);
+        BoatState boat = kiteUp(world, -edge, 35, -90);
+        boat.setKiteEdge(edge);
         run(world, boat, T0, 200, 10, 0.2, t -> kiteBar(0.5, 0));
-        assertThat(boat.getKiteAngle()).as("azimuth").isCloseTo(-36, org.assertj.core.data.Offset.offset(3.0));
-        assertThat(boat.getKiteElevation()).as("elevation").isCloseTo(35, org.assertj.core.data.Offset.offset(3.0));
         assertThat(boat.isKiteUp()).isTrue();
+        assertThat(windowAzimuth(boat)).as("still at the edge").isCloseTo(-edge, NEAR);
+        assertThat(boat.getKiteElevation()).as("at its height").isCloseTo(35, NEAR);
+        assertThat(boat.getKiteHeading()).as("wingtip over wingtip").isCloseTo(-90.0, NEAR);
+        assertThat(boat.getSpeed()).as("and it pulls the board along").isGreaterThan(1.0);
     }
 
     @Test
-    void kiteSteeredDownIntoTheWaterCrashes() {
+    void withALevelBarTheKiteFliesOnWhereItsNosePoints() {
+        LakeWorld up = lake();
+        BoatState climbing = kiteUp(up, -30, 30, 0); // leading edge pointing up
+        run(up, climbing, T0, 60, 10, 0.2, t -> kiteBar(0.5, 0));
+        assertThat(climbing.getKiteElevation()).as("flown up to the zenith").isGreaterThan(80);
+        assertThat(climbing.isKiteUp()).isTrue();
+
+        LakeWorld down = lake();
+        BoatState diving = kiteUp(down, -40, 30, 180); // leading edge pointing at the water
+        long now = T0;
+        for (int t = 0; t < 30 && !diving.isRigDown(); t++) {
+            now = run(down, diving, now, 1, 10, 0.2, x -> kiteBar(0.5, 0));
+        }
+        assertThat(diving.isRigDown()).as("flown into the water").isTrue();
+        assertThat(diving.isKiteUp()).isFalse();
+    }
+
+    @Test
+    void theBarHeldOverLoopsTheKiteAndTheLoopPulls() {
         LakeWorld world = lake();
-        BoatState boat = kiteUp(world, 60, 15, 0); // low on the right
-        run(world, boat, T0, 30, 10, 0.2, t -> kiteBar(0.5, 1.0)); // keep pulling it down
-        assertThat(boat.isKiteUp()).isFalse();
+        BoatState boat = kiteUp(world, -60, 45, -90); // parked at the left edge
+        boat.setKiteEdge(KiteFlight.parkingEdge(0.6));
+        long now = run(world, boat, T0, 20, 10, 0.2, t -> kiteBar(0.6, 0));
+        double parkedPull = boat.getKitePull();
+        double turned = 0;
+        double maxPull = 0;
+        double psi = boat.getKiteHeading();
+        for (int t = 0; t < 80; t++) { // four seconds with the right end pulled right in
+            now = run(world, boat, now, 1, 10, 0.2, x -> kiteBar(0.6, 1.0));
+            assertThat(boat.isKiteUp()).as("loops without hitting the water").isTrue();
+            turned += KiteFlight.wrap(boat.getKiteHeading() - psi);
+            psi = boat.getKiteHeading();
+            maxPull = Math.max(maxPull, boat.getKitePull());
+        }
+        assertThat(turned).as("two full loops in four seconds").isGreaterThan(720);
+        assertThat(maxPull).as("a loop through the power zone pulls hard").isGreaterThan(1.4 * parkedPull);
+    }
+
+    @Test
+    void theWindowTurnsWithTheApparentWindAndTheKiteParksWingtipOverWingtip() {
+        LakeWorld world = lake();
+        BoatState boat = board(world, VesselClass.KITE);
+        run(world, boat, T0, 300, 10, 0.2, t -> kite(0.6, RIDE_POS, false, false));
+        assertThat(boat.isKiteUp()).isTrue();
+        // Beam reach: the apparent wind comes from further ahead, the window turns back with it.
+        double expected = Math.toDegrees(Math.atan2(0.4 * boat.getSpeed(), 10 / 4.0));
+        assertThat(boat.getKiteShift()).as("window turned by the apparent wind").isCloseTo(expected, NEAR);
+        assertThat(boat.getKiteShift()).isGreaterThan(15);
+        // Parked at that window's edge on the side we head to: nearer the true downwind than its edge.
+        double edge = KiteFlight.parkingEdge(0.6);
+        assertThat(windowAzimuth(boat)).isCloseTo(-edge, NEAR);
+        assertThat(boat.getKiteAngle()).isGreaterThan(-edge + 15).isLessThan(-10);
+        assertThat(boat.getKiteHeading()).as("nose level into the wind").isCloseTo(-90.0, NEAR);
+        assertThat(boat.getKiteElevation()).isBetween(25.0, 50.0);
+    }
+
+    @Test
+    void aKiteInTheWaterLiesAtTheEndOfItsLinesAndSlidesToTheEdgeToRelaunch() {
+        LakeWorld world = lake();
+        BoatState boat = kiteUp(world, -20, 25, 180); // nose down, it goes in
+        long now = T0;
+        for (int t = 0; t < 40 && !boat.isRigDown(); t++) {
+            now = run(world, boat, now, 1, 10, 0.2, x -> kiteBar(0.6, 0));
+        }
         assertThat(boat.isRigDown()).isTrue();
+        double az = boat.getKiteAngle();
+        boolean relaunched = false;
+        for (int t = 0; t < 200 && !relaunched; t++) {
+            double before = boat.getKiteAngle();
+            now = run(world, boat, now, 1, 10, 0.2, x -> kite(0.6, RIDE_POS, false, false));
+            assertThat(Math.abs(boat.getKiteAngle() - before)).as("slides, never jumps").isLessThan(2.0);
+            relaunched = !boat.isRigDown();
+        }
+        assertThat(relaunched).isTrue();
+        assertThat(Math.abs(windowAzimuth(boat))).as("relaunched at the edge of the window").isGreaterThan(70);
+        assertThat(Math.abs(boat.getKiteAngle() - az)).as("after sliding there along the water").isGreaterThan(10);
     }
 
     /** Distance the kite moved on the window disc between two ticks, in window radii per second. */
@@ -485,14 +569,14 @@ class BoardTest {
                 }
             }
             assertThat(boat.isKiteUp()).isTrue();
-            assertThat(Math.signum(boat.getKiteAngle())).as("arrived on the wanted side").isEqualTo(Math.signum(pos));
-            // Parked: it does not hunt around its spot.
-            double az = boat.getKiteAngle();
+            assertThat(Math.signum(windowAzimuth(boat))).as("arrived on the wanted side").isEqualTo(Math.signum(pos));
+            // Parked: it does not hunt around its spot (in the window, which the riding turns).
+            double az = windowAzimuth(boat);
             double el = boat.getKiteElevation();
             for (int t = 0; t < 60; t++) {
                 now = run(world, boat, now, 1, 10, 0.2, x -> kite(0.7, pos, false, false));
-                assertThat(boat.getKiteAngle()).isCloseTo(az, org.assertj.core.data.Offset.offset(4.0));
-                assertThat(boat.getKiteElevation()).isCloseTo(el, org.assertj.core.data.Offset.offset(4.0));
+                assertThat(windowAzimuth(boat)).isCloseTo(az, NEAR);
+                assertThat(boat.getKiteElevation()).isCloseTo(el, NEAR);
             }
         }
         // A full sweep of the window (two radii) never takes less than two seconds.

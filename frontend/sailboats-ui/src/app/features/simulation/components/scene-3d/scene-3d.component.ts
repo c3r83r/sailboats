@@ -27,7 +27,7 @@ import {
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
 import { visibleMarks } from '../../marks/player-marks';
-import { BoatInterpolator } from '../../render/boat-interpolator';
+import { BoatInterpolator, BoatPose } from '../../render/boat-interpolator';
 import { BoatModelFactory, BoatVisual, RigParams, createRigParams } from '../../render/scene3d/boat-model-factory';
 import { VESSEL_FRAMING, vesselWorldLength } from '../../render/scene3d/boat-visual';
 import { vesselOf } from '../../vessels/vessel-catalog';
@@ -768,7 +768,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
 
       // Sails and burgee follow the true wind at the boat when the server sends it.
       const windDir = boat.windDir ?? this.windDirection;
-      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, dt, windDir, pose.headingRad);
+      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, dt, windDir, pose);
       if (isPlayer && visual.focusActive) {
         // Keep the player's kite in frame.
         const f = this.vFocus.copy(visual.focus).applyQuaternion(g.quaternion).add(g.position);
@@ -826,8 +826,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     t: number,
     dt: number,
     windDir: number,
-    headingRad: number,
+    pose: BoatPose,
   ): void {
+    const headingRad = pose.headingRad;
     const c = isPlayer ? this.controls : null;
     // Other boats only report sailTrim (near zero while luffing), so a sailing
     // boat (not anchored/sunk) is assumed to have both sails hoisted and the
@@ -861,8 +862,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.kiteUp = boat.kiteUp ?? true;
     p.rigDown = boat.rigDown ?? null;
     p.rake = finiteOr(boat.rake, 0);
-    p.kiteAngle = Number.isFinite(boat.kiteAngle) ? (boat.kiteAngle as number) : null;
-    p.kiteElevation = Number.isFinite(boat.kiteElevation) ? (boat.kiteElevation as number) : null;
+    // The kite on the hull's timeline (interpolated between snapshots), else as sent.
+    const kiteAngle = Number.isFinite(pose.kiteAngle) ? pose.kiteAngle : boat.kiteAngle;
+    const kiteElevation = Number.isFinite(pose.kiteElevation) ? pose.kiteElevation : boat.kiteElevation;
+    const kiteHeading = Number.isFinite(pose.kiteHeading) ? pose.kiteHeading : boat.kiteHeading;
+    p.kiteAngle = Number.isFinite(kiteAngle) ? (kiteAngle as number) : null;
+    p.kiteElevation = Number.isFinite(kiteElevation) ? (kiteElevation as number) : null;
     p.kiteZenith = !!boat.kiteZenith;
     p.airborne = !!boat.airborne && !sunk;
     p.lift = visual.lift;
@@ -873,7 +878,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.walking = !!boat.walking;
     p.ashore = !!boat.ashore;
     p.speed = finiteOr(boat.speed, 0);
-    p.kiteHeading = Number.isFinite(boat.kiteHeading) ? (boat.kiteHeading as number) : null;
+    p.kiteHeading = Number.isFinite(kiteHeading) ? (kiteHeading as number) : null;
     p.kiteSteer = clamp01((finiteOr(boat.kiteSteer, 0) + 1) / 2) * 2 - 1;
     p.engineDown = !!boat.engineDown;
     p.engineOn = !!boat.engineOn;

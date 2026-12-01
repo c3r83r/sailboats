@@ -5,10 +5,12 @@
 //  - windsurf: W/S sheet in / out, Q/E rake the rig to the bow / stern (moves
 //    the centre of effort: aft luffs up, forward bears away), springs back;
 //  - kite: W/S pull the bar in / push it out (power), Q/E pull the left / right
-//    end of the bar: the kite walks that way round the wind window, calmly
-//    (toward 9 / toward 3 o'clock, over 12 in between); with the bar level it
-//    holds its place. T autopilot (keeps it at the riding spot on the side we
-//    travel), Z park it in the zenith.
+//    end of the bar: the kite turns that way (the faster it flies, the
+//    quicker) and flies where its leading edge points; held on, it loops.
+//    With the bar level it flies straight on, until it reaches the edge of the
+//    wind window, where it parks (leading edge into the wind, wingtip over
+//    wingtip). T autopilot (parks it calmly at the edge on the side we travel),
+//    Z park it in the zenith.
 // Pure functions, no Angular.
 import { HelmControlState, LandingKind } from '../../../store/simulation/simulation.models';
 import { approach, clamp, deg2rad } from '../shared/sim-math';
@@ -20,8 +22,9 @@ export type BoardKind = 'windsurf' | 'kite';
 export const KITE_EDGE_DEG = 85;
 export const KITE_LEAD = 0.4;
 export const KITE_RIDE_ELEVATION = 35;
-/** Raw window power at the usual riding spot (server normalises by it). */
-const KITE_RIDE_POWER = 0.6;
+/** Kite pull (server: LakeWorld.kiteWindowPower): parked at the window edge, plus deep in the power zone, at most. */
+const KITE_PULL_EDGE = 0.45;
+const KITE_PULL_ZONE = 1.1;
 const KITE_POWER_MAX = 1.6;
 
 const TILT_RATE = 2.6;
@@ -208,14 +211,25 @@ export function boardDrive(
 }
 
 /**
- * Kite pull at a window position, relative to the usual riding spot (0..1.6,
- * server formula incl. the wind gradient). Pass the azimuth relative to the
+ * Kite pull at a window position (server formula incl. the wind gradient):
+ * about 0.65 parked at the edge of the window at the riding height, up to 1.6
+ * deep in the power zone, nothing overhead. Pass the azimuth relative to the
  * apparent window (kiteAngle - kiteWindowShift).
  */
 export function kiteWindowPower(kiteAngleDeg: number, kiteElevationDeg: number): number {
-  const raw = Math.pow(Math.max(0, Math.cos(deg2rad(kiteElevationDeg)) * Math.cos(deg2rad(kiteAngleDeg))), 1.5);
-  const gradient = (0.85 + 0.3 * Math.sin(deg2rad(kiteElevationDeg))) / 1.02;
-  return Math.min(KITE_POWER_MAX, (raw / KITE_RIDE_POWER) * gradient);
+  const el = deg2rad(clamp(kiteElevationDeg, 0, 90));
+  const depth = Math.max(0, Math.cos(deg2rad(kiteAngleDeg)));
+  const level = Math.pow(Math.cos(el) / Math.cos(deg2rad(KITE_RIDE_ELEVATION)), 1.2);
+  const gradient = (0.85 + 0.3 * Math.sin(el)) / 1.02;
+  return Math.min(KITE_POWER_MAX, level * gradient * (KITE_PULL_EDGE + KITE_PULL_ZONE * Math.pow(depth, 1.5)));
+}
+
+/**
+ * Half-width (deg) of the window around the apparent downwind: the edge where
+ * the kite parks, deeper inside with the bar pulled in (server: KiteFlight.parkingEdge).
+ */
+export function kiteParkingEdge(bar: number): number {
+  return 90 - 10 - 14 * clamp(bar, 0, 1);
 }
 
 /** How well the kite's side matches the direction of travel (cos, 1 = ideal, < 0.3 = wrong side). */

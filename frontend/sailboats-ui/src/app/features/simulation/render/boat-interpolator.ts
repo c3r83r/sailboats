@@ -9,6 +9,14 @@ export interface BoatPose {
   headingRad: number;
   /** True on the frame the pose jumped (first sighting or teleport) instead of gliding. */
   snapped: boolean;
+  /**
+   * A kite on its window (deg: azimuth, elevation, leading edge - as the
+   * server sends them), on the same timeline as the hull, so a fast kiteloop
+   * stays round. NaN when not a kite or not known.
+   */
+  kiteAngle: number;
+  kiteElevation: number;
+  kiteHeading: number;
 }
 
 /** Position / heading smoothing rates (1/s) of the fallback used without a server clock. */
@@ -42,11 +50,14 @@ const MAX_CLOCK_SLEW = 0.1;
 /** A display clock this far (ms) from its target (first frame, tab back in front) jumps. */
 const CLOCK_RESYNC_MS = 250;
 
-/** One boat in one snapshot (heading in radians, NaN when unknown). */
+/** One boat in one snapshot (heading in radians; kite angles in degrees; NaN when unknown). */
 interface Sample {
   x: number;
   y: number;
   h: number;
+  ka: number;
+  ke: number;
+  kh: number;
 }
 
 interface Snapshot {
@@ -117,13 +128,24 @@ export class BoatInterpolator {
       }
       const pose = this.poses.get(boat.boatId);
       if (!pose) {
-        this.poses.set(boat.boatId, { x: target.x, y: target.y, headingRad: finiteOr(target.h, 0), snapped: true });
+        this.poses.set(boat.boatId, {
+          x: target.x,
+          y: target.y,
+          headingRad: finiteOr(target.h, 0),
+          snapped: true,
+          kiteAngle: target.ka,
+          kiteElevation: target.ke,
+          kiteHeading: target.kh,
+        });
         continue;
       }
       pose.snapped = Math.hypot(target.x - pose.x, target.y - pose.y) > this.snapDistance;
       pose.x = target.x;
       pose.y = target.y;
       pose.headingRad = finiteOr(target.h, pose.headingRad);
+      pose.kiteAngle = target.ka;
+      pose.kiteElevation = target.ke;
+      pose.kiteHeading = target.kh;
     }
     this.forgetUnseen();
   }
@@ -149,7 +171,14 @@ export class BoatInterpolator {
     const samples = new Map<string, Sample>();
     for (const boat of boats) {
       if (Number.isFinite(boat.x) && Number.isFinite(boat.y)) {
-        samples.set(boat.boatId, { x: boat.x, y: boat.y, h: Number.isFinite(boat.heading) ? deg2rad(boat.heading) : NaN });
+        samples.set(boat.boatId, {
+          x: boat.x,
+          y: boat.y,
+          h: Number.isFinite(boat.heading) ? deg2rad(boat.heading) : NaN,
+          ka: finiteOr(boat.kiteAngle, NaN),
+          ke: finiteOr(boat.kiteElevation, NaN),
+          kh: finiteOr(boat.kiteHeading, NaN),
+        });
       }
       // A malformed entry is left out: the boat is interpolated from its neighbours instead.
     }
@@ -208,7 +237,14 @@ export class BoatInterpolator {
       return b; // teleported in between: jump, do not glide across the lake
     }
     const k = tb > ta ? (t - ta) / (tb - ta) : 1;
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, h: lerpAngle(a.h, b.h, k) };
+    return {
+      x: a.x + (b.x - a.x) * k,
+      y: a.y + (b.y - a.y) * k,
+      h: lerpAngle(a.h, b.h, k),
+      ka: lerpValue(a.ka, b.ka, k),
+      ke: lerpValue(a.ke, b.ke, k),
+      kh: lerpDegrees(a.kh, b.kh, k),
+    };
   }
 
   /** Past the newest sample: continue on the velocity between the last two samples. */
@@ -228,7 +264,15 @@ export class BoatInterpolator {
         return last;
       }
       const k = ahead / span;
-      return { x: last.x + (last.x - prev.x) * k, y: last.y + (last.y - prev.y) * k, h: lerpAngle(prev.h, last.h, 1 + k) };
+      return {
+        x: last.x + (last.x - prev.x) * k,
+        y: last.y + (last.y - prev.y) * k,
+        h: lerpAngle(prev.h, last.h, 1 + k),
+        // The kite only carries on a little: it may be turning.
+        ka: lerpValue(prev.ka, last.ka, 1 + Math.min(k, 1)),
+        ke: lerpValue(prev.ke, last.ke, 1 + Math.min(k, 1)),
+        kh: lerpDegrees(prev.kh, last.kh, 1 + Math.min(k, 1)),
+      };
     }
     return last;
   }
@@ -245,10 +289,25 @@ export class BoatInterpolator {
       }
       const pose = this.poses.get(boat.boatId);
       const targetHead = Number.isFinite(boat.heading) ? deg2rad(boat.heading) : pose?.headingRad ?? 0;
+      const kiteAngle = finiteOr(boat.kiteAngle, NaN);
+      const kiteElevation = finiteOr(boat.kiteElevation, NaN);
+      const kiteHeading = finiteOr(boat.kiteHeading, NaN);
       if (!pose) {
-        this.poses.set(boat.boatId, { x: boat.x, y: boat.y, headingRad: targetHead, snapped: true });
+        this.poses.set(boat.boatId, {
+          x: boat.x,
+          y: boat.y,
+          headingRad: targetHead,
+          snapped: true,
+          kiteAngle,
+          kiteElevation,
+          kiteHeading,
+        });
         continue;
       }
+      // Without a server clock the kite takes the newest values (the renderers ease them).
+      pose.kiteAngle = kiteAngle;
+      pose.kiteElevation = kiteElevation;
+      pose.kiteHeading = kiteHeading;
       if (Math.hypot(boat.x - pose.x, boat.y - pose.y) > this.snapDistance) {
         pose.x = boat.x;
         pose.y = boat.y;
@@ -291,6 +350,34 @@ function lerpAngle(a: number, b: number, k: number): number {
   return a + signedRadDelta(a, b) * k;
 }
 
-function finiteOr(value: number, fallback: number): number {
-  return Number.isFinite(value) ? value : fallback;
+/** Linear blend that keeps a known value when the other is unknown (NaN). */
+function lerpValue(a: number, b: number, k: number): number {
+  if (!Number.isFinite(a)) {
+    return b;
+  }
+  if (!Number.isFinite(b)) {
+    return a;
+  }
+  return a + (b - a) * k;
+}
+
+/** Shortest-arc blend of two angles in degrees (a kite's leading edge going round in a loop). */
+function lerpDegrees(a: number, b: number, k: number): number {
+  if (!Number.isFinite(a)) {
+    return b;
+  }
+  if (!Number.isFinite(b)) {
+    return a;
+  }
+  let d = (b - a) % 360;
+  if (d > 180) d -= 360;
+  else if (d <= -180) d += 360;
+  let v = (a + d * k) % 360;
+  if (v > 180) v -= 360;
+  else if (v <= -180) v += 360;
+  return v;
+}
+
+function finiteOr(value: number | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }

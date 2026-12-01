@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, hashId, RAD2DEG, smoothingFactor } from '../../shared/sim-math';
-import { KITE_LINE_LENGTH, estimateKiteElevationDeg, kiteOffset } from '../sim-render-utils';
-import { DEG, LEG, Rider, RiderKit, TORSO, approach, carryBoard, createWalkJoints, deckDecal, leewardSide, mergeDecals, shortestDeg, smooth, walkPose } from './board-models';
+import { KITE_LINE_LENGTH, WindowVec, estimateKiteElevationDeg, kiteNoseVector, kiteOffset, parkedKiteHeading } from '../sim-render-utils';
+import { DEG, LEG, Rider, RiderKit, TORSO, approach, carryBoard, createWalkJoints, deckDecal, leewardSide, mergeDecals, smooth, walkPose } from './board-models';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
 import { loftBoard } from './hull-loft';
 import { ModelResources } from './model-resources';
@@ -19,13 +19,15 @@ const KITE_ELEVATION = 0.6;
 const KITE_EIGHT_RISE = 0.1;
 const KITE_SWEEP_RATE = 0.9;
 /**
- * The server's kite position / heading / bar tilt are followed at these rates
- * (1/s): gentle, so 20 Hz snapshots of a slowly moving kite come out fluid
- * (a fifth of a second behind, as in 2D).
+ * The server's kite position / leading edge / bar tilt are followed at these
+ * rates (1/s): they come already interpolated between snapshots, so this only
+ * takes the corners off; brisk enough to keep a kiteloop round.
  */
-const KITE_TRACK_RATE = 5;
-const KITE_HEADING_RATE = 4;
-const KITE_STEER_RATE = 6;
+const KITE_TRACK_RATE = 14;
+const KITE_HEADING_RATE = 12;
+/** The drawn kite never moves faster than this on its window (rad/s): a gap in the snapshots glides. */
+const KITE_MAX_GLIDE = (220 * Math.PI) / 180;
+const KITE_STEER_RATE = 8;
 const KITE_TURN_RATE = 4;
 /** The rider's lean and the way he faces follow the pull at these rates (1/s): nothing snaps as the kite passes overhead. */
 const KITE_LEAN_RATE = 4;
@@ -66,9 +68,15 @@ const BRIDLE_JUNCTION = new THREE.Vector3(0.27, -0.6, 0.03);
 const TIP_S = 0.99;
 const TIP_C = 0.95;
 const LINE_POINTS = 8;
-/** Kite lying in the water, ahead of the board and a little to leeward (world units, as in 2D). */
+/**
+ * Older servers only (no kite angles): a kite in the water lies ahead of the
+ * board, a little to leeward (world units). Newer ones say where it fell: it
+ * lies there, at the end of its lines.
+ */
 const KITE_DOWN_AHEAD = 1.0;
 const KITE_DOWN_LEE = 0.12;
+/** A kite lying in the water floats on its wingtips: its middle this high (world units). */
+const KITE_DOWN_LIFT = 0.55;
 
 // Bar (model units): half length, how far a pulled end comes in, tube radius, distance from the harness hook.
 const BAR_HALF = 0.15;
@@ -99,8 +107,9 @@ class KiteDriver implements VesselDriver {
   /** Smoothed direction to the kite (unit, boat frame) once the server sends its angles. */
   tracked = false;
   readonly dir = new THREE.Vector3(0, 1, 0);
-  heading = 0;
-  headingTracked = false;
+  /** Smoothed leading edge (unit, boat frame): eased as a vector, so it never spins round overhead. */
+  readonly nose = new THREE.Vector3(1, 0, 0);
+  noseTracked = false;
   steer = 0;
   /** Azimuth seen from above last frame (rad) and the smoothed crossing rate (rad/s). */
   prevPhi = 0;
@@ -158,11 +167,12 @@ interface BarParts {
  * with dark diagonal panels and white wingtips, a fat swept leading-edge tube,
  * five struts with the canopy billowing between them, a scalloped trailing
  * edge and a pulley bridle. The kite sits on the wind-window sphere where the
- * server puts it and points its leading edge where `kiteHeading` says (seen
- * from behind the rider, so a kite parked at the edge of the window faces into
- * the wind); the bar tilts with `kiteSteer`. Everything follows smoothly: a
- * kite crossing the zenith never snaps the rider round. Older servers:
- * course-led position with a figure eight.
+ * server puts it and points its leading edge where `kiteHeading` says (see
+ * kiteNoseVector: parked at the edge of the window, level into the wind,
+ * wingtip over wingtip); the bar tilts with `kiteSteer`. In the water it lies
+ * where it fell, at the end of its lines. Everything follows smoothly: a kite
+ * crossing the zenith never snaps the rider round. Older servers: course-led
+ * position with a figure eight.
  */
 export class KiteKit implements VesselKit {
   readonly hull: THREE.Group;
@@ -195,6 +205,11 @@ export class KiteKit implements VesselKit {
   private readonly vY = new THREE.Vector3();
   private readonly vZ = new THREE.Vector3();
   private readonly vNose = new THREE.Vector3();
+  private readonly vNoseTarget = new THREE.Vector3();
+  private readonly vLie = new THREE.Vector3();
+  private readonly vPrevDir = new THREE.Vector3();
+  private readonly vAcross = new THREE.Vector3();
+  private readonly nv: WindowVec = { d: 0, r: 0, u: 0 };
   private readonly vTmp = new THREE.Vector3();
   private readonly vDir = new THREE.Vector3();
   private readonly vRight = new THREE.Vector3();
@@ -303,11 +318,16 @@ export class KiteKit implements VesselKit {
     // Kite position (boat frame, world units): on the wind window — a quarter
     // sphere downwind of the rider, radius = the lines — at the server's
     // azimuth / elevation. The direction to it is smoothed on the sphere (not
-    // the two angles), so it glides straight over the zenith. Older servers:
-    // course-led with a figure eight. Down: in the water just ahead of the board.
+    // the two angles), so it glides straight over the zenith. In the water it
+    // lies where it fell, at the end of its lines (the server brings it down
+    // to the surface there). Older servers: course-led with a figure eight,
+    // down in the water just ahead of the board.
     const up = this.vKite;
     // Azimuth of the kite on the window seen from above (boat frame, rad).
     let phi: number;
+    const dx = Math.cos(p.windLocal);
+    const dz = Math.sin(p.windLocal);
+    let kitePos: THREE.Vector3;
     if (p.kiteAngle !== null) {
       const elev = clamp(p.kiteElevation ?? estimateKiteElevationDeg(p.kiteAngle, zenith ? 1 : 0), 0, 90);
       const off = kiteOffset(windDeg, 0, 1, 0, this.kOff, p.kiteAngle, elev);
@@ -316,14 +336,38 @@ export class KiteKit implements VesselKit {
         d.dir.copy(target);
         d.tracked = true;
       } else {
+        const prev = this.vPrevDir.copy(d.dir);
         d.dir.lerp(target, smoothingFactor(KITE_TRACK_RATE, p.dt));
         if (d.dir.lengthSq() < 1e-6) {
           d.dir.copy(target);
         }
+        d.dir.normalize();
+        // Never faster than a kite flies: over a gap it glides along the sphere.
+        const angle = Math.acos(clamp(prev.dot(d.dir), -1, 1));
+        const most = KITE_MAX_GLIDE * p.dt;
+        if (angle > most && angle > 1e-6) {
+          const across = this.vAcross.copy(d.dir).addScaledVector(prev, -prev.dot(d.dir)).normalize();
+          d.dir.copy(prev).multiplyScalar(Math.cos(most)).addScaledVector(across, Math.sin(most));
+        }
       }
       d.dir.normalize();
       up.copy(d.dir).multiplyScalar(KITE_LINE_LENGTH);
+      up.y = Math.max(up.y, KITE_DOWN_LIFT * KITE_ARC_R * (1 - Math.cos(KITE_ARC_HALF)) * (1 - air));
       phi = Math.hypot(d.dir.x, d.dir.z) > 0.02 ? Math.atan2(d.dir.z, d.dir.x) : d.prevPhi;
+      kitePos = up;
+      // The leading edge where the server says (eased as a vector, see KiteDriver.nose).
+      const nv = kiteNoseVector(p.kiteAngle, elev, p.kiteHeading ?? parkedKiteHeading(p.kiteAngle, elev), this.nv);
+      const noseTarget = this.vNoseTarget.set(nv.d * dx - nv.r * dz, nv.u, nv.d * dz + nv.r * dx);
+      if (!d.noseTracked) {
+        d.nose.copy(noseTarget);
+        d.noseTracked = true;
+      } else {
+        d.nose.lerp(noseTarget, smoothingFactor(KITE_HEADING_RATE, p.dt));
+        if (d.nose.lengthSq() < 1e-6) {
+          d.nose.copy(noseTarget);
+        }
+      }
+      d.nose.normalize();
     } else {
       d.tracked = false;
       const arg = p.t * KITE_SWEEP_RATE + d.seed;
@@ -333,38 +377,43 @@ export class KiteKit implements VesselKit {
       const elev = KITE_ELEVATION + 0.08 * (1 - power) + KITE_EIGHT_RISE * power * Math.sin(2 * arg);
       up.set(off.x, reach * Math.tan(elev), off.y);
       phi = Math.atan2(off.y, off.x);
-    }
-    const downPos = this.vDown.set(KITE_DOWN_AHEAD, KITE_ARC_R * (1 - Math.cos(KITE_ARC_HALF)) * 0.55, L * KITE_DOWN_LEE);
-    const kitePos = up.lerp(downPos, 1 - air);
-
-    // How fast the kite crosses the window (rad/s seen from above): without a
-    // server heading the leading edge turns into its direction of travel.
-    if (p.dt > 0) {
-      let dPhi = phi - d.prevPhi;
-      dPhi -= Math.round(dPhi / (2 * Math.PI)) * 2 * Math.PI;
-      d.turn += (clamp(dPhi / p.dt, -3, 3) - d.turn) * smoothingFactor(KITE_TURN_RATE, p.dt);
+      const downPos = this.vDown.set(KITE_DOWN_AHEAD, KITE_ARC_R * (1 - Math.cos(KITE_ARC_HALF)) * 0.55, L * KITE_DOWN_LEE);
+      kitePos = up.lerp(downPos, 1 - air);
+      // No heading from the server: the leading edge leads the way it crosses the window.
+      if (p.dt > 0) {
+        let dPhi = phi - d.prevPhi;
+        dPhi -= Math.round(dPhi / (2 * Math.PI)) * 2 * Math.PI;
+        d.turn += (clamp(dPhi / p.dt, -3, 3) - d.turn) * smoothingFactor(KITE_TURN_RATE, p.dt);
+      }
+      const sideways = clamp(d.turn * 1.2, -1.5, 1.5);
+      d.nose.set(-Math.sin(sideways) * dz, Math.cos(sideways), Math.sin(sideways) * dx);
+      d.noseTracked = false;
     }
     d.prevPhi = phi;
-    const headingTarget = p.kiteHeading ?? clamp(d.turn * RAD2DEG * 1.2, -90, 90);
-    if (!d.headingTracked) {
-      d.heading = headingTarget;
-      d.headingTracked = true;
-    } else {
-      d.heading += shortestDeg(headingTarget - d.heading) * smoothingFactor(KITE_HEADING_RATE, p.dt);
-    }
     d.steer += (clamp(p.kiteSteer, -1, 1) - d.steer) * smoothingFactor(KITE_STEER_RATE, p.dt);
 
     // Rider, harness and bar (board space), aimed at the kite.
     this.poseRider(d, p, swimming, walking, air, power, phi, kitePos);
 
     // Canopy basis: +Y radial along the lines (belly toward the rider), the
-    // nose (-Z, the leading edge) pointing where `heading` says. In the water
-    // the kite lies like a dome.
+    // nose (-Z, the leading edge) pointing where the server says. In the water
+    // the kite lies like a dome, its leading edge toward the rider.
     const barC = this.toBoatFrame(this.vTmp.copy(this.vBarC), d);
     const y = this.vY.copy(kitePos).sub(barC).normalize().multiplyScalar(air);
     y.y += 1 - air;
     y.normalize();
-    const nose = this.noseDirection(y, p.windLocal, (air > 0.5 ? d.heading : d.heading * air) * DEG);
+    const nose = this.vNose.copy(d.nose);
+    if (air < 1) {
+      const lie = this.vLie.set(-kitePos.x, 0, -kitePos.z);
+      if (lie.lengthSq() > 1e-6) {
+        nose.lerp(lie.normalize(), 1 - air);
+      }
+    }
+    nose.addScaledVector(y, -nose.dot(y));
+    if (nose.lengthSq() < 1e-8) {
+      nose.set(-dx, 0, -dz).addScaledVector(y, dx * y.x + dz * y.z); // edge-on: into the wind
+    }
+    nose.normalize();
     const z = this.vZ.copy(nose).negate();
     const x = this.vX.crossVectors(y, z);
     this.basis.makeBasis(x, y, z);
@@ -396,37 +445,6 @@ export class KiteKit implements VesselKit {
     d.bar.rightFloat.visible = !packed;
     d.spray.update(p.planing && !down && !swimming && !p.airborne && !walking, Math.max(power, p.edge), p.t, p.dt);
     d.jump.update(p.lift, p.landing, p.richFx, p.dt);
-  }
-
-  /**
-   * Where the leading edge points (unit, boat frame, square to the lines `y`).
-   * The server's heading is the direction on the wind window as the rider sees
-   * it from behind, looking downwind: 0 = up, +90 = to his right. Laid back
-   * onto the sphere that is "up the window" in its middle, but near the edge
-   * a heading that points out of the window is a kite facing into the wind
-   * (leading edge upwind), as when it is parked at 11 o'clock or at the zenith.
-   */
-  private noseDirection(y: THREE.Vector3, windLocal: number, heading: number): THREE.Vector3 {
-    // Window axes: downwind D = (dx, 0, dz), the rider's right R = (-dz, 0, dx), up.
-    const dx = Math.cos(windLocal);
-    const dz = Math.sin(windLocal);
-    const depth = Math.max(0, y.x * dx + y.z * dz); // 1 in the middle of the window, 0 on its edge
-    const right = -y.x * dz + y.z * dx;
-    const sh = Math.sin(heading);
-    const ch = Math.cos(heading);
-    const outward = sh * right + ch * y.y; // how much the heading points out of the window
-    const nose = this.vNose.set(depth * sh * -dz - outward * dx, depth * ch, depth * sh * dx - outward * dz);
-    nose.addScaledVector(y, -nose.dot(y));
-    if (nose.lengthSq() < 1e-8) {
-      // Along the very edge of the window (or sideways at the zenith).
-      nose.set(sh * -dz, ch, sh * dx);
-      nose.addScaledVector(y, -nose.dot(y));
-      if (nose.lengthSq() < 1e-8) {
-        nose.set(-dx, 0, -dz);
-        nose.addScaledVector(y, -nose.dot(y));
-      }
-    }
-    return nose.normalize();
   }
 
   // Rider leaning back against the pull of the lines (more with the kite's

@@ -403,10 +403,10 @@ export class AppComponent implements OnInit, OnDestroy {
       return 'Latawiec w zenicie — stoisz (na głębokiej wodzie dryfujesz). Z = sprowadź go niżej.';
     }
     if (kind === 'kite' && b.kiteUp && b.sideMatch < 0.3) {
-      return 'Latawiec po złej stronie okna — przeprowadź go barem (Q/E) górą na stronę, w którą płyniesz (T = autopilot).';
+      return 'Latawiec po złej stronie okna — skręć go barem (Q/E) w górę i przeprowadź nad głową na stronę, w którą płyniesz (T = autopilot).';
     }
     if (kind === 'kite' && b.kiteUp && !this.autoTrim && b.kitePower < 0.35 && b.kiteElevation < 80) {
-      return 'Latawiec wysoko albo na krawędzi okna — nie ciągnie. Sprowadź go barem (Q/E) niżej po stronie jazdy; puszczony bar = latawiec stoi w miejscu.';
+      return 'Latawiec wysoko — słabo ciągnie. Skręć go barem (Q/E) nosem w dół po stronie jazdy; leci tam, gdzie ma nos, a na krawędzi okna sam staje.';
     }
     if (kind === 'kite' && b.edge > 0.45) {
       return 'Krawędź obciążona — Spacja: poślij latawiec w zenit i wyskocz!';
