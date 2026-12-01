@@ -123,6 +123,9 @@ describe('Locals2D', () => {
     const seen = new Set<string>();
     let stowedDrawn = false;
     let last = '';
+    // Planned up front (the app works it out over its first frames): everyone starts at home in the calm,
+    // however fast this machine plans.
+    beachLifeFor(map)?.planAll();
     locals.draw(ctx, view, map, [], 30, 1, 1, 0.6);
     const life = beachLifeFor(map);
     const riders = life?.riders ?? [];
@@ -143,9 +146,9 @@ describe('Locals2D', () => {
         }
       }
     }
-    for (const s of ['walkOut', 'rig', 'launch', 'ride', 'comeIn', 'wadeIn', 'derig', 'walkHome', 'home']) {
-      expect(seen.has(s)).toBe(true);
-    }
+    expect([...seen].sort()).toEqual(
+      expect.arrayContaining(['walkOut', 'rig', 'launch', 'ride', 'comeIn', 'wadeIn', 'derig', 'walkHome', 'home']),
+    );
     expect(stowedDrawn).toBe(true);
     expect(locals.drawnCount).toBe(0); // all home again: nothing to draw
     expect(bad).toEqual([]);
