@@ -3,22 +3,26 @@ import { clamp, signedRadDelta, smoothingFactor } from '../../shared/sim-math';
 import { VIEW_RADIUS } from './scene-types';
 
 const FOV = 52;
-const NEAR = 0.1;
+const NEAR = 0.2; // a little more room before the near plane cuts into nearby roofs and rocks
 const FAR = 400;
 const ORBIT_SPEED = 1.8; // rad/s while an orbit key is held
 const PITCH_SPEED = 1.1; // rad/s while up/down is held
-const DEFAULT_ELEVATION = 0.54; // rad above the boat
+const DEFAULT_ELEVATION = 0.42; // rad above the boat (low enough to see the sky)
 const MIN_ELEVATION = 0.12;
 const MAX_ELEVATION = 1.4;
 const DEFAULT_RADIUS = 5.83;
 const MIN_RADIUS = 2.6;
 const MAX_RADIUS = 24;
 const ZOOM_STEP = 1.12;
-const LOOK_HEIGHT = 0.9; // look at a point this far above the boat
+const LOOK_HEIGHT = 1.45; // look above the boat: horizon mid-frame, room for the clouds
 const YAW_RATE = 3.5; // 1/s — trails the turn with a gentle lag
 const POSITION_RATE = 6;
 const LOOK_RATE = 8;
-const GROUND_CLEARANCE = 0.6; // keep the camera this far above the terrain
+const GROUND_CLEARANCE = 0.6; // keep the camera this far above the water / beach
+/** Over land the camera also clears rooftops (3D houses are < ~0.6 units tall). */
+const LAND_CLEARANCE = 1.1;
+/** Ground above this scene height counts as dry land (not beach or water). */
+const LAND_Y = 0.05;
 
 /**
  * Third-person chase camera locked astern of the player and turning WITH the
@@ -100,8 +104,11 @@ export class ChaseCamera {
     const viewAng = this.yaw + Math.PI; // astern of the smoothed heading
     this.desired.set(boatX + Math.cos(viewAng) * camDist, boatY + camHeight, boatZ + Math.sin(viewAng) * camDist);
     const ground = groundAt?.(this.desired.x, this.desired.z);
-    if (ground !== null && ground !== undefined && this.desired.y < ground + GROUND_CLEARANCE) {
-      this.desired.y = ground + GROUND_CLEARANCE;
+    if (ground !== null && ground !== undefined) {
+      const clearance = ground > LAND_Y ? LAND_CLEARANCE : GROUND_CLEARANCE;
+      if (this.desired.y < ground + clearance) {
+        this.desired.y = ground + clearance;
+      }
     }
     this.lookTarget.set(boatX, boatY + LOOK_HEIGHT, boatZ);
     if (!this.ready) {

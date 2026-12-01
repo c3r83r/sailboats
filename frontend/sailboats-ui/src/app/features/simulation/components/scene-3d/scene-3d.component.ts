@@ -40,6 +40,9 @@ import { WaterSurface } from '../../render/scene3d/water-surface';
 import { WaveField } from '../../render/scene3d/wave-field';
 import { WindStreaks } from '../../render/scene3d/wind-streaks';
 import { WorldLayer } from '../../render/scene3d/world-layer';
+import { CloudLayer } from '../../render/scene3d/cloud-layer';
+import { LightningLayer } from '../../render/scene3d/lightning-layer';
+import { RainLayer } from '../../render/scene3d/rain-layer';
 import {
   SailVisualState,
   ThrottledErrorLog,
@@ -181,6 +184,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private readonly clock = new THREE.Clock();
   private lastTime = 0;
   private lastDpr = 0;
+  /** Canvas height in CSS px (on-screen size of the name labels). */
+  private viewHeight = 0;
   private readonly frameErrors = new ThrottledErrorLog('scene-3d');
 
   // Scene modules.
@@ -336,7 +341,15 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.world = new WorldLayer(scene);
     // Every per-frame scene module; future weather (clouds, rain, lightning)
     // and towns-at-night plug in here.
-    this.ambient = [new SkyDome(scene), this.water, new WindStreaks(scene), this.world];
+    this.ambient = [
+      new SkyDome(scene),
+      this.water,
+      new WindStreaks(scene),
+      this.world,
+      new CloudLayer(scene),
+      new RainLayer(scene),
+      new LightningLayer(scene),
+    ];
     this.wake = new WakeEffect(scene);
     this.boatFactory = new BoatModelFactory();
     this.labels = new NameLabels(scene);
@@ -431,6 +444,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     renderer.setSize(w, h); // updateStyle=true keeps the canvas CSS size in sync with the host
     this.chase.setAspect(w / h);
     this.compass?.resize(w, dpr);
+    this.viewHeight = h;
   }
 
   private update(): void {
@@ -476,12 +490,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.syncBoats(frame);
     this.buoyLayer?.sync(this.buoys, this.waves, t);
     this.projectileLayer?.sync(this.projectiles, this.waves, t);
-    for (const module of this.ambient) {
-      module.update(frame);
-    }
 
     // Wake and chase camera follow the player's smoothed pose (on the surface,
-    // even while the hull itself is sinking).
+    // even while the hull itself is sinking). The camera is placed before the
+    // ambient modules: clouds face it and rain falls around it.
     const headRad = playerPose ? playerPose.headingRad : deg2rad(90);
     const bx = frame.focusX;
     const bz = frame.focusY;
@@ -489,6 +501,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.wake.update(frame, bx, bz, headRad);
     chase.update(dt, bx, by, bz, headRad, this.groundAt);
 
+    for (const module of this.ambient) {
+      module.update(frame);
+    }
+
+    this.labels?.fitToCamera(chase.camera, this.viewHeight);
     renderer.render(scene, chase.camera);
     this.compass.draw(
       playerPose ? { x: playerPose.x, y: playerPose.y, headingDeg: playerPose.headingRad * RAD2DEG } : undefined,
@@ -587,10 +604,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
         continue;
       }
 
-      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t);
+      // Sails and burgee follow the true wind at the boat when the server sends it.
+      const windDir = boat.windDir ?? this.windDirection;
+      this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, windDir);
 
       // Masthead burgee streaming downwind (the fly models -x, so add PI).
-      visual.flag.rotation.y = Math.PI + pose.headingRad - deg2rad(this.windDirection);
+      visual.flag.rotation.y = Math.PI + pose.headingRad - deg2rad(windDir);
       visual.flag.rotation.z = Math.sin(t * 6 + boat.x) * 0.07;
 
       // Cannons sit level when ready and lift while reloading.
@@ -630,12 +649,13 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     capsized: boolean,
     gust: number,
     t: number,
+    windDir: number,
   ): void {
     const c = isPlayer ? this.controls : null;
     // Other boats only report sailTrim (near zero while luffing), so a sailing
     // boat (not anchored/sunk) is assumed to have both sails hoisted and the
     // trim only decides sheet and drawing vs luffing — never visibility.
-    const remote = c ? null : deriveRemoteSail(boat.sailTrim, boat.heading, this.windDirection);
+    const remote = c ? null : deriveRemoteSail(boat.sailTrim, boat.heading, windDir);
     const hoisted = !boat.anchored && !sunk;
     const p = this.rigParams;
     p.mainDeploy = c ? clamp01(c.main.deploy) : hoisted ? 1 : 0;
@@ -649,7 +669,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.jibSide = c && c.jib.side ? c.jib.side : p.lee;
     p.gust = gust;
     // Sails are fuller the deeper the course and flatter close to the wind.
-    p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, this.windDirection) / 180);
+    p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, windDir) / 180);
     p.sailsHidden = capsized || sunk;
     p.sparsHidden = capsized;
     p.t = t;
