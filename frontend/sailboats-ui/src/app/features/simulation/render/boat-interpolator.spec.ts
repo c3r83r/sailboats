@@ -188,4 +188,28 @@ describe('BoatInterpolator', () => {
     expect(x).toBeGreaterThan(0);
     expect(x).toBeLessThan(1);
   });
+
+  it('moves a kite on the hull timeline: its angles in between, the leading edge the short way round', () => {
+    // A kite in a loop: 10 deg of azimuth and 16 deg of leading edge a tick, through +-180.
+    const kite = (n: number): BoatState[] => [
+      { ...boat('k', 0), kiteAngle: -40 + 10 * n, kiteElevation: 35, kiteHeading: 172 + 16 * n },
+    ];
+    const interp = new BoatInterpolator();
+    const deliveries = deliver(12, () => 0, kite);
+    for (const d of deliveries) {
+      interp.update(d.boats, 0.016, d.serverTime, CLIENT_EPOCH + d.arrival);
+    }
+    // Shown RENDER_DELAY_MS (two ticks) behind the newest snapshot, half a tick later: between ticks.
+    const last = deliveries[deliveries.length - 1];
+    interp.update(last.boats, 0.016, last.serverTime, CLIENT_EPOCH + last.arrival + TICK_MS / 2);
+    const pose = interp.get('k')!;
+    // Tick 9.5: half way between the snapshots of ticks 9 (50 deg) and 10 (60 deg).
+    expect(pose.kiteAngle).toBeCloseTo(-40 + 10 * 9.5, 6);
+    expect(pose.kiteElevation).toBeCloseTo(35, 6);
+    // 172 + 16 * 9.5 = 324 = -36: wrapped, and reached the short way (between -44 and -28).
+    expect(pose.kiteHeading).toBeCloseTo(-36, 6);
+    // Not a kite: nothing.
+    interp.update([boat('b', 0)], 0.016, last.serverTime + TICK_MS, CLIENT_EPOCH + last.arrival + TICK_MS);
+    expect(Number.isNaN(interp.get('b')!.kiteAngle)).toBe(true);
+  });
 });

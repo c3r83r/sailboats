@@ -280,11 +280,16 @@ describe('vessel models', () => {
       expect(kite.position.z).toBeCloseTo(target.y, 2);
       assertFinite(visual.group);
 
-      // rigDown: the kite drops into the water ahead of the board.
+      // rigDown: it falls in where it is (the server brings it down to the
+      // water) and lies there at the end of its lines, not next to the rider.
       p.rigDown = true;
+      p.kiteElevation = 0;
       run(factory, visual, p, 2);
       expect(kite.position.y).toBeLessThan(0.6);
-      expect(kite.position.x).toBeGreaterThan(0.5);
+      const lying = kiteOffset(90, 0, KITE_LINE_LENGTH, 0, { x: 0, y: 0 }, -60, 0);
+      expect(Math.hypot(kite.position.x, kite.position.z)).toBeCloseTo(KITE_LINE_LENGTH, 1);
+      expect(kite.position.x).toBeCloseTo(lying.x, 1);
+      expect(kite.position.z).toBeCloseTo(lying.y, 1);
       factory.dispose();
     });
 

@@ -100,17 +100,24 @@ public class BoatState {
     // Kite: since when the wind has been too light to keep it flying (0 = fine).
     private long lowWindSince;
     private double walkInput;
-    // Kite flight: where its leading edge points on the window (deg, 0 = up to
-    // the zenith, +90 = rider's right), bar tilt, autopilot, and how far the
-    // apparent wind has turned the window (deg, + = to the right).
+    // Kite flight: where its leading edge points in the kite's own frame (deg,
+    // 0 = up toward the zenith, +90 = toward a larger azimuth, 180 = down), the
+    // rider's bar tilt, autopilot, and how far the apparent wind has turned the
+    // window (deg, + = to the right).
     private double kiteHeading;
     private double kiteSteer;
     private boolean kiteAuto;
     private double kiteShift;
-    // Kite: how fast it is travelling round the window (deg of clock angle per
-    // second, + = toward 3 o'clock), and the climb from the water to its riding
-    // spot right after a (re)launch, which the autopilot flies.
-    private double kiteClockRate;
+    // Kite: its speed along the nose (deg of the window per second), how fast it
+    // is turning (deg/s), the bar tilt actually flying it (the rider's or the
+    // autopilot's), the half-width of the window where it parks (deg around the
+    // apparent downwind), its pull (smoothed), and the climb from the water to
+    // its riding spot right after a (re)launch, which the autopilot flies.
+    private double kiteSpeed;
+    private double kiteTurnRate;
+    private double kiteBarTilt;
+    private double kiteEdge = 72;
+    private double kitePull;
     private boolean kiteLaunching;
     // Jet ski: going astern (speed itself stays non-negative).
     private boolean reversing;

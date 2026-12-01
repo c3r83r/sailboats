@@ -14,9 +14,10 @@
 // never makes anyone appear or vanish in view.
 
 import { LandingKind, WorldMap } from '../../../../store/simulation/simulation.models';
-import { clamp } from '../../shared/sim-math';
+import { clamp, signedAngleDelta } from '../../shared/sim-math';
 import { VESSELS } from '../../vessels/vessel-catalog';
 import { WIND_DISPLAY_SCALE } from '../../weather/weather-format';
+import { WindowVec, kiteHeadingOf, parkedKiteHeading } from '../sim-render-utils';
 import { TerrainField, terrainWindFactor } from '../terrain-field';
 import { TownLayout, buildTownLayout, builtTownLayouts, mulberry32 } from '../town-layout';
 import {
@@ -176,11 +177,13 @@ const WS_NOSE_DROP = 14;
 const LANDING_SHOW_S = 1.6;
 const JUMP_HEIGHT_MAX = 10;
 
-// Kite on the wind window (deg, deg/s): see the server's KiteFlight.
+// Kite on the wind window (deg, deg/s): moved calmly round its clock; its
+// leading edge points the way it goes, parked level into the wind (wingtip
+// over wingtip), from this clock rate (deg/s) on wholly the way it goes.
 const KITE_CLOCK_RATE = 36;
 const KITE_SEND_RATE = 140;
 const KITE_REDIRECT_RATE = 120;
-const KITE_NOSE_SWING = 75;
+const KITE_NOSE_MOVING = 20;
 const KITE_LANDING_CLOCK = 80;
 const KITE_TRAVEL_R = 0.9;
 const KITE_LAUNCH_S = 4.5;
@@ -2161,7 +2164,11 @@ export class BeachLife {
     this.writeKite(r, r.clockRate);
   }
 
-  /** Window clock / radius -> the server's azimuth, elevation and leading-edge heading. */
+  /**
+   * Window clock / radius -> the server's azimuth, elevation and leading edge
+   * (its own frame, see kiteNoseVector): the way it travels round the window,
+   * level into the wind once it sits still.
+   */
   private writeKite(r: Rider, rate: number): void {
     const c = (r.clock * PI) / 180;
     const x = r.wr * sin(c);
@@ -2171,8 +2178,25 @@ export class BeachLife {
     const az = ce < 1e-6 ? 0 : asin(clamp(x / ce, -1, 1));
     r.kiteElevation = (el * 180) / PI;
     r.kiteAngle = (az * 180) / PI;
-    r.kiteHeading = r.clock + KITE_NOSE_SWING * clamp(rate / 40, -1, 1);
+    const parked = parkedKiteHeading(r.kiteAngle, r.kiteElevation);
+    const moving = min(1, abs(rate) / KITE_NOSE_MOVING);
+    if (moving < 0.01) {
+      r.kiteHeading = parked;
+      return;
+    }
+    // A degree further round the clock: the way it goes.
+    const c2 = ((r.clock + sign(rate)) * PI) / 180;
+    const x2 = r.wr * sin(c2);
+    const y2 = max(0.03, r.wr * cos(c2));
+    const way = this.travel;
+    way.d = sqrt(max(0, 1 - x2 * x2 - y2 * y2)) - sqrt(max(0, 1 - x * x - y * y));
+    way.r = x2 - x;
+    way.u = y2 - y;
+    const along = kiteHeadingOf(way, r.kiteAngle, r.kiteElevation);
+    r.kiteHeading = signedAngleDelta(0, parked + signedAngleDelta(parked, along) * moving);
   }
+
+  private readonly travel: WindowVec = { d: 0, r: 0, u: 0 };
 }
 
 /** How far off its centre an area's riders range (world units): the lanes run within it. */

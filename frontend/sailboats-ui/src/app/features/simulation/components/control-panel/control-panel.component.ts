@@ -4,13 +4,15 @@ import { FireSide, HelmControlState } from '../../../../store/simulation/simulat
 import {
   BoardDeckInfo,
   BoardKind,
+  DEFAULT_BAR,
   EMPTY_BOARD_INFO,
-  KITE_EDGE_DEG,
   KITE_RIDE_ELEVATION,
+  kiteParkingEdge,
   kiteWindowXY,
   landingText,
 } from '../../helm/board-helm';
 import { throttleText } from '../../helm/jetski-helm';
+import { WindowVec, kiteNoseVector } from '../../render/sim-render-utils';
 
 export type SailStateLabel = 'down' | 'luff' | 'trim' | 'stall' | 'back';
 export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad' | 'deeprun' | 'run';
@@ -732,14 +734,16 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   /**
-   * Where the autopilot (T) or Z / a jump takes the kite: the server's target,
-   * azimuth `kitePos * KITE_EDGE_DEG + windowShift / 2` (the riding spot moves
-   * half as far as the window turns), at the riding height or in the zenith.
+   * Where the autopilot (T) or Z / a jump takes the kite: as the server does,
+   * parked at the edge of the window (turned by the apparent wind, deeper with
+   * the bar in) on the side we travel, at the riding height; or the zenith.
    */
   get kiteTarget(): { x: number; y: number } {
     const up = this.controls.zenith || this.controls.jump;
-    const az = (this.controls.kitePos ?? 0) * KITE_EDGE_DEG + 0.5 * this.boardInfo.windowShift;
-    return windowPoint(Math.max(-85, Math.min(85, az)), up ? 90 : KITE_RIDE_ELEVATION);
+    const pos = this.controls.kitePos ?? 0;
+    const side = pos !== 0 ? Math.sign(pos) : this.boardInfo.kiteAngle - this.boardInfo.windowShift >= 0 ? 1 : -1;
+    const az = this.boardInfo.windowShift + side * kiteParkingEdge(this.controls.bar ?? DEFAULT_BAR);
+    return windowPoint(Math.max(-88, Math.min(88, az)), up ? 90 : KITE_RIDE_ELEVATION);
   }
 
   /** Clock positions along the window edge (9 o'clock left .. 3 o'clock right). */
@@ -753,12 +757,18 @@ export class ControlPanelComponent implements OnDestroy {
     return WIN_CX + Math.sin((this.boardInfo.windowShift * Math.PI) / 180) * WIN_R;
   }
 
-  /** Tip of the heading arrow drawn from the kite dot (leading edge direction). */
+  /**
+   * Tip of the arrow drawn from the kite dot: where its leading edge points,
+   * seen from behind the rider (a parked kite: level, toward the edge).
+   */
   get kiteNose(): { x: number; y: number } {
     const p = this.kiteDot;
-    const r = (this.boardInfo.kiteHeading * Math.PI) / 180;
-    return { x: p.x + Math.sin(r) * 14, y: p.y - Math.cos(r) * 14 };
+    const b = this.boardInfo;
+    const n = kiteNoseVector(b.kiteAngle, b.kiteElevation, b.kiteHeading, this.nose);
+    return { x: p.x + n.r * 14, y: p.y - n.u * 14 };
   }
+
+  private readonly nose: WindowVec = { d: 0, r: 0, u: 1 };
 
   /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   get barTilt(): number {
@@ -767,9 +777,9 @@ export class ControlPanelComponent implements OnDestroy {
 
   get barTiltLabel(): string {
     const s = this.barTilt;
-    if (s < -0.1) return 'Bar: ciągniesz lewą stronę — latawiec idzie w lewo';
-    if (s > 0.1) return 'Bar: ciągniesz prawą stronę — latawiec idzie w prawo';
-    return 'Bar poziomo — latawiec stoi';
+    if (s < -0.1) return 'Bar: ciągniesz lewą stronę — latawiec skręca w lewo';
+    if (s > 0.1) return 'Bar: ciągniesz prawą stronę — latawiec skręca w prawo';
+    return 'Bar poziomo — latawiec leci prosto, na krawędzi okna stoi';
   }
 
   get kiteBadge(): string {
@@ -777,7 +787,7 @@ export class ControlPanelComponent implements OnDestroy {
     if (b.airborne) return 'W POWIETRZU';
     if (!b.kiteUp) return 'W WODZIE';
     if (b.kiteElevation >= 80) return 'ZENIT';
-    if (b.kitePower < 0.35) return 'KRAWĘDŹ OKNA';
+    if (b.kitePower < 0.35) return 'SŁABO';
     if (b.sideMatch < 0.3) return 'ZŁA STRONA';
     if (b.kitePower > 1.25) return 'MOCNO';
     return 'CIĄGNIE';
@@ -792,9 +802,9 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   /**
-   * Flight model: with the bar level the kite holds its place; Q / E walk it
-   * calmly round the window (toward 9 / toward 3 o'clock, over 12 in between);
-   * T keeps it at the riding spot on the side of travel.
+   * Flight model: Q / E turn the kite, it flies where its leading edge points
+   * (held on, it loops); with the bar level it flies straight on and parks at
+   * the edge of the window. T parks it at the edge on the side of travel.
    */
   get kiteHint(): string {
     const b = this.boardInfo;
@@ -802,7 +812,7 @@ export class ControlPanelComponent implements OnDestroy {
     if (b.airborne) return 'Trzymaj Spację = zenit; puść nisko = lądowanie';
     if (b.kiteElevation >= 80) return 'W zenicie nie ciągnie — dobre na postój';
     if (b.kitePower > 1.25) return 'Głęboko w strefie mocy — uważaj w szkwałach';
-    return 'Q/E prowadzi latawiec w lewo / prawo po oknie (puszczony stoi) · W/S moc · T autopilot';
+    return 'Q/E skręca latawiec: leci tam, gdzie ma nos (trzymane = pętla) · W/S moc · T autopilot';
   }
 
   // ---- Windsurf / jumps ---------------------------------------------------------

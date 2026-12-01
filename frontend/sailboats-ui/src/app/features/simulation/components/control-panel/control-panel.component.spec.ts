@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HelmControlState } from '../../../../store/simulation/simulation.models';
-import { BoardDeckInfo, EMPTY_BOARD_INFO, KITE_EDGE_DEG, KITE_RIDE_ELEVATION, kiteWindowXY } from '../../helm/board-helm';
+import { BoardDeckInfo, EMPTY_BOARD_INFO, KITE_RIDE_ELEVATION, kiteParkingEdge, kiteWindowXY } from '../../helm/board-helm';
 import { throttleText } from '../../helm/jetski-helm';
 import { ControlPanelComponent, PointOfSailLabel, SailStateLabel } from './control-panel.component';
 
@@ -270,13 +270,13 @@ describe('ControlPanelComponent', () => {
       expect(fromCentre + 6.5).toBeLessThan(93 - 7);
     });
 
-    it('kite: the target ring sits where the server steers - half the window shift', () => {
+    it('kite: the target ring sits where the autopilot parks it - at the edge of the turned window', () => {
       const kitePos = 0.4;
-      const windowShift = 20;
+      const windowShift = -20; // riding to the right: the apparent wind turns the window left
       const fixture = deck({
         ...BOARD,
         board: 'kite',
-        controls: controls({ kiteAuto: true, kitePos }),
+        controls: controls({ kiteAuto: true, kitePos, bar: 0.6 }),
         boardInfo: kiteInfo({ windowShift }),
       });
       const ring = root(fixture).querySelector('.w-target') as SVGElement;
@@ -284,11 +284,13 @@ describe('ControlPanelComponent', () => {
         const p = kiteWindowXY(azimuth, elevation);
         return { x: 100 + p.x * 78, y: 100 - p.y * 78 };
       };
-      const half = at(kitePos * KITE_EDGE_DEG + windowShift / 2, KITE_RIDE_ELEVATION); // 44 deg
-      const full = at(kitePos * KITE_EDGE_DEG + windowShift, KITE_RIDE_ELEVATION); // 54 deg: the old, wrong spot
-      expect(Number(ring.getAttribute('cx'))).toBeCloseTo(half.x, 3);
-      expect(Number(ring.getAttribute('cy'))).toBeCloseTo(half.y, 3);
-      expect(Math.abs(Number(ring.getAttribute('cx')) - full.x)).toBeGreaterThan(3);
+      const parked = at(windowShift + kiteParkingEdge(0.6), KITE_RIDE_ELEVATION); // 51.6 deg off the true downwind
+      expect(Number(ring.getAttribute('cx'))).toBeCloseTo(parked.x, 3);
+      expect(Number(ring.getAttribute('cy'))).toBeCloseTo(parked.y, 3);
+      // The bar pulled in parks it deeper in the window.
+      fixture.componentInstance.controls = controls({ kiteAuto: true, kitePos, bar: 1 });
+      fixture.detectChanges();
+      expect(Number(ring.getAttribute('cx'))).toBeLessThan(parked.x - 3);
       // The power zone itself turns with the whole shift.
       expect(fixture.componentInstance.powerCentreX).toBeCloseTo(100 + Math.sin((windowShift * Math.PI) / 180) * 78, 3);
 
@@ -304,11 +306,11 @@ describe('ControlPanelComponent', () => {
 
     it('kite: the hint describes the new flight model', () => {
       const fixture = deck({ ...BOARD, board: 'kite', boardInfo: kiteInfo({ kitePower: 1, sideMatch: 1 }) });
-      expect(text(fixture, '.kite .hint')).toBe('Q/E prowadzi latawiec w lewo / prawo po oknie (puszczony stoi) · W/S moc · T autopilot');
-      expect(root(fixture).querySelector('.tilt')?.getAttribute('aria-label')).toBe('Bar poziomo — latawiec stoi');
+      expect(text(fixture, '.kite .hint')).toBe('Q/E skręca latawiec: leci tam, gdzie ma nos (trzymane = pętla) · W/S moc · T autopilot');
+      expect(root(fixture).querySelector('.tilt')?.getAttribute('aria-label')).toBe('Bar poziomo — latawiec leci prosto, na krawędzi okna stoi');
       fixture.componentInstance.controls = controls({ kiteSteer: 0.8 });
       fixture.detectChanges();
-      expect(root(fixture).querySelector('.tilt')?.getAttribute('aria-label')).toBe('Bar: ciągniesz prawą stronę — latawiec idzie w prawo');
+      expect(root(fixture).querySelector('.tilt')?.getAttribute('aria-label')).toBe('Bar: ciągniesz prawą stronę — latawiec skręca w prawo');
     });
 
     it('kite down: slack line, no heading tick, the relaunch hint', () => {

@@ -58,26 +58,36 @@ chwilę suną.
 |---|---|---|
 | **A/D** | pochylenie deski (skręt, w ślizgu dużo mocniejszy) | krawędź deski (skręt) |
 | **W/S** | szot: dociągnij / luzuj | bar: więcej / mniej mocy (latawca nie da się refować, tylko depowerować) |
-| **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec spokojnie idzie w tę stronę okna; puszczony stoi w miejscu |
+| **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec skręca w tę stronę i leci tam, gdzie ma krawędź natarcia; trzymane = pętla (kiteloop) |
 | **G** | wyciągnij / połóż pędnik | postaw / połóż latawiec |
 | **Z** | — | latawiec w zenit (postój) |
 | **Spacja** | wybicie z fali | trzymaj = posłanie latawca w zenit i skok, puść nisko = lądowanie |
-| **T** | auto-szot | autopilot: trzyma latawiec w miejscu jazdy po stronie, w którą płyniesz |
+| **T** | auto-szot | autopilot: parkuje latawiec na krawędzi okna po stronie, w którą płyniesz |
 
 **Okno wiatrowe** latawca to ćwiartka kuli po zawietrznej zawodnika, o promieniu równym długości linek.
-Jego krawędź biegnie półokręgiem od 9:00 przez zenit (12:00) do 3:00. Najwięcej mocy jest nisko na
-środku okna; przy krawędzi i w zenicie latawiec prawie nie ciągnie, a wyżej wieje nieco mocniej.
-Latawcem steruje się spokojnie, małymi ruchami, jak prawdziwym: gwałtowne szarpanie obciążałoby linki
-ponad siły zawodnika. Pociągnięcie jednego końca baru przesuwa latawiec w tę stronę po tarczy okna
-(lewy koniec: ku 9:00, prawy: ku 3:00, po drodze przez 12:00) z prędkością najwyżej ok. 40° na
-sekundę, z łagodnym rozpędzaniem i wyhamowaniem; im mocniej ciągniesz, tym szybciej idzie. Przy
-wyrównanym barze latawiec stoi tam, gdzie go zostawiłeś. Na 12:00 wisi nad głową na krawędzi okna
-i nie ciągnie; sprowadzony niżej na bok wchodzi nieco w głąb okna i daje moc, a w ruchu ciągnie
-trochę mocniej. Sprowadzony za nisko wpada do wody. Start odbywa się z krawędzi okna, skąd latawiec
-sam wznosi się do pozycji jazdy. Autopilot (**T**) trzyma go w miejscu jazdy, a przy zmianie halsu
-przeprowadza górą, nie przez środek strefy mocy. Przy prędkości wiatr pozorny obraca okno w stronę
-przeciwną do kierunku jazdy. Panel pokazuje okno widziane zza zawodnika: tarczę
-zegara, kurs latawca i wychylenie baru. Opis jest wzorowany na „ABC kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
+Wyznacza je **wiatr pozorny**: wiatr rzeczywisty minus prędkość deski (wektorowo). W jeździe okno
+obraca się więc w stronę przeciwną do kierunku jazdy, tym bardziej, im szybciej płyniesz, np. o ok.
+40° w pełnym ślizgu w poprzek wiatru.
+
+Latawiec **leci tam, gdzie ma krawędź natarcia** (nos):
+- **Bar:** pociągnięcie jednego końca skręca latawiec w tę stronę, tym szybciej, im szybciej leci.
+  Trzymany bar robi z tego pętlę (kiteloop, ok. 1,5–2 s na pętlę). Pętla przez strefę mocy mocno
+  szarpie i rozpędza deskę; krótkie szarpnięcie nie wywraca, długo za duża moc już tak.
+- **Wyrównany bar:** latawiec leci prosto. Skierowany w górę dochodzi do zenitu, skierowany w wodę
+  wpada do niej.
+- **Prędkość:** przy krawędzi okna latawiec jest wolny, w głębi strefy mocy szybki.
+- **Krawędź okna:** latawiec nie wyleci poza nią. Na krawędzi zatrzymuje się i obraca nos pod wiatr:
+  tak się go **parkuje**, krawędzią natarcia poziomo, „ucho nad uchem”, a w zenicie skrzydłami
+  poziomo. Krawędź, przy której parkuje, leży trochę w głębi okna, głębiej przy dociągniętym barze, więc
+  zaparkowany latawiec ciągnie, nisko mocniej niż wysoko. W zenicie nie ciągnie.
+
+**Autopilot** (**T**) prowadzi latawiec spokojnie: na krawędź, wzdłuż niej na wysokość jazdy, a przy
+zmianie strony górą przez zenit. Latawiec spadnięty do wody leży tam, gdzie spadł, na długość linek.
+Przy ponownym starcie przesuwa się po wodzie na krawędź okna i stamtąd wznosi.
+
+Panel pokazuje okno widziane zza zawodnika: tarczę zegara, latawiec ze strzałką krawędzi natarcia,
+miejsce, w którym zaparkuje go autopilot, i wychylenie baru. Opis jest wzorowany na „ABC
+kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
 
 **Skoki** (`BoardJumps.java`), wzorowane na tym, jak się je robi naprawdę:
 

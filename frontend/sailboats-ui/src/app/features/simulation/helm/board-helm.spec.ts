@@ -3,6 +3,7 @@ import { freshControls } from './helm-model';
 import {
   boardDrive,
   BoardKeys,
+  kiteParkingEdge,
   kiteSideMatch,
   kiteWindowPower,
   kiteWindowXY,
@@ -70,9 +71,13 @@ describe('board helm', () => {
 
   it('models the wind window as a quarter sphere', () => {
     expect(kiteWindowPower(0, 0)).toBeGreaterThan(1.3); // deep in the power zone
-    expect(kiteWindowPower(30, 35)).toBeCloseTo(1, 1); // the usual riding spot
+    // Parked at the edge where the bar puts it, at the riding height: a parked kite pulls.
+    expect(kiteParkingEdge(0.6)).toBeCloseTo(71.6, 6);
+    expect(kiteParkingEdge(1)).toBeLessThan(kiteParkingEdge(0)); // bar in: parked deeper
+    expect(kiteWindowPower(kiteParkingEdge(0.6), 35)).toBeCloseTo(0.65, 1);
+    expect(kiteWindowPower(kiteParkingEdge(0.6), 60)).toBeLessThan(kiteWindowPower(kiteParkingEdge(0.6), 35)); // higher, less
     expect(kiteWindowPower(0, 90)).toBeCloseTo(0); // zenith
-    expect(kiteWindowPower(90, 20)).toBeCloseTo(0); // window edge
+    expect(kiteWindowPower(90, 20)).toBeLessThan(kiteWindowPower(0, 20) * 0.5); // right at the edge
     const z = kiteWindowXY(0, 90);
     expect(z.x).toBeCloseTo(0);
     expect(z.y).toBeCloseTo(1);

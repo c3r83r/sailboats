@@ -1086,6 +1086,11 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     // is drawn lifted toward the sun and a little bigger.
     const lift = this.boatLift(boat.boatId);
     const ppu = scale * SPRITE_UNITS_PER_WORLD_UNIT;
+    // The kite on the hull's timeline (interpolated between snapshots), else as sent.
+    const pose = this.interp.get(boat.boatId);
+    const kiteAngle = pose && Number.isFinite(pose.kiteAngle) ? pose.kiteAngle : finiteOr(boat.kiteAngle, NaN);
+    const kiteElevation = pose && Number.isFinite(pose.kiteElevation) ? pose.kiteElevation : finiteOr(boat.kiteElevation, NaN);
+    const kiteHeading = pose && Number.isFinite(pose.kiteHeading) ? pose.kiteHeading : finiteOr(boat.kiteHeading, NaN);
     if (lift) {
       this.drawBoatShadow(ctx, x, y, scale, headingDeg, false, layout, 0, lift.shadowScale, lift.shadowAlpha);
     } else {
@@ -1114,8 +1119,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       planing: !!boat.planing,
       kiteUp: boat.kiteUp !== false,
       // Board fields from newer servers; older ones omit them (fallbacks inside).
-      kiteAngle: finiteOr(boat.kiteAngle, NaN),
-      kiteElevation: finiteOr(boat.kiteElevation, NaN),
+      kiteAngle,
+      kiteElevation,
       kiteZenith: boat.kiteZenith === true,
       rigDown: typeof boat.rigDown === 'boolean' ? boat.rigDown : null,
       rake: finiteOr(boat.rake, 0),
@@ -1125,7 +1130,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       ramp: finiteOr(boat.ramp, 0),
       walking: boat.walking === true,
       ashore: boat.ashore === true,
-      kiteHeading: finiteOr(boat.kiteHeading, NaN),
+      kiteHeading,
       kiteSteer: finiteOr(boat.kiteSteer, 0),
       engineDown: boat.engineDown === true,
       engineOn: boat.engineOn === true,

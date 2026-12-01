@@ -4,7 +4,7 @@
 
 import { SailControl, WaterwayMark } from '../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../helm/helm-model';
-import { clamp, deg2rad, pointOfSailBeta } from '../shared/sim-math';
+import { RAD2DEG, clamp, deg2rad, pointOfSailBeta, signedAngleDelta } from '../shared/sim-math';
 
 export type { SailVisualState };
 
@@ -152,6 +152,61 @@ export function estimateKiteElevationDeg(kiteAngleDeg: number, zenith = 0): numb
   const t = clamp(Math.abs(Number.isFinite(kiteAngleDeg) ? kiteAngleDeg : 0) / KITE_WINDOW_EDGE_DEG, 0, 1);
   const flying = KITE_ELEV_CENTER_DEG + (KITE_ELEV_EDGE_DEG - KITE_ELEV_CENTER_DEG) * t * t;
   return flying + (KITE_ELEV_ZENITH_DEG - flying) * clamp(zenith, 0, 1);
+}
+
+/** A direction in the wind window's axes: downwind, to the right (seen from behind the rider looking downwind), up. */
+export interface WindowVec {
+  d: number;
+  r: number;
+  u: number;
+}
+
+/**
+ * Where a kite's leading edge points (unit, window axes) from the server's
+ * `kiteHeading`: an angle in the kite's own frame as the rider sees it - 0 =
+ * up toward the zenith, +90 = toward a larger azimuth (to the right), 180 =
+ * down at the water. A kite flies where its leading edge points; parked at
+ * the edge of the window it points +-90 (level, into the wind: wingtip over
+ * wingtip). Overhead the frame follows the kite's azimuth.
+ */
+export function kiteNoseVector(azimuthDeg: number, elevationDeg: number, headingDeg: number, out: WindowVec): WindowVec {
+  const a = deg2rad(azimuthDeg);
+  const e = deg2rad(clamp(elevationDeg, 0, 90));
+  const h = deg2rad(headingDeg);
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const se = Math.sin(e);
+  const ch = Math.cos(h);
+  const sh = Math.sin(h);
+  out.d = -ch * se * ca - sh * sa;
+  out.r = -ch * se * sa + sh * ca;
+  out.u = ch * Math.cos(e);
+  return out;
+}
+
+/** `kiteHeading` (deg) of a direction at a kite's spot: the inverse of {@link kiteNoseVector}. */
+export function kiteHeadingOf(v: WindowVec, azimuthDeg: number, elevationDeg: number): number {
+  const a = deg2rad(azimuthDeg);
+  const e = deg2rad(clamp(elevationDeg, 0, 90));
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const se = Math.sin(e);
+  const up = -v.d * se * ca - v.r * se * sa + v.u * Math.cos(e);
+  const right = -v.d * sa + v.r * ca;
+  return Math.atan2(right, up) * RAD2DEG;
+}
+
+/**
+ * `kiteHeading` (deg) of a kite sitting parked at (azimuth, elevation) in a
+ * window the apparent wind has turned by `shiftDeg`: level and into the wind
+ * (wingtip over wingtip), overhead wings level. As the server's KiteFlight.parkedNose.
+ */
+export function parkedKiteHeading(azimuthDeg: number, elevationDeg: number, shiftDeg = 0): number {
+  const rel = azimuthDeg - shiftDeg;
+  const low = rel >= 0 ? 90 : -90;
+  const t = clamp((elevationDeg - 70) / 18, 0, 1);
+  const k = t * t * (3 - 2 * t);
+  return signedAngleDelta(0, low + signedAngleDelta(low, rel) * k);
 }
 
 /** Health-bar colour shared by the 2D bar and the 3D label bar. */

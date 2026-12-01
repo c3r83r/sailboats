@@ -104,11 +104,13 @@ public class LakeWorld {
     private static final double SWIM_SPEED = 0.12;
     private static final double RAKE_MIN_DRIVE = 0.3;
     // Kite: keeps flying in lulls down to this fraction of the launch minimum, for
-    // up to the grace time below it; lands at this window-edge spot (deg).
+    // up to the grace time below it; lands at this window-edge spot (deg off the
+    // apparent downwind), flown out to the very edge of the window for it.
     private static final double KITE_KEEP_FRACTION = 0.7;
     private static final long KITE_LULL_GRACE_MS = 2500;
     private static final double KITE_LANDING_AZ = 82;
     private static final double KITE_LANDING_EL = 10;
+    private static final double KITE_LANDING_EDGE = 86;
     // A kite pulling harder than this drags a rider standing on the sand.
     private static final double BEACH_DRAG_PULL = 1.2;
     // Board speed vs. wind in apparent-wind sums (speed units vs. wind units).
@@ -140,11 +142,17 @@ public class LakeWorld {
     // Waves inside a lagoon, as a fraction of the open lake's.
     private static final double LAGOON_WAVES = 0.15;
     private static final long RIG_RAISE_MS = 1500;
-    private static final long KITE_RELAUNCH_MS = 2200;
-    // Kite window: azimuth edge, riding elevation, how fast a dropped kite sinks.
+    // Kite relaunch: it slides along the water to the window edge (deg/s) and
+    // rises there (deg off the apparent downwind), at the earliest after this.
+    private static final long KITE_RELAUNCH_MIN_MS = 1500;
+    private static final double KITE_RELAUNCH_SLIDE = 35;
+    private static final double KITE_RELAUNCH_AZ = 76;
+    // Kite window: azimuth edge (in-air redirects), riding elevation, how fast a
+    // dropped kite sinks, how fast its parking edge follows the bar (deg/s).
     private static final double KITE_EDGE_DEG = 85;
     private static final double KITE_RIDE_ELEVATION = 35;
     private static final double KITE_CLIMB_RATE = 45; // deg/s down to the water
+    private static final double KITE_EDGE_RATE = 12;
     // A launch ends once the kite is this close (deg of clock angle) to its spot,
     // or as soon as the rider steers it (bar tilt beyond this).
     private static final double KITE_LAUNCH_DONE_DEG = 6;
@@ -173,11 +181,17 @@ public class LakeWorld {
     // Kite power zone: travel is efficient when the kite flies a bit toward the
     // side you head to (fraction of the heading-vs-downwind angle).
     private static final double KITE_LEAD = 0.4;
-    private static final double KITE_RIDE_POWER = 0.6; // raw window power at the riding spot
+    // Kite pull (see kiteWindowPower): parked at the edge of the window, plus
+    // this much deep in the power zone, at most; the pull that counts for
+    // overpowering is smoothed over this long (s), so a loop's surge is not a crash.
+    private static final double KITE_PULL_EDGE = 0.45;
+    private static final double KITE_PULL_ZONE = 1.1;
     private static final double KITE_POWER_ZONE_MAX = 1.6;
-    // How much of the apparent-wind turn of the window is modelled (kept mild).
-    private static final double APPARENT_WINDOW = 0.6;
-    private static final double APPARENT_WINDOW_MAX = 35;
+    private static final double KITE_PULL_LAG = 0.4;
+    // The window turns with the apparent wind (true wind minus the board's
+    // motion), up to this far, following the board's speed with this lag (s).
+    private static final double APPARENT_WINDOW_MAX = 70;
+    private static final double APPARENT_LAG = 1.0;
     // Windsurf: the rider counters the rig up to this load (wind x sheet), leaning this much.
     private static final double RIDER_HOLD = 2.6;
     private static final double RIDER_LEAN_DEG = 14;
@@ -1081,20 +1095,13 @@ public class LakeWorld {
             boat.setRigDown(true);
             boat.setRigUpAt(0);
         } else if (boat.isRigDown()) {
-            if (boat.getRigUpAt() == 0) {
-                boat.setRigUpAt(now + (kite ? KITE_RELAUNCH_MS : RIG_RAISE_MS));
+            if (kite) {
+                relaunchKite(boat, now, heading, localDir);
+            } else if (boat.getRigUpAt() == 0) {
+                boat.setRigUpAt(now + RIG_RAISE_MS);
             } else if (now >= boat.getRigUpAt()) {
                 boat.setRigDown(false);
                 boat.setRigUpAt(0);
-                if (kite) {
-                    // A kite relaunches from the window edge on the side we head to
-                    // and is flown calmly up to its riding spot (book s. 32).
-                    double rel = signedDelta(heading, localDir);
-                    boat.setKiteAngle(Math.copySign(KITE_EDGE_DEG * 0.9, rel == 0 ? 1 : rel));
-                    boat.setKiteElevation(10);
-                    KiteFlight.settle(boat);
-                    boat.setKiteLaunching(true);
-                }
             }
         }
         boolean rigUp = !boat.isRigDown();
@@ -1124,24 +1131,35 @@ public class LakeWorld {
                     boat.setKiteSending(true);
                     boat.setSendQuality(BoardJumps.sendQuality(boat.getKiteAngle(), boat.getKiteElevation(), relNow));
                 }
-                // Apparent wind turns the window away from the direction of travel.
+                // The window is set by the apparent wind: the true wind minus the
+                // board's own motion turns it away from the direction of travel.
                 double relRad = Math.toRadians(relNow);
-                double boardSpeed = boat.getSpeed();
                 // Board speed and wind are in different units (HUD x4 vs x10): scale first.
-                double vs = APPARENT_SPEED * boardSpeed;
+                double vs = APPARENT_SPEED * boat.getSpeed();
                 double turnDeg = Math.toDegrees(Math.atan2(-vs * Math.sin(relRad), windUnits - vs * Math.cos(relRad)));
                 // Smoothed: the window follows the speed with some lag, which keeps the
                 // speed / window / autopilot loop from oscillating.
-                double shiftTarget = clampFinite(APPARENT_WINDOW * turnDeg, -APPARENT_WINDOW_MAX, APPARENT_WINDOW_MAX);
-                boat.setKiteShift(boat.getKiteShift() + (shiftTarget - boat.getKiteShift()) * (DELTA_SECONDS / 1.5));
+                double shiftTarget = clampFinite(turnDeg, -APPARENT_WINDOW_MAX, APPARENT_WINDOW_MAX);
+                boat.setKiteShift(boat.getKiteShift()
+                    + (shiftTarget - boat.getKiteShift()) * Math.min(1, DELTA_SECONDS / APPARENT_LAG));
+                double shift = boat.getKiteShift();
+                // Where the kite parks: the edge of that window, deeper in with the bar
+                // pulled in; flown right out to the edge to be landed. It eases there (a
+                // relaunched kite starts out at the very edge), carrying a parked kite along.
+                double parking = KiteFlight.parkingEdge(clampFinite(boat.getSailTrim(), 0, 1));
+                double edgeTarget = landingKite ? KITE_LANDING_EDGE : parking;
+                boat.setKiteEdge(moveToward(boat.getKiteEdge(), edgeTarget, KITE_EDGE_RATE * DELTA_SECONDS));
+                double edge = boat.getKiteEdge();
                 if (boat.isKiteSending()) {
                     // The send: a hard pull on the back hand, straight up to 12.
-                    boat.setKiteAngle(moveToward(boat.getKiteAngle(), 0, BoardJumps.SEND_RATE * DELTA_SECONDS));
-                    boat.setKiteElevation(moveToward(boat.getKiteElevation(), 90, BoardJumps.SEND_RATE * DELTA_SECONDS));
-                    KiteFlight.settle(boat);
+                    double fromAz = boat.getKiteAngle();
+                    double fromEl = boat.getKiteElevation();
+                    boat.setKiteAngle(moveToward(fromAz, 0, BoardJumps.SEND_RATE * DELTA_SECONDS));
+                    boat.setKiteElevation(moveToward(fromEl, 90, BoardJumps.SEND_RATE * DELTA_SECONDS));
+                    KiteFlight.followMove(boat, fromAz, fromEl, shift, DELTA_SECONDS);
                     boat.setKiteLaunching(false);
                 } else {
-                    // A kite in light wind is lazier; none is ever flung about.
+                    // A kite in light wind is lazier.
                     double pace = kitePace(windUnits);
                     boolean handsOn = Math.abs(boat.getKiteSteer()) > KITE_TAKEOVER_STEER;
                     if (handsOn) {
@@ -1150,35 +1168,35 @@ public class LakeWorld {
                     boolean crashed;
                     if (landingKite) {
                         // Bring it down at the window edge on its current side.
-                        double side = boat.getKiteAngle() >= 0 ? 1 : -1;
+                        double side = boat.getKiteAngle() - shift >= 0 ? 1 : -1;
                         boat.setKiteLaunching(false);
-                        crashed = KiteFlight.flyTo(boat, side * KITE_LANDING_AZ, KITE_LANDING_EL, pace, DELTA_SECONDS);
+                        crashed = KiteFlight.flyTo(boat, windowSpot(shift, side * KITE_LANDING_AZ), KITE_LANDING_EL,
+                            shift, edge, pace, DELTA_SECONDS);
                     } else if (boat.isZenith() || boat.isKiteAuto() || boat.isKiteLaunching()) {
-                        double targetAz = boat.isZenith() ? 0
-                            : clampFinite(boat.getKitePosTarget() * KITE_EDGE_DEG + 0.5 * boat.getKiteShift(), -85, 85);
+                        // The autopilot parks it at the edge on the side we head to.
+                        double targetAz = boat.isZenith() ? boat.getKiteAngle()
+                            : windowSpot(shift, kiteSide(boat, shift) * parking);
                         // In a blow the autopilot flies higher, out of the power zone,
                         // before the pull gets dangerous.
                         double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
                         double load = windUnits * bar / VesselClass.KITE_OVERPOWER;
                         double rideEl = KITE_RIDE_ELEVATION + 35 * clampFinite((load - 0.7) / 0.35, 0, 1);
-                        // Safety: deep in the power zone near the overpower limit,
-                        // take it up.
-                        double pullNow = windUnits * bar
-                            * kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
-                        if (pullNow > 0.85 * VesselClass.KITE_OVERPOWER) {
+                        // Safety: deep in the power zone near the overpower limit, take it up.
+                        if (boat.getKitePull() > 0.85 * VesselClass.KITE_OVERPOWER) {
                             rideEl = Math.max(rideEl, 70);
                         }
                         double targetEl = boat.isZenith() ? 90 : rideEl;
-                        crashed = KiteFlight.flyTo(boat, targetAz, targetEl, pace, DELTA_SECONDS);
-                        if (boat.isKiteLaunching() && Math.abs(KiteFlight.clockOf(targetAz, targetEl)
-                            - KiteFlight.clockOf(boat.getKiteAngle(), boat.getKiteElevation())) < KITE_LAUNCH_DONE_DEG) {
-                            boat.setKiteLaunching(false); // up at its spot: the rider has it
+                        crashed = KiteFlight.flyTo(boat, targetAz, targetEl, shift, edge, pace, DELTA_SECONDS);
+                        if (boat.isKiteLaunching() && KiteFlight.isParked(boat, shift)
+                            && KiteFlight.angleBetween(KiteFlight.position(targetAz, targetEl),
+                                KiteFlight.position(boat.getKiteAngle(), boat.getKiteElevation())) < KITE_LAUNCH_DONE_DEG) {
+                            boat.setKiteLaunching(false); // parked at its spot: the rider has it
                         }
                     } else {
-                        crashed = KiteFlight.steer(boat, boat.getKiteSteer(), pace, DELTA_SECONDS);
+                        crashed = KiteFlight.fly(boat, boat.getKiteSteer(), shift, edge, pace, DELTA_SECONDS);
                     }
                     if (crashed) {
-                        // Steered into the water: it lies there until relaunched.
+                        // Flown into the water: it lies there until relaunched.
                         boat.setRigDown(true);
                         boat.setRigUpAt(0);
                         boat.setKiteUp(false);
@@ -1186,11 +1204,12 @@ public class LakeWorld {
                     }
                 }
             } else {
+                // In the water it lies where it fell, at the end of its lines.
                 boat.setKiteSending(false);
                 boat.setKiteLaunching(false);
                 boat.setKiteShift(0);
                 boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
-                KiteFlight.settle(boat);
+                KiteFlight.settle(boat, 0);
             }
             double az = Math.toRadians(boat.getKiteAngle());
             double windowPower = rigUp ? kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(),
@@ -1200,13 +1219,16 @@ public class LakeWorld {
             double match = Math.max(0, Math.cos(az - Math.toRadians(rel * KITE_LEAD)));
             drive = windowPower * bar * match;
             double power = windUnits * windowPower * bar;
-            if (power > VesselClass.KITE_OVERPOWER) {
+            // A loop's surge through the power zone passes; a pull that stays too strong does not.
+            boat.setKitePull(boat.getKitePull() + (power - boat.getKitePull()) * Math.min(1, DELTA_SECONDS / KITE_PULL_LAG));
+            if (boat.getKitePull() > VesselClass.KITE_OVERPOWER) {
                 // Overpowered: the kite yanks the rider off the board.
                 boat.setCapsized(true);
                 boat.setCapsizedAt(now);
                 boat.setSpeed(0);
                 boat.setRigDown(true);
                 boat.setKiteUp(false);
+                boat.setKitePull(0);
                 return;
             }
             if (boat.isKiteSending() && boat.getKiteElevation() >= BoardJumps.POP_ELEVATION
@@ -1356,7 +1378,7 @@ public class LakeWorld {
             boat.setKiteLaunching(false);
             boat.setKiteShift(0);
             boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
-            KiteFlight.settle(boat);
+            KiteFlight.settle(boat, 0);
         }
         if (boat.getJumpLatch() > 0) {
             boat.setJumpLatch(boat.getJumpLatch() - 1);
@@ -1364,17 +1386,61 @@ public class LakeWorld {
     }
 
     /**
-     * Kite pull at a window spot (azimuth vs. the apparent downwind): 1.0 at the
-     * usual riding spot (35 deg up, 30 deg off the middle), more deep in the power
-     * zone, nothing at the edge or overhead; a little more higher up, where the
-     * wind is stronger (wind gradient).
+     * Relaunching a kite from the water (book s. 32): it lies at the end of its
+     * lines where it fell; the rider pulls one back line and it slides along the
+     * surface to the edge of the window - on its own side when it lies well off
+     * to one, else on the side we head to - rises there and is flown calmly up to
+     * its riding spot.
+     */
+    private void relaunchKite(BoatState boat, long now, double heading, double localDir) {
+        if (boat.getRigUpAt() == 0) {
+            boat.setRigUpAt(now + KITE_RELAUNCH_MIN_MS);
+        }
+        double shift = boat.getKiteShift();
+        double rel = boat.getKiteAngle() - shift;
+        double travel = signedDelta(heading, localDir);
+        double side = Math.abs(rel) > 20 ? Math.signum(rel) : travel >= 0 ? 1 : -1;
+        double spot = windowSpot(shift, side * KITE_RELAUNCH_AZ);
+        boat.setKiteAngle(moveToward(boat.getKiteAngle(), spot, KITE_RELAUNCH_SLIDE * DELTA_SECONDS));
+        boat.setKiteElevation(moveToward(boat.getKiteElevation(), 0, KITE_CLIMB_RATE * DELTA_SECONDS));
+        if (now >= boat.getRigUpAt() && Math.abs(boat.getKiteAngle() - spot) < 1.0) {
+            boat.setRigDown(false);
+            boat.setRigUpAt(0);
+            boat.setKiteElevation(KiteFlight.WATER_EL + 3);
+            boat.setKiteEdge(Math.min(KITE_LANDING_EDGE, Math.abs(spot - shift)));
+            KiteFlight.settle(boat, shift);
+            boat.setKitePull(0);
+            boat.setKiteLaunching(true);
+        }
+    }
+
+    /** True azimuth of a spot {@code relDeg} off the apparent downwind (window turned by {@code shift}). */
+    private static double windowSpot(double shift, double relDeg) {
+        return clampFinite(shift + relDeg, -KiteFlight.MAX_AZIMUTH, KiteFlight.MAX_AZIMUTH);
+    }
+
+    /** The side of the window the autopilot parks the kite on: the one we head to (the rider's pick). */
+    private static double kiteSide(BoatState boat, double shift) {
+        double pos = boat.getKitePosTarget();
+        if (Math.abs(pos) > 0.02) {
+            return Math.signum(pos);
+        }
+        return boat.getKiteAngle() - shift >= 0 ? 1 : -1;
+    }
+
+    /**
+     * Kite pull at a window spot (azimuth vs. the apparent downwind): about 0.65
+     * parked at the edge of the window at the riding height (a parked kite pulls:
+     * that is how one rides; more with the bar in, which parks it deeper), up to
+     * 1.6 deep in the power zone, nothing overhead (the lines pull straight up);
+     * a little more higher up, where it blows harder (wind gradient).
      */
     private static double kiteWindowPower(double azimuthDeg, double elevationDeg) {
-        double az = Math.toRadians(azimuthDeg);
-        double el = Math.toRadians(elevationDeg);
-        double raw = Math.pow(Math.max(0, Math.cos(el) * Math.cos(az)), 1.5);
+        double el = Math.toRadians(clampFinite(elevationDeg, 0, 90));
+        double depth = Math.max(0, Math.cos(Math.toRadians(azimuthDeg)));
+        double level = Math.pow(Math.cos(el) / Math.cos(Math.toRadians(KITE_RIDE_ELEVATION)), 1.2);
         double gradient = (0.85 + 0.3 * Math.sin(el)) / 1.02;
-        return Math.min(KITE_POWER_ZONE_MAX, raw / KITE_RIDE_POWER * gradient);
+        return Math.min(KITE_POWER_ZONE_MAX, level * gradient * (KITE_PULL_EDGE + KITE_PULL_ZONE * Math.pow(depth, 1.5)));
     }
 
     /**
@@ -1385,18 +1451,22 @@ public class LakeWorld {
     private void flyKiteOnFoot(BoatState boat, double localDir, double windUnits) {
         boat.setKiteUp(true);
         boat.setKiteSending(false);
+        boat.setKiteShift(0); // standing: the true wind is the apparent wind
         if (Math.abs(boat.getKiteSteer()) > KITE_TAKEOVER_STEER) {
             boat.setKiteLaunching(false);
         }
+        double parking = KiteFlight.parkingEdge(clampFinite(boat.getSailTrim(), 0, 1));
+        boat.setKiteEdge(moveToward(boat.getKiteEdge(), parking, KITE_EDGE_RATE * DELTA_SECONDS));
         boolean crashed;
         if (boat.isZenith() || boat.isKiteAuto() || boat.isKiteLaunching()) {
             // On land: park it overhead (a launch on the beach ends at 12).
-            crashed = KiteFlight.flyTo(boat, 0, 90, kitePace(windUnits), DELTA_SECONDS);
+            crashed = KiteFlight.flyTo(boat, boat.getKiteAngle(), 90, 0, boat.getKiteEdge(), kitePace(windUnits),
+                DELTA_SECONDS);
             if (boat.getKiteElevation() >= 78) {
                 boat.setKiteLaunching(false);
             }
         } else {
-            crashed = KiteFlight.steer(boat, boat.getKiteSteer(), kitePace(windUnits), DELTA_SECONDS);
+            crashed = KiteFlight.fly(boat, boat.getKiteSteer(), 0, boat.getKiteEdge(), kitePace(windUnits), DELTA_SECONDS);
         }
         if (crashed) {
             boat.setRigDown(true);
@@ -1423,8 +1493,11 @@ public class LakeWorld {
         return clampFinite(windUnits / 2.5, 0.7, 1.15);
     }
 
+    /** Low at the edge of the (apparent) window: there it can be laid on the water. */
     private static boolean kiteAtLandingSpot(BoatState boat) {
-        return Math.abs(boat.getKiteAngle()) >= KITE_LANDING_AZ - 6 && boat.getKiteElevation() <= KITE_LANDING_EL + 6;
+        boolean out = Math.abs(boat.getKiteAngle() - boat.getKiteShift()) >= KITE_LANDING_AZ - 6
+            || Math.abs(boat.getKiteAngle()) >= KiteFlight.MAX_AZIMUTH - 2;
+        return out && boat.getKiteElevation() <= KITE_LANDING_EL + 6;
     }
 
     /** Deep water drifts a board; here the rider can stand on the bottom. */
@@ -1438,15 +1511,17 @@ public class LakeWorld {
      */
     private void flyBoard(BoatState boat, long now, double localDir, double windUnits, boolean kite) {
         boat.setJumpLatch(0);
-        if (kite) {
-            // In the air the kite is moved by the jump itself (held at 12, then redirected).
-            boat.setKiteLaunching(false);
-            KiteFlight.settle(boat);
-        }
+        double fromAz = boat.getKiteAngle();
+        double fromEl = boat.getKiteElevation();
         double rel = signedDelta(boat.getHeading(), localDir);
         BoardJumps.Landing landing = kite
             ? BoardJumps.flyKite(boat, rel, windUnits, KITE_EDGE_DEG, KITE_LEAD)
             : BoardJumps.flyWindsurf(boat, windUnits);
+        if (kite) {
+            // In the air the kite is moved by the jump itself (held at 12, then redirected).
+            boat.setKiteLaunching(false);
+            KiteFlight.followMove(boat, fromAz, fromEl, boat.getKiteShift(), DELTA_SECONDS);
+        }
         double speed = boat.getSpeed() * (1 - 0.12 * DELTA_SECONDS);
         double hr = Math.toRadians(boat.getHeading());
         double wr = Math.toRadians(localDir);
@@ -1496,7 +1571,11 @@ public class LakeWorld {
         boat.setKiteHeading(0);
         boat.setKiteSteer(0);
         boat.setKiteShift(0);
-        boat.setKiteClockRate(0);
+        boat.setKiteSpeed(0);
+        boat.setKiteTurnRate(0);
+        boat.setKiteBarTilt(0);
+        boat.setKiteEdge(KiteFlight.parkingEdge(0.6));
+        boat.setKitePull(0);
         boat.setKiteLaunching(false);
         boat.setReversing(false);
         boat.setPlaning(false);
@@ -1670,10 +1749,8 @@ public class LakeWorld {
                 boolean windsurf = v == VesselClass.WINDSURF;
                 boolean engine = v.hasEngine();
                 boolean jet = v.motorOnly();
-                // The bar as it is held: the rider's own tilt, else what the
-                // autopilot is gently applying.
-                double barTilt = Math.abs(boat.getKiteSteer()) > 0.05 ? boat.getKiteSteer()
-                    : clampFinite(boat.getKiteClockRate() / KiteFlight.CLOCK_RATE, -1, 1);
+                // The bar as it is held: the rider's own tilt, or what the autopilot applies.
+                double barTilt = clampFinite(boat.getKiteBarTilt(), -1, 1);
                 long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
                 boolean jumped = board && boat.getLastJumpHeight() > 0;
                 return BoatStateDto.builder()
