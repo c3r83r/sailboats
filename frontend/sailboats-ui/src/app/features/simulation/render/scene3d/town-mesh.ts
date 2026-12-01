@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { TerrainField } from '../terrain-field';
 import { TownLayout, houseCorners } from '../town-layout';
 import { Environment } from '../weather-visuals';
-import { setSrgb } from './sky-dome';
+import { enhanceAlbedo } from './pbr-albedo';
+import { setSrgb } from './three-color';
 import { TerrainRelief } from './terrain-mesh';
 
 /**
@@ -42,8 +43,8 @@ export class TownMesh {
   private readonly roofGeo: THREE.BufferGeometry;
   private readonly plazaGeo: THREE.CylinderGeometry;
   private readonly postGeo: THREE.CylinderGeometry;
-  private readonly wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
-  private readonly roofMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+  private readonly wallMat = enhanceAlbedo(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, envMapIntensity: 0.5 }), 'walls');
+  private readonly roofMat = enhanceAlbedo(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, envMapIntensity: 0.5 }), 'roofs');
   private readonly plazaMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#cbbf9f'), roughness: 1 });
   private readonly deckMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#8a6a44'), roughness: 0.9 });
   private readonly postMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#4e3a22'), roughness: 0.9 });
@@ -127,6 +128,8 @@ export class TownMesh {
           k++;
         }
       }
+      walls.castShadow = walls.receiveShadow = true;
+      roofs.castShadow = roofs.receiveShadow = true;
       this.add(walls, roofs, windows);
     }
 
@@ -138,6 +141,7 @@ export class TownMesh {
         this.m.compose(this.p.set(t.plazaX, y, t.plazaY), this.q, this.s.set(t.plazaRadius, 1, t.plazaRadius));
         plazas.setMatrixAt(i, this.m);
       });
+      plazas.receiveShadow = true;
       this.add(plazas);
     }
 
@@ -180,6 +184,7 @@ export class TownMesh {
           }
         }
       }
+      decks.castShadow = decks.receiveShadow = true;
       this.add(decks);
       if (postSpots.length) {
         const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, postSpots.length / 2);
@@ -189,6 +194,7 @@ export class TownMesh {
           this.m.compose(this.p.set(postSpots[i], PIER_POST_BOTTOM + postLen / 2, postSpots[i + 1]), this.q, this.s.set(1, postLen, 1));
           posts.setMatrixAt(i / 2, this.m);
         }
+        posts.castShadow = true;
         this.add(posts);
       }
     }

@@ -94,6 +94,9 @@ export class BuoyLayer {
     const topH = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.3, 0.05, 0.09)), whiteMat);
     topH.position.y = 1.13;
     grp.add(topH);
+    grp.traverse((o) => {
+      o.castShadow = true; // only rendered into the shadow map on medium/high
+    });
     return grp;
   }
 }

@@ -4,6 +4,7 @@ import { TerrainField } from '../terrain-field';
 import { buildTownLayouts } from '../town-layout';
 import { ChannelMarks } from './channel-marks';
 import { LighthouseLayer } from './lighthouse-layer';
+import { QualityProfile } from './quality';
 import { FrameContext, SceneModule } from './scene-types';
 import { TerrainMesh, TerrainRelief } from './terrain-mesh';
 import { TownMesh } from './town-mesh';
@@ -56,7 +57,7 @@ export class WorldLayer implements SceneModule {
     this.field = field;
     if (map && field) {
       this.relief = new TerrainRelief(field);
-      this.terrainMesh.build(field, this.relief);
+      this.terrainMesh.build(field, this.relief, map.lagoons ?? []);
       this.towns.build(buildTownLayouts(map, field), field, this.relief);
       this.lighthouses.build(map.landmarks ?? [], this.relief);
       this.marks.build(map.waterways ?? []);
@@ -68,6 +69,10 @@ export class WorldLayer implements SceneModule {
       this.marks.build(map?.waterways ?? []);
     }
     return true;
+  }
+
+  setQuality(profile: QualityProfile): void {
+    this.terrainMesh.setQuality(profile);
   }
 
   update(frame: FrameContext): void {

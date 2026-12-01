@@ -15,6 +15,16 @@ const MIN_RADIUS = 2.6;
 const MAX_RADIUS = 24;
 const ZOOM_STEP = 1.12;
 const LOOK_HEIGHT = 1.45; // look above the boat: horizon mid-frame, room for the clouds
+const FRAMING_RATE = 3; // 1/s — easing to a new vessel's framing
+/** Kite framing: ease rate (1/s), how far the camera swings to look at the kite, look point share, back-off, tilt, wider FOV (deg). */
+const SUBJECT_RATE = 1.6;
+const SUBJECT_YAW_SHARE = 0.8;
+const SUBJECT_LOOK_SHARE = 0.42;
+const SUBJECT_BACKOFF = 0.4;
+const SUBJECT_DIP = 0.12;
+const SUBJECT_FOV = 10;
+const SUBJECT_HIGH_BACKOFF = 0.45;
+const SUBJECT_HIGH_LOOK = 0.16;
 const YAW_RATE = 3.5; // 1/s — trails the turn with a gentle lag
 const POSITION_RATE = 6;
 const LOOK_RATE = 8;
@@ -39,6 +49,16 @@ export class ChaseCamera {
   private orbit = 0; // azimuth offset (rad) added to the astern view
   private elevation = DEFAULT_ELEVATION;
   private radius = DEFAULT_RADIUS;
+  /** Per-vessel framing (radius factor, look height), eased toward the target. */
+  private framing = 1;
+  private lookHeight = LOOK_HEIGHT;
+  private framingTarget = 1;
+  private lookHeightTarget = LOOK_HEIGHT;
+  /** A second subject kept in frame (the player's kite), eased in and out. */
+  private readonly subject = new THREE.Vector3();
+  private subjectOn = false;
+  private subjectWeight = 0;
+  private subjectYaw = 0;
   private yaw: number | null = null;
   private ready = false;
   private readonly look = new THREE.Vector3();
@@ -58,6 +78,25 @@ export class ChaseCamera {
   zoom(deltaY: number): void {
     const factor = deltaY < 0 ? 1 / ZOOM_STEP : ZOOM_STEP;
     this.radius = clamp(this.radius * factor, MIN_RADIUS, MAX_RADIUS);
+  }
+
+  /**
+   * Frames the player's vessel: `radiusScale` multiplies the (zoomable)
+   * distance, `lookHeight` is how far above the hull the camera aims.
+   */
+  setFraming(radiusScale: number, lookHeight: number): void {
+    this.framingTarget = radiusScale;
+    this.lookHeightTarget = lookHeight;
+  }
+
+  /**
+   * Keeps a second point in frame (world coordinates) — the kite: the camera
+   * swings round behind the rider on the side away from it, looks between the
+   * two, backs off and widens a little. `active` false eases back.
+   */
+  setSubject(x: number, y: number, z: number, active: boolean): void {
+    this.subject.set(x, y, z);
+    this.subjectOn = active;
   }
 
   /** Back to the default astern view (orbit and tilt), keeping the zoom. */
@@ -90,11 +129,34 @@ export class ChaseCamera {
   ): void {
     this.elevation = clamp(this.elevation + this.pitchDir * PITCH_SPEED * dt, MIN_ELEVATION, MAX_ELEVATION);
     this.orbit += this.orbitDir * ORBIT_SPEED * dt;
-    const camDist = this.radius * Math.cos(this.elevation);
-    const camHeight = this.radius * Math.sin(this.elevation);
+    const fk = this.ready ? smoothingFactor(FRAMING_RATE, dt) : 1;
+    this.framing += (this.framingTarget - this.framing) * fk;
+    this.lookHeight += (this.lookHeightTarget - this.lookHeight) * fk;
+    this.subjectWeight += ((this.subjectOn ? 1 : 0) - this.subjectWeight) * (this.ready ? smoothingFactor(SUBJECT_RATE, dt) : 1);
+    const sw = this.subjectWeight;
+    // A kite high overhead needs the camera further back and aimed higher.
+    const sHorizNow = Math.hypot(this.subject.x - boatX, this.subject.z - boatZ);
+    const high = sw * clamp((Math.atan2(this.subject.y - boatY, sHorizNow) - 0.7) / 0.8, 0, 1);
+    const radius = this.radius * this.framing * (1 + SUBJECT_BACKOFF * sw + SUBJECT_HIGH_BACKOFF * high);
+    const elevation = Math.max(MIN_ELEVATION, this.elevation - SUBJECT_DIP * sw);
+    const camDist = radius * Math.cos(elevation);
+    const camHeight = radius * Math.sin(elevation);
+    const fov = FOV + SUBJECT_FOV * sw;
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
 
-    // Ease the azimuth toward the heading, the shortest way round the circle.
-    const targetYaw = headRad + this.orbit;
+    // Ease the azimuth toward the heading (or, with a subject, toward the view
+    // from behind the rider at it), the shortest way round the circle.
+    const sdx = this.subject.x - boatX;
+    const sdz = this.subject.z - boatZ;
+    const sHoriz = Math.hypot(sdx, sdz);
+    if (sHoriz > 0.5) {
+      this.subjectYaw = Math.atan2(sdz, sdx); // stays put while the kite is overhead
+    }
+    const yawW = sw * SUBJECT_YAW_SHARE * Math.min(1, sHoriz / 2.5);
+    const targetYaw = headRad + signedRadDelta(headRad, this.subjectYaw) * yawW + this.orbit;
     if (this.yaw === null || !this.ready) {
       this.yaw = targetYaw;
     } else {
@@ -110,7 +172,10 @@ export class ChaseCamera {
         this.desired.y = ground + clearance;
       }
     }
-    this.lookTarget.set(boatX, boatY + LOOK_HEIGHT, boatZ);
+    this.lookTarget.set(boatX, boatY + this.lookHeight, boatZ);
+    if (sw > 0) {
+      this.lookTarget.lerp(this.subject, SUBJECT_LOOK_SHARE * sw + SUBJECT_HIGH_LOOK * high);
+    }
     if (!this.ready) {
       this.camera.position.copy(this.desired);
       this.look.copy(this.lookTarget);

@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { CloudCell, GraphicsQuality } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
 import { cloudX, cloudY } from '../weather-visuals';
+import { qualityProfile } from './quality';
 import { FrameContext, SceneModule, VIEW_RADIUS } from './scene-types';
-import { setSrgb } from './sky-dome';
+import { setSrgb } from './three-color';
 
 /** Upper bound on cloud puffs drawn per frame. */
 const PUFF_BUDGET: Readonly<Record<GraphicsQuality, number>> = { low: 120, medium: 220, high: 400 };
@@ -231,6 +232,13 @@ export class CloudLayer implements SceneModule {
     const fadeStart = Math.min(CLOUD_RANGE - CLOUD_FADE_SPAN, Math.max(CLOUD_FADE_START, frame.env.fogFar * 0.8));
     const cam = frame.camera.position;
     const q = frame.camera.quaternion; // billboards face the camera
+    // High quality: puffs on the sunward side of a cloud are lit, the far side shaded.
+    const lit = qualityProfile(frame.quality).litClouds ? frame.env.sunlight : 0;
+    const el = frame.env.sun.elevation;
+    const az = frame.env.sun.azimuth;
+    const sx = Math.cos(az) * Math.cos(el);
+    const sy = Math.sin(el);
+    const sz = Math.sin(az) * Math.cos(el);
     let idx = 0;
     // Draw far to near so the soft edges blend roughly in order.
     for (let v = n - 1; v >= 0; v--) {
@@ -256,7 +264,16 @@ export class CloudLayer implements SceneModule {
         const fade = Math.max(0, Math.min(1, (this.p.distanceTo(cam) - fadeStart) / CLOUD_FADE_SPAN));
         this.m.compose(this.p, q, this.s.set(size, size * layout[o + 4], 1));
         this.puffs.setMatrixAt(idx, this.m);
-        const tone = Math.max(0, Math.min(1, h * 0.75 + 0.25 + layout[o + 5]));
+        let tone = h * 0.75 + 0.25 + layout[o + 5];
+        if (lit > 0) {
+          // Offset of the puff from the cloud's core, against the sun direction.
+          const ox = layout[o];
+          const oy = ((h - 0.45) * height) / r;
+          const oz = layout[o + 1];
+          const len = Math.hypot(ox, oy, oz) || 1;
+          tone += 0.35 * lit * ((ox * sx + oy * sy + oz * sz) / len);
+        }
+        tone = Math.max(0, Math.min(1, tone));
         this.c.copy(this.shade).lerp(this.light, tone);
         if (cb) {
           // Graphite tower with a dark base; only the anvil is lighter.

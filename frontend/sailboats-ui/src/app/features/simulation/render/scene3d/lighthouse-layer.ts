@@ -152,6 +152,7 @@ export class LighthouseLayer {
       this.scene.add(glow);
     });
     for (const mesh of [towerMesh, gallery, lantern, roof]) {
+      mesh.castShadow = true; // only rendered into the shadow map on medium/high
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
       this.scene.add(mesh);

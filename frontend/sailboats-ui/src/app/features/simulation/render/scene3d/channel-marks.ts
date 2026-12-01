@@ -95,6 +95,7 @@ export class ChannelMarks {
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false; // bobbing every frame; a few dozen tiny meshes
+    mesh.castShadow = true;
     this.scene.add(mesh);
     return mesh;
   }
