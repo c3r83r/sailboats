@@ -237,6 +237,8 @@ export interface SimulationState {
   connected: boolean;
   controls: HelmControlState;
   boats: BoatState[];
+  /** Server clock (ms) of the snapshot `boats` came from (0 before the first one). */
+  serverTime: number;
   projectiles: Projectile[];
   buoys: Buoy[];
   islands: Island[];

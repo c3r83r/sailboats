@@ -160,6 +160,8 @@ const FALLBACK_LAND = '#86a860';
 })
 export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() boats: BoatState[] = [];
+  /** Server clock (ms) of the snapshot `boats` came from: drives jitter-free interpolation. */
+  @Input() serverTime = 0;
   @Input() projectiles: Projectile[] = [];
   @Input() buoys: Buoy[] = [];
   @Input() islands: Island[] = [];
@@ -365,7 +367,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.raster && !this.raster.done) {
       this.raster.step(RASTER_BUDGET_MS); // build the terrain image a slice per frame
     }
-    this.interp.update(this.boats, dt);
+    this.interp.update(this.boats, dt, this.serverTime);
     this.forgetDepartedBoats();
     if (this.panX !== 0 || this.panY !== 0) {
       // Pan speed scales with the visible span so it feels the same at any zoom.
