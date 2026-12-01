@@ -5,7 +5,7 @@
 // are drawn. Pure canvas helpers (no Angular, no three.js).
 
 import { SailControl, VesselClass, WorldMap } from '../../../../store/simulation/simulation.models';
-import { clamp, deg2rad, hashId } from '../../shared/sim-math';
+import { clamp, deg2rad, hashId, hueFromId } from '../../shared/sim-math';
 import { BeachConditions, BeachLife, BeachObstacle, LocalRider, beachLifeFor } from '../locals/beach-life';
 import { KITE_LINE_LENGTH } from '../sim-render-utils';
 import {
@@ -249,7 +249,7 @@ export class Locals2D {
         light: `hsl(${woodHue}, 46%, ${woodLight}%)`,
         dark: `hsl(${woodHue}, 44%, ${woodLight - 24}%)`,
         edge: `hsl(${woodHue}, 42%, 30%)`,
-        flag: `hsl(${hash % 360}, 82%, 56%)`,
+        flag: `hsl(${hueFromId(id)}, 82%, 56%)`,
       };
       this.colors.set(id, c);
     }
