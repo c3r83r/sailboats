@@ -35,6 +35,7 @@ import { BoatInterpolator } from '../../render/boat-interpolator';
 import { TerrainField, terrainWindFactor } from '../../render/terrain-field';
 import { TownLayout, buildTownLayouts } from '../../render/town-layout';
 import { TerrainRaster } from '../../render/world2d/terrain-raster';
+import { Locals2D } from '../../render/world2d/locals-2d';
 import { Weather2D } from '../../render/world2d/weather-2d';
 import { computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
 import { applyNightSky } from '../../render/night-sky';
@@ -380,6 +381,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly lastLanding = new Map<string, string | null>();
   private readonly splashes: Splash[] = [];
   private readonly lift = createJumpLift2D();
+  /** The towns' windsurfers and kiters (scenery, drawn like the boards). */
+  private readonly locals = new Locals2D();
 
   ngAfterViewInit(): void {
     const canvas = this.canvasRef?.nativeElement;
@@ -996,6 +999,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     // Wind blows over the islands too, so draw the particles on top of them.
     this.drawWindParticles(ctx, lake);
+    this.locals.draw(ctx, view, this.map, this.boats, this.windDirection, this.windStrength, this.env.daylight, this.weather?.waveHeight);
 
     if (this.boats.length) {
       const wakeNow = performance.now();

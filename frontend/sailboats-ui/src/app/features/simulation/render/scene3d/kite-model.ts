@@ -386,6 +386,14 @@ export class KiteKit implements VesselKit {
     writeLine(d.lines, 2, this.kitePoint(k, this.tipL, this.vHandA), this.toBoatFrame(this.vA.copy(this.vLeft), d), sag, p.t + 0.9);
     writeLine(d.lines, 3, this.kitePoint(k, this.tipR, this.vHandA), this.toBoatFrame(this.vA.copy(this.vRightEnd), d), sag, p.t + 1.3);
     (d.lines.geometry.attributes['position'] as THREE.BufferAttribute).needsUpdate = true;
+    // Walking to or from the beach the kite, lines and bar are packed away: only the board is carried.
+    const packed = walking && p.stowed;
+    d.kite.visible = !packed;
+    d.lines.visible = !packed;
+    d.bar.left.visible = !packed;
+    d.bar.right.visible = !packed;
+    d.bar.leftFloat.visible = !packed;
+    d.bar.rightFloat.visible = !packed;
     d.spray.update(p.planing && !down && !swimming && !p.airborne && !walking, Math.max(power, p.edge), p.t, p.dt);
     d.jump.update(p.lift, p.landing, p.richFx, p.dt);
   }
@@ -549,6 +557,9 @@ export class KiteKit implements VesselKit {
     const handL = this.vHandB.copy(barC).lerp(left, 0.5);
     if (walking) {
       handL.set(0.0, y0 + LEG * 0.92 + 0.05, 0.12);
+      if (p.stowed) {
+        handR.set(0.02, y0 + LEG * 0.62, -0.12); // no bar to hold: the free hand hangs
+      }
     }
     d.rider.pose(sh, fa, fb, hip, sc, walking ? this.walk.axis : right, handR, handL);
   }

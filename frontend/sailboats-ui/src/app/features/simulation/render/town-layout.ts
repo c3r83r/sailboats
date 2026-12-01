@@ -133,6 +133,11 @@ export function buildTownLayouts(map: WorldMap, field: TerrainField): TownLayout
   return layouts;
 }
 
+/** The map's layouts if {@link buildTownLayouts} has built them already, else undefined. Never builds. */
+export function builtTownLayouts(map: WorldMap): TownLayout[] | undefined {
+  return layoutCache.get(map);
+}
+
 /**
  * Lays out one town: a plaza at (landX, landY), a street running from it toward
  * the water (along `facing`) lined with houses, a ring of houses around the
