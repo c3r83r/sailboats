@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { KITE_LINE_LENGTH } from '../sim-render-utils';
+import { VESSEL_FRAMING } from './boat-visual';
 import { ChaseCamera } from './chase-camera';
 
 const DT = 1 / 60;
@@ -63,9 +65,35 @@ describe('ChaseCamera', () => {
     expect(cam.camera.position.distanceTo(new THREE.Vector3(60, 0, 60))).toBeLessThan(10);
   });
 
+  it('frames the rider and his kite on 25 m (5-unit) lines anywhere on the window', () => {
+    const boat = new THREE.Vector3(50, 0, 40);
+    const framing = VESSEL_FRAMING.kite;
+    for (const elevDeg of [15, 40, 70]) {
+      for (const azDeg of [-60, 0, 60]) {
+        const cam = new ChaseCamera();
+        cam.setFraming(framing.radius, framing.look);
+        // Heading +X, the wind blowing toward +Z: the kite downwind of the rider, on the lines' sphere.
+        const e = (elevDeg * Math.PI) / 180;
+        const a = (azDeg * Math.PI) / 180;
+        const kite = boat.clone().add(new THREE.Vector3(-Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(KITE_LINE_LENGTH));
+        cam.update(DT, boat.x, boat.y, boat.z, 0);
+        cam.setSubject(kite.x, kite.y, kite.z, true);
+        run(cam, 4, boat.x, boat.y, boat.z, 0);
+        cam.camera.updateMatrixWorld(true);
+        for (const p of [boat, kite]) {
+          const ndc = p.clone().project(cam.camera);
+          expect(Math.abs(ndc.x)).toBeLessThan(0.95);
+          expect(Math.abs(ndc.y)).toBeLessThan(0.95);
+          expect(ndc.z).toBeLessThan(1); // in front of the camera
+        }
+      }
+    }
+  });
+
   it('keeps a flying kite in frame, then eases back without swinging toward the origin when it falls', () => {
     const boat = new THREE.Vector3(50, 0, 40);
-    const kite = new THREE.Vector3(53, 4, 45);
+    // A kite on its 5-unit lines, downwind (+Z) and to the side, ~35 deg up.
+    const kite = new THREE.Vector3(52.2, 2.87, 43.4);
 
     // The same session twice: the kite falls in both, but one reports it at the
     // origin when it goes inactive (as the snapshot does once the kite is down).

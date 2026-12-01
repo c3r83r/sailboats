@@ -554,6 +554,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       this.water?.setLagoons(this.map?.lagoons);
       this.syncPlaceLabels();
     }
+    // The waves feel the lake bed: they shoal and die out at the shores (cached per map and lake size).
+    this.waves.setBathymetry(this.world?.bathymetry(this.worldWidth, this.worldHeight) ?? null);
     this.shore?.sync(this.worldWidth, this.worldHeight);
     this.syncBoats(frame);
     this.buoyLayer?.sync(this.buoys, this.waves, t);
@@ -655,7 +657,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       if (isPlayer) {
         const framing = VESSEL_FRAMING[vessel];
         this.chase?.setFraming(framing.radius, framing.look);
-        this.playerSize = vesselWorldLength(vessel) / SLOOP_WORLD_LENGTH;
+        this.playerSize = (vesselWorldLength(vessel) / SLOOP_WORLD_LENGTH) * framing.wake;
         this.playerPlaning = !!boat.planing && !boat.sunk && !boat.capsized;
         this.playerAirborne = !!boat.airborne;
       }
@@ -844,7 +846,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.kiteSteer = clamp01((finiteOr(boat.kiteSteer, 0) + 1) / 2) * 2 - 1;
     p.engineDown = !!boat.engineDown;
     p.engineOn = !!boat.engineOn;
-    p.throttle = clamp01(finiteOr(boat.throttle, 0));
+    // Outboards send 0..1; the jet ski also goes astern (-1..0), and steers with
+    // its handlebars (the player's own helm turns them at once, as in 2D).
+    p.throttle = Math.max(-1, Math.min(1, finiteOr(boat.throttle, 0)));
+    p.rudder = Math.max(-1, Math.min(1, finiteOr(c ? c.rudder : boat.rudder, 0)));
     p.lamps = this.frame.env.lampsOn;
     // Light sectors: where the camera stands, as a bearing off this boat's bow
     // (+ toward starboard; last frame's camera, a frame of lag is invisible).

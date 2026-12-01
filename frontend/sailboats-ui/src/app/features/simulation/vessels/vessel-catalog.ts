@@ -12,12 +12,14 @@ export interface VesselSpec {
   length: number;
   /** Beam (width) in world units. */
   beam: number;
-  /** Masts: 0 = board/kite rig, 1 = sloop/dinghy, 2 = schooner. */
+  /** Masts: 0 = board/kite rig or none (jet ski), 1 = sloop/dinghy, 2 = schooner. */
   masts: 0 | 1 | 2;
   /** Has a jib/foresail the player trims separately (F / E / Q keys). */
   hasJib: boolean;
   /** Small outboard (lower / raise, start / stop, throttle). */
   engine: boolean;
+  /** Engine-only craft (jet ski): W/S throttle, no sails, the wind does not drive it. */
+  motor?: boolean;
   /** Heel at which it capsizes (deg); none = ballasted keelboat, rounds up instead. */
   capsizeDeg?: number;
   /** Edge of the no-go zone, deg off the wind (= the server polar's first non-zero angle). */
@@ -120,9 +122,27 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     planingKnots: 0,
     stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
   },
+  jetski: {
+    id: 'jetski',
+    noGoDeg: 0,
+    name: 'Skuter wodny',
+    short: 'Skuter',
+    description:
+      'Mocny silnik i żadnych żagli — wiatr nie jest mu do niczego potrzebny. Najszybszy na płaskiej wodzie, na fali skacze i zwalnia. Płytkie zanurzenie: wpływa do lagun. Kruchy i bez uzbrojenia.',
+    length: 0.66,
+    beam: 0.26,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    motor: true,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    stats: { speed: 5, agility: 5, toughness: 1, firepower: 0 },
+  },
 };
 
-export const VESSEL_ORDER: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite'];
+export const VESSEL_ORDER: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite', 'jetski'];
 
 export function vesselOf(id: string | undefined | null): VesselSpec {
   return (id && (VESSELS as Record<string, VesselSpec>)[id]) || VESSELS.sloop;

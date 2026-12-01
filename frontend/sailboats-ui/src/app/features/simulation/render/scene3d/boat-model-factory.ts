@@ -5,6 +5,7 @@ import { WindsurfKit } from './board-models';
 import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
 import { OmegaKit } from './dinghy-model';
+import { JetSkiKit } from './jetski-model';
 import { ModelResources } from './model-resources';
 import { NAV_LIGHT_MOUNTS, NavLightKit } from './nav-lights';
 import { OutboardKit, OutboardMotor } from './outboard-motor';
@@ -72,7 +73,7 @@ export class BoatModelFactory {
         this.navLights = new NavLightKit(this.res);
       }
       const lights = this.navLights.create(mount);
-      visual.body.add(lights.group);
+      (visual.lightMount ?? visual.body).add(lights.group);
       visual.lights = lights;
     }
     // Hull, rig, sails, riders and kites cast shadows (only drawn on medium/high).
@@ -137,6 +138,9 @@ export class BoatModelFactory {
           break;
         case 'kite':
           kit = new KiteKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'jetski':
+          kit = new JetSkiKit(this.res, this.shaper, this.sprayKit());
           break;
         default:
           kit = this.kits.get('sloop') as VesselKit;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, hashId, RAD2DEG, smoothingFactor } from '../../shared/sim-math';
 import { KITE_LINE_LENGTH, estimateKiteElevationDeg, kiteOffset } from '../sim-render-utils';
-import { DEG, LEG, Rider, RiderKit, TORSO, approach, carryBoard, createWalkJoints, deckDecal, leewardSide, mergeDecals, shortestDeg, walkPose } from './board-models';
+import { DEG, LEG, Rider, RiderKit, TORSO, approach, carryBoard, createWalkJoints, deckDecal, leewardSide, mergeDecals, shortestDeg, smooth, walkPose } from './board-models';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
 import { loftBoard } from './hull-loft';
 import { ModelResources } from './model-resources';
@@ -18,46 +18,63 @@ const KITE_POWER_RATE = 0.9;
 const KITE_ELEVATION = 0.6;
 const KITE_EIGHT_RISE = 0.1;
 const KITE_SWEEP_RATE = 0.9;
-/** Server kite angles / heading / bar tilt are followed at these rates (1/s). */
+/**
+ * The server's kite position / heading / bar tilt are followed at these rates
+ * (1/s): gentle, so 20 Hz snapshots of a slowly moving kite come out fluid
+ * (a fifth of a second behind, as in 2D).
+ */
 const KITE_TRACK_RATE = 5;
-const KITE_HEADING_RATE = 6;
-const KITE_STEER_RATE = 8;
+const KITE_HEADING_RATE = 4;
+const KITE_STEER_RATE = 6;
 const KITE_TURN_RATE = 4;
+/** The rider's lean and the way he faces follow the pull at these rates (1/s): nothing snaps as the kite passes overhead. */
+const KITE_LEAN_RATE = 4;
+const KITE_FACE_RATE = 5;
 /** Elevation (deg) from which a kite counts as parked at the zenith. */
 const KITE_ZENITH_DEG = 80;
 
-// Inflatable (LEI / bow) kite, kite space, world units: +X span, +Y along the
-// lines away from the rider, +Z the chord from the leading edge back.
-const KITE_SPAN = 2.5;
-/** Half the arc seen from the front (~150 deg in all): wingtips curve down toward the rider. */
-const KITE_ARC_HALF = 1.3;
+// Inflatable (LEI) kite, kite space, world units (5 m each): +X span, +Y along
+// the lines away from the rider, +Z the chord from the leading edge back. A
+// slightly exaggerated 12-14 m2 kite: ~5.7 m between the wingtips as it flies
+// (7 m laid flat), 2.1 m of chord in the middle, on 25 m lines.
+export const KITE_SPAN = 1.15;
+/** Half the arc seen from the front (120 deg in all, an open C): wingtips angled in toward the rider. */
+const KITE_ARC_HALF = 1.05;
 const KITE_ARC_R = KITE_SPAN / (2 * Math.sin(KITE_ARC_HALF));
-const KITE_CHORD = 0.66;
-const KITE_BILLOW = 0.075;
-/** Trailing edge lifted away from the wind (angle of attack), share of the chord. */
-const KITE_AOA = 0.22;
-const KITE_LE_R = 0.065;
-const KITE_STRUT_R = 0.027;
-const KITE_STRUTS: readonly number[] = [-0.72, -0.36, 0, 0.36, 0.72];
-const KITE_SPAN_SEG = 30;
-const KITE_CHORD_SEG = 6;
+export const KITE_CHORD = 0.42;
+/** Chord lost toward the squared-off wingtips, and how far their leading edge is swept back (share of the centre chord). */
+const KITE_TIP_TAPER = 0.6;
+const KITE_SWEEP = 0.38;
+/** Profile depth (share of the local chord), canopy billowing between the struts (world units), scalloped trailing edge (share of the chord). */
+const KITE_CAMBER = 0.085;
+const KITE_BILLOW = 0.022;
+const KITE_SCALLOP = 0.07;
+/** Angle of attack: the trailing edge sits toward the rider (the back lines pull it in), share of the chord. */
+const KITE_AOA = 0.15;
+const KITE_LE_R = 0.034;
+const KITE_STRUT_R = 0.015;
+const KITE_SPAN_SEG = 32;
+const KITE_CHORD_SEG = 8;
+/** Span stations of the wingtips and the five struts: the canopy's panels (bays) lie between them. */
+const KITE_BAYS: readonly number[] = [0, 4, 10, 16, 22, 28, 32];
+const KITE_STRUTS: readonly number[] = KITE_BAYS.slice(1, -1);
 const TUBE_SIDES = 8;
-/** Bridle: leading-edge attachment points per side and the junction the front line ties to. */
-const BRIDLE_ATTACH: readonly number[] = [0.16, 0.4, 0.64];
-const BRIDLE_JUNCTION = new THREE.Vector3(0.36, -0.7, -0.1);
+/** Front bridle per side: two leading-edge points meet at a pulley, joined by a third at the junction the front line ties to. */
+const BRIDLE_ATTACH: readonly number[] = [0.19, 0.44, 0.69];
+const BRIDLE_JUNCTION = new THREE.Vector3(0.27, -0.6, 0.03);
 /** Steering (back) lines tie to the trailing corners of the wingtips. */
-const TIP_S = 0.985;
-const TIP_C = 0.8;
+const TIP_S = 0.99;
+const TIP_C = 0.95;
 const LINE_POINTS = 8;
 /** Kite lying in the water, ahead of the board and a little to leeward (world units, as in 2D). */
-const KITE_DOWN_AHEAD = 1.3;
-const KITE_DOWN_LEE = 0.13;
+const KITE_DOWN_AHEAD = 1.0;
+const KITE_DOWN_LEE = 0.12;
 
-// Bar (model units): half length, how far a pulled end comes in, tube radius.
+// Bar (model units): half length, how far a pulled end comes in, tube radius, distance from the harness hook.
 const BAR_HALF = 0.15;
 const BAR_PULL = 0.075;
 const BAR_R = 0.013;
-const BAR_REACH = 0.26;
+const BAR_REACH = 0.17;
 
 const KB_LENGTH = vesselModelLength('kite');
 const KB_HALF = KB_LENGTH / 2;
@@ -79,16 +96,20 @@ const UP = new THREE.Vector3(0, 1, 0);
 class KiteDriver implements VesselDriver {
   air: number;
   power = 0;
-  /** Smoothed server azimuth / elevation / heading (deg) once the server sends them. */
+  /** Smoothed direction to the kite (unit, boat frame) once the server sends its angles. */
   tracked = false;
-  azimuth = 0;
-  elevation = 0;
+  readonly dir = new THREE.Vector3(0, 1, 0);
   heading = 0;
   headingTracked = false;
   steer = 0;
   /** Azimuth seen from above last frame (rad) and the smoothed crossing rate (rad/s). */
   prevPhi = 0;
   turn = 0;
+  /** Smoothed lean of the rider toward the kite (rad, along X and Z) and the bar's axis (the rider's right). */
+  leanX = 0;
+  leanZ = 0;
+  readonly right = new THREE.Vector3(0, 0, 1);
+  rightSet = false;
 
   constructor(
     private readonly kit: KiteKit,
@@ -130,24 +151,31 @@ interface BarParts {
 }
 
 /**
- * Kiteboard: a twin-tip (straps, pads, four small fins), a rider in a harness
- * hooked into the chicken loop, hands on the bar (red left end), four lines up
- * to an inflatable LEI kite — strongly arched canopy in the identity colour
- * with a print, a fat leading-edge tube, five struts and a bridle. The kite sits
- * on the wind-window quarter sphere (the shared kiteOffset), its leading edge
- * pointing where the server's `kiteHeading` says; the bar tilts with
- * `kiteSteer`. Older servers: course-led position with a figure eight.
+ * Kiteboard: a twin-tip (straps, pads, four small fins) ridden on its heel
+ * edge, a rider in a harness hooked into the chicken loop with relaxed arms on
+ * the bar (red left end), four thin lines up to an inflatable (LEI) kite sized
+ * like a real one next to him: an open-C canopy in the boat's identity colour
+ * with dark diagonal panels and white wingtips, a fat swept leading-edge tube,
+ * five struts with the canopy billowing between them, a scalloped trailing
+ * edge and a pulley bridle. The kite sits on the wind-window sphere where the
+ * server puts it and points its leading edge where `kiteHeading` says (seen
+ * from behind the rider, so a kite parked at the edge of the window faces into
+ * the wind); the bar tilts with `kiteSteer`. Everything follows smoothly: a
+ * kite crossing the zenith never snaps the rider round. Older servers:
+ * course-led position with a figure eight.
  */
 export class KiteKit implements VesselKit {
   readonly hull: THREE.Group;
   readonly hullGlow: THREE.Group;
   private readonly rider: RiderKit;
   private readonly canopyGeo: THREE.BufferGeometry;
+  private readonly tipGeo: THREE.BufferGeometry;
   private readonly tubeGeo: THREE.BufferGeometry;
   private readonly bridleGeo: THREE.BufferGeometry;
   private readonly decalGeo: THREE.BufferGeometry;
   private readonly loopGeo: THREE.BufferGeometry;
   private readonly tubeMat: THREE.Material;
+  private readonly tipMat: THREE.Material;
   private readonly lineMat: THREE.LineBasicMaterial;
   private readonly redMat: THREE.Material;
   private readonly whiteMat: THREE.Material;
@@ -166,12 +194,12 @@ export class KiteKit implements VesselKit {
   private readonly vX = new THREE.Vector3();
   private readonly vY = new THREE.Vector3();
   private readonly vZ = new THREE.Vector3();
-  private readonly vTUp = new THREE.Vector3();
-  private readonly vTRight = new THREE.Vector3();
-  private readonly vH = new THREE.Vector3();
+  private readonly vNose = new THREE.Vector3();
   private readonly vTmp = new THREE.Vector3();
   private readonly vDir = new THREE.Vector3();
   private readonly vRight = new THREE.Vector3();
+  private readonly vFace = new THREE.Vector3();
+  private readonly vToward = new THREE.Vector3();
   private readonly vHook = new THREE.Vector3();
   private readonly vBarC = new THREE.Vector3();
   private readonly vLeft = new THREE.Vector3();
@@ -196,12 +224,15 @@ export class KiteKit implements VesselKit {
   ) {
     this.rider = new RiderKit(res);
     this.canopyTex = res.tex(makeCanopyTexture());
-    this.canopyGeo = res.geo(buildCanopy());
+    // Identity-coloured body between the outer struts, contrasting panels at the wingtips.
+    this.canopyGeo = res.geo(buildCanopy([[KITE_BAYS[1], KITE_BAYS[KITE_BAYS.length - 2]]]));
+    this.tipGeo = res.geo(buildCanopy([[KITE_BAYS[0], KITE_BAYS[1]], [KITE_BAYS[KITE_BAYS.length - 2], KITE_BAYS[KITE_BAYS.length - 1]]]));
     this.tubeGeo = res.geo(buildTubes());
     this.bridleGeo = res.geo(buildBridle(this.junctionL, this.junctionR));
     this.loopGeo = res.geo(new THREE.TorusGeometry(1, 0.28, 5, 10));
-    this.tubeMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#d9eef0'), roughness: 0.4 }), 0.7);
-    this.lineMat = res.mat(new THREE.LineBasicMaterial({ color: 0x161a20, transparent: true, opacity: 0.8 }));
+    this.tubeMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#20262d'), roughness: 0.45 }), 0.7);
+    this.tipMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#f3f5f7'), roughness: 0.55, side: THREE.DoubleSide }), 0.4);
+    this.lineMat = res.mat(new THREE.LineBasicMaterial({ color: 0x161a20, transparent: true, opacity: 0.7 }));
     this.redMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#e2432a'), roughness: 0.45 }), 0.6);
     this.whiteMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#eef1f3'), roughness: 0.4 }), 0.6);
     this.darkMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#2b3038'), roughness: 0.5 }), 0.6);
@@ -227,7 +258,12 @@ export class KiteKit implements VesselKit {
     canopyMat.map = this.canopyTex;
     canopyMat.roughness = 0.55;
     const kite = new THREE.Group();
-    kite.add(new THREE.Mesh(this.canopyGeo, canopyMat), new THREE.Mesh(this.tubeGeo, this.tubeMat), new THREE.LineSegments(this.bridleGeo, this.lineMat));
+    kite.add(
+      new THREE.Mesh(this.canopyGeo, canopyMat),
+      new THREE.Mesh(this.tipGeo, this.tipMat),
+      new THREE.Mesh(this.tubeGeo, this.tubeMat),
+      new THREE.LineSegments(this.bridleGeo, this.lineMat),
+    );
     const lines = makeLines(this.lineMat);
     const rider = new Rider(this.rider, true);
     const bar: BarParts = {
@@ -266,34 +302,34 @@ export class KiteKit implements VesselKit {
 
     // Kite position (boat frame, world units): on the wind window — a quarter
     // sphere downwind of the rider, radius = the lines — at the server's
-    // azimuth / elevation (smoothed the short way round), horizontal part from
-    // the shared 2D kiteOffset. Older servers: course-led with a figure eight.
-    // Down: lying in the water just ahead of the board.
+    // azimuth / elevation. The direction to it is smoothed on the sphere (not
+    // the two angles), so it glides straight over the zenith. Older servers:
+    // course-led with a figure eight. Down: in the water just ahead of the board.
     const up = this.vKite;
-    let off: { x: number; y: number };
     // Azimuth of the kite on the window seen from above (boat frame, rad).
     let phi: number;
     if (p.kiteAngle !== null) {
-      const targetElev = p.kiteElevation ?? estimateKiteElevationDeg(p.kiteAngle, zenith ? 1 : 0);
+      const elev = clamp(p.kiteElevation ?? estimateKiteElevationDeg(p.kiteAngle, zenith ? 1 : 0), 0, 90);
+      const off = kiteOffset(windDeg, 0, 1, 0, this.kOff, p.kiteAngle, elev);
+      const target = this.vTmp.set(off.x, Math.sin(elev * DEG), off.y);
       if (!d.tracked) {
-        d.azimuth = p.kiteAngle;
-        d.elevation = targetElev;
+        d.dir.copy(target);
         d.tracked = true;
       } else {
-        const k = smoothingFactor(KITE_TRACK_RATE, p.dt);
-        d.azimuth += shortestDeg(p.kiteAngle - d.azimuth) * k;
-        d.elevation += (targetElev - d.elevation) * k;
+        d.dir.lerp(target, smoothingFactor(KITE_TRACK_RATE, p.dt));
+        if (d.dir.lengthSq() < 1e-6) {
+          d.dir.copy(target);
+        }
       }
-      const e = clamp(d.elevation, 0, 90);
-      off = kiteOffset(windDeg, 0, KITE_LINE_LENGTH, 0, this.kOff, d.azimuth, e);
-      up.set(off.x, KITE_LINE_LENGTH * Math.sin(e * DEG), off.y);
-      phi = p.windLocal + clamp(d.azimuth, -90, 90) * DEG;
+      d.dir.normalize();
+      up.copy(d.dir).multiplyScalar(KITE_LINE_LENGTH);
+      phi = Math.hypot(d.dir.x, d.dir.z) > 0.02 ? Math.atan2(d.dir.z, d.dir.x) : d.prevPhi;
     } else {
       d.tracked = false;
       const arg = p.t * KITE_SWEEP_RATE + d.seed;
       const sweep = Math.sin(arg) * power;
       const reach = KITE_LINE_LENGTH * (0.88 + 0.12 * power);
-      off = kiteOffset(windDeg, 0, reach, sweep, this.kOff);
+      const off = kiteOffset(windDeg, 0, reach, sweep, this.kOff);
       const elev = KITE_ELEVATION + 0.08 * (1 - power) + KITE_EIGHT_RISE * power * Math.sin(2 * arg);
       up.set(off.x, reach * Math.tan(elev), off.y);
       phi = Math.atan2(off.y, off.x);
@@ -319,24 +355,17 @@ export class KiteKit implements VesselKit {
     d.steer += (clamp(p.kiteSteer, -1, 1) - d.steer) * smoothingFactor(KITE_STEER_RATE, p.dt);
 
     // Rider, harness and bar (board space), aimed at the kite.
-    this.poseRider(d, p, swimming, walking, air, power, Math.cos(phi), Math.sin(phi), kitePos);
+    this.poseRider(d, p, swimming, walking, air, power, phi, kitePos);
 
-    // Canopy basis: +Y radial along the lines (tangent to the window sphere,
-    // belly toward the rider), the nose (-Z, the leading edge) pointing at
-    // `heading` on the window: 0 = up the window (over the zenith: upwind),
-    // +90 = to the rider's right. In the water the kite lies like a dome.
+    // Canopy basis: +Y radial along the lines (belly toward the rider), the
+    // nose (-Z, the leading edge) pointing where `heading` says. In the water
+    // the kite lies like a dome.
     const barC = this.toBoatFrame(this.vTmp.copy(this.vBarC), d);
     const y = this.vY.copy(kitePos).sub(barC).normalize().multiplyScalar(air);
     y.y += 1 - air;
     y.normalize();
-    // "Up the window" at the kite: toward the zenith, and past it upwind.
-    const H = this.vH.set(Math.cos(phi), 0, Math.sin(phi));
-    const sinE = clamp(y.y, -1, 1);
-    const cosE = Math.sqrt(Math.max(0, 1 - sinE * sinE));
-    const tUp = this.vTUp.copy(H).multiplyScalar(-sinE).addScaledVector(UP, cosE).normalize();
-    const tRight = this.vTRight.crossVectors(y, tUp);
-    const h = (air > 0.5 ? d.heading : d.heading * air) * DEG;
-    const z = this.vZ.copy(tUp).multiplyScalar(-Math.cos(h)).addScaledVector(tRight, -Math.sin(h));
+    const nose = this.noseDirection(y, p.windLocal, (air > 0.5 ? d.heading : d.heading * air) * DEG);
+    const z = this.vZ.copy(nose).negate();
     const x = this.vX.crossVectors(y, z);
     this.basis.makeBasis(x, y, z);
     d.kite.position.copy(kitePos);
@@ -348,7 +377,7 @@ export class KiteKit implements VesselKit {
     // front (power) lines from the bridle to the bar centre, back (steering)
     // lines from the wingtips to the bar ends — the kite's +X tip is the
     // rider's left (red) end.
-    const sag = 0.025 + (1 - air) * 0.9;
+    const sag = 0.02 + (1 - air) * 0.7;
     const k = d.kite;
     const fa = this.toBoatFrame(this.vA.copy(this.vBarC).addScaledVector(this.vRight, 0.008), d);
     const fb = this.toBoatFrame(this.vB.copy(this.vBarC).addScaledVector(this.vRight, -0.008), d);
@@ -361,9 +390,41 @@ export class KiteKit implements VesselKit {
     d.jump.update(p.lift, p.landing, p.richFx, p.dt);
   }
 
-  // Rider leaning back against the kite (more with its pull and the heel),
-  // knees bent, harness hooked in, hands on the bar; on foot carrying the board
-  // with the bar in one hand; treading water when swimming.
+  /**
+   * Where the leading edge points (unit, boat frame, square to the lines `y`).
+   * The server's heading is the direction on the wind window as the rider sees
+   * it from behind, looking downwind: 0 = up, +90 = to his right. Laid back
+   * onto the sphere that is "up the window" in its middle, but near the edge
+   * a heading that points out of the window is a kite facing into the wind
+   * (leading edge upwind), as when it is parked at 11 o'clock or at the zenith.
+   */
+  private noseDirection(y: THREE.Vector3, windLocal: number, heading: number): THREE.Vector3 {
+    // Window axes: downwind D = (dx, 0, dz), the rider's right R = (-dz, 0, dx), up.
+    const dx = Math.cos(windLocal);
+    const dz = Math.sin(windLocal);
+    const depth = Math.max(0, y.x * dx + y.z * dz); // 1 in the middle of the window, 0 on its edge
+    const right = -y.x * dz + y.z * dx;
+    const sh = Math.sin(heading);
+    const ch = Math.cos(heading);
+    const outward = sh * right + ch * y.y; // how much the heading points out of the window
+    const nose = this.vNose.set(depth * sh * -dz - outward * dx, depth * ch, depth * sh * dx - outward * dz);
+    nose.addScaledVector(y, -nose.dot(y));
+    if (nose.lengthSq() < 1e-8) {
+      // Along the very edge of the window (or sideways at the zenith).
+      nose.set(sh * -dz, ch, sh * dx);
+      nose.addScaledVector(y, -nose.dot(y));
+      if (nose.lengthSq() < 1e-8) {
+        nose.set(-dx, 0, -dz);
+        nose.addScaledVector(y, -nose.dot(y));
+      }
+    }
+    return nose.normalize();
+  }
+
+  // Rider leaning back against the pull of the lines (more with the kite's
+  // power and the heel, upright when it is overhead), the board on its heel
+  // edge, harness hooked in, relaxed arms on the bar; on foot carrying the
+  // board with the bar in one hand; treading water when swimming.
   private poseRider(
     d: KiteDriver,
     p: RigParams,
@@ -371,14 +432,26 @@ export class KiteKit implements VesselKit {
     walking: boolean,
     air: number,
     power: number,
-    ux: number,
-    uz: number,
+    phi: number,
     kitePos: THREE.Vector3,
   ): void {
     const fa = this.vFootA;
     const fb = this.vFootB;
     const hip = this.vHip;
     const sc = this.vShoulders;
+    const riding = !walking && !swimming;
+    // The pull on the rider: the level part of the direction to the kite, so
+    // the lean fades out (instead of flipping round) as the kite goes overhead.
+    const dist = kitePos.length();
+    const pullX = dist > 1e-3 ? kitePos.x / dist : 0;
+    const pullZ = dist > 1e-3 ? kitePos.z / dist : 0;
+    const amount = riding ? clamp(0.25 + 0.4 * power + Math.min(0.3, Math.abs(p.heelRad) * 0.6), 0.2, 0.95) * (0.4 + 0.6 * air) : 0;
+    const leanK = smoothingFactor(KITE_LEAN_RATE, p.dt);
+    d.leanX += (pullX * amount - d.leanX) * leanK;
+    d.leanZ += (pullZ * amount - d.leanZ) * leanK;
+    const lean = Math.hypot(d.leanX, d.leanZ);
+    const ux = lean > 1e-3 ? d.leanX / lean : Math.cos(phi);
+    const uz = lean > 1e-3 ? d.leanZ / lean : Math.sin(phi);
     const u = this.vU.set(ux, 0, uz);
     let y0 = 0;
     carryBoard(d.board, 0, false);
@@ -398,16 +471,19 @@ export class KiteKit implements VesselKit {
     } else {
       fa.set(KB_HALF * 0.46, KB_DECK, 0);
       fb.set(-KB_HALF * 0.46, KB_DECK, 0);
-      const lean = clamp(0.2 + 0.32 * power + Math.min(0.45, Math.abs(p.heelRad) * 0.8), 0.15, 0.95) * (0.4 + 0.6 * air);
-      const legLean = lean * 0.65;
+      const legLean = lean * 0.7;
       const leg = LEG * 0.94; // knees a little bent
       hip.set(-ux * leg * Math.sin(legLean), KB_DECK + leg * Math.cos(legLean), -uz * leg * Math.sin(legLean));
       sc.set(hip.x - ux * TORSO * Math.sin(lean), hip.y + TORSO * Math.cos(lean), hip.z - uz * TORSO * Math.sin(lean));
+      // Edging: the rail away from the kite digs in, harder with the pull and the edge tension.
+      const edge = (0.1 + 0.16 * clamp(p.edge, 0, 1) + 0.1 * power) * air;
+      d.board.rotation.x = -edge * clamp(d.leanZ / 0.25, -1, 1);
     }
 
-    // Line direction (board space) from the bar toward the kite, and the bar
-    // axis across it (the rider's right looking at the kite).
-    const hook = d.rider.hook(this.vHook, hip, sc, u);
+    // Line direction (board space) from the bar toward the kite. The harness
+    // hook sits in front of the hip, on the side the kite pulls from.
+    const toward = this.vToward.copy(u).multiplyScalar(clamp(lean / 0.15, 0.25, 1));
+    const hook = d.rider.hook(this.vHook, hip, sc, toward);
     const barC = this.vBarC;
     if (walking) {
       barC.set(0.16, y0 + LEG * 0.95, -0.12);
@@ -417,14 +493,37 @@ export class KiteKit implements VesselKit {
     const dir = this.vDir.copy(kitePos).sub(this.toBoatFrame(this.vTmp.copy(barC), d));
     this.qInv.copy(d.visual.body.quaternion).invert();
     dir.applyQuaternion(this.qInv).normalize();
-    if (!walking && !swimming) {
+    if (riding) {
       barC.copy(hook).addScaledVector(dir, BAR_REACH);
     }
-    const right = this.vRight.crossVectors(dir, UP);
-    if (right.lengthSq() < 0.01) {
-      right.set(-uz, 0, ux);
+    // The bar's axis (the rider's right): level and square to the lines, so the
+    // rider faces the kite; with the kite overhead he faces downwind. Eased, so
+    // a kite crossing the zenith turns him round instead of flipping him.
+    const face = this.vFace.set(-Math.sin(p.windLocal), 0, Math.cos(p.windLocal)).applyQuaternion(this.qInv);
+    const target = this.vRight.crossVectors(dir, UP);
+    const level = target.length();
+    if (level > 1e-3) {
+      target.multiplyScalar(1 / level);
+    } else {
+      target.copy(face);
     }
-    right.normalize();
+    target.lerp(face, smooth(0.75, 0.97, dir.y));
+    if (target.lengthSq() < 1e-4) {
+      target.copy(face);
+    }
+    target.normalize();
+    const right = d.right;
+    if (!d.rightSet) {
+      right.copy(target);
+      d.rightSet = true;
+    } else {
+      right.lerp(target, smoothingFactor(KITE_FACE_RATE, p.dt));
+      if (right.lengthSq() < 1e-4) {
+        right.copy(target);
+      }
+      right.normalize();
+    }
+    this.vRight.copy(right);
     const steer = d.steer;
     const left = this.vLeft.copy(barC).addScaledVector(right, -BAR_HALF).addScaledVector(dir, steer * BAR_PULL);
     const rightEnd = this.vRightEnd.copy(barC).addScaledVector(right, BAR_HALF).addScaledVector(dir, -steer * BAR_PULL);
@@ -434,11 +533,12 @@ export class KiteKit implements VesselKit {
     sh.alignY(bar.right, barC, rightEnd, BAR_R);
     sh.alignY(bar.leftFloat, left, this.vA.copy(left).addScaledVector(dir, 0.07), BAR_R * 1.6);
     sh.alignY(bar.rightFloat, rightEnd, this.vA.copy(rightEnd).addScaledVector(dir, 0.07), BAR_R * 1.6);
-    const looped = !walking && !swimming;
+    const looped = riding;
     bar.centreLine.visible = looped;
     bar.loop.visible = looped;
     if (looped) {
-      sh.alignY(bar.centreLine, hook, barC, 0.005);
+      // Chicken loop on the harness hook, the depower line running up through the bar.
+      sh.alignY(bar.centreLine, hook, this.vA.copy(barC).addScaledVector(dir, 0.09), 0.005);
       bar.loop.position.copy(hook).addScaledVector(dir, 0.025);
       bar.loop.scale.setScalar(0.028);
       bar.loop.quaternion.setFromUnitVectors(UP, dir);
@@ -496,41 +596,67 @@ export class KiteKit implements VesselKit {
 
 // ---- kite geometry --------------------------------------------------------------------
 
-function chordAt(s: number): number {
-  // Wide in the middle, rounded off toward the wingtips.
-  return KITE_CHORD * (1 - 0.45 * s * s) * (0.25 + 0.75 * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(s), 6))));
+/** Span coordinate (-1 left tip .. 1 right tip) of span station i. */
+function spanAt(i: number): number {
+  return (i / KITE_SPAN_SEG) * 2 - 1;
 }
 
-/** Point on the canopy (kite space): span s -1..1 along the arc, chord c 0 (leading edge) .. 1 (trailing edge). */
+/** 0 at a strut or a wingtip, 1 half way between them: where the canopy billows and the trailing edge is cut back. */
+function bayBulge(s: number): number {
+  const f = clamp(((s + 1) / 2) * KITE_SPAN_SEG, 0, KITE_SPAN_SEG);
+  for (let b = 0; b < KITE_BAYS.length - 1; b++) {
+    if (f <= KITE_BAYS[b + 1]) {
+      return Math.max(0, Math.sin((Math.PI * (f - KITE_BAYS[b])) / (KITE_BAYS[b + 1] - KITE_BAYS[b])));
+    }
+  }
+  return 0;
+}
+
+/** Chord at span s: widest in the middle, tapering to squared-off wingtips. */
+function chordAt(s: number): number {
+  return KITE_CHORD * (1 - KITE_TIP_TAPER * Math.pow(Math.abs(s), 1.7));
+}
+
+/**
+ * Point on the canopy (kite space): span s -1..1 along the arc, chord c 0
+ * (leading edge) .. 1 (trailing edge). The leading edge is swept back toward
+ * the tips; the profile is cambered away from the rider, billows between the
+ * struts and is trimmed with its trailing edge toward him.
+ */
 function canopyPoint(s: number, c: number, out: THREE.Vector3): THREE.Vector3 {
   const th = s * KITE_ARC_HALF;
   const nx = Math.sin(th);
   const ny = Math.cos(th);
   const chord = chordAt(s);
-  const off = KITE_BILLOW * Math.sin(Math.PI * c) * (1 - 0.4 * s * s) + KITE_AOA * c * chord;
-  return out.set(KITE_ARC_R * nx + nx * off, KITE_ARC_R * (ny - 1) + ny * off, c * chord);
+  const bay = bayBulge(s);
+  const z = KITE_SWEEP * KITE_CHORD * s * s + c * chord * (1 - KITE_SCALLOP * bay * c * c);
+  const off = KITE_CAMBER * chord * Math.sin(Math.PI * Math.pow(c, 0.7)) + KITE_BILLOW * bay * Math.sin(Math.PI * c) - KITE_AOA * c * chord;
+  return out.set(KITE_ARC_R * nx + nx * off, KITE_ARC_R * (ny - 1) + ny * off, z);
 }
 
-// The canopy: a strongly arched sheet; UV u across the span, v leading -> trailing edge.
-function buildCanopy(): THREE.BufferGeometry {
+// Canopy panels over the given span-station ranges; UV u across the whole span, v leading -> trailing edge.
+function buildCanopy(ranges: readonly (readonly [number, number])[]): THREE.BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
-  const p = new THREE.Vector3();
-  for (let i = 0; i <= KITE_SPAN_SEG; i++) {
-    const s = (i / KITE_SPAN_SEG) * 2 - 1;
-    for (let j = 0; j <= KITE_CHORD_SEG; j++) {
-      const c = j / KITE_CHORD_SEG;
-      canopyPoint(s, c, p);
-      pos.push(p.x, p.y, p.z);
-      uv.push((s + 1) / 2, c);
-    }
-  }
   const idx: number[] = [];
+  const p = new THREE.Vector3();
   const w = KITE_CHORD_SEG + 1;
-  for (let i = 0; i < KITE_SPAN_SEG; i++) {
-    for (let j = 0; j < KITE_CHORD_SEG; j++) {
-      const a = i * w + j;
-      idx.push(a, a + w, a + 1, a + 1, a + w, a + w + 1);
+  for (const [from, to] of ranges) {
+    const base = pos.length / 3;
+    for (let i = from; i <= to; i++) {
+      const s = spanAt(i);
+      for (let j = 0; j <= KITE_CHORD_SEG; j++) {
+        const c = j / KITE_CHORD_SEG;
+        canopyPoint(s, c, p);
+        pos.push(p.x, p.y, p.z);
+        uv.push((s + 1) / 2, c);
+      }
+    }
+    for (let i = 0; i < to - from; i++) {
+      for (let j = 0; j < KITE_CHORD_SEG; j++) {
+        const a = base + i * w + j;
+        idx.push(a, a + w, a + 1, a + 1, a + w, a + w + 1);
+      }
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -541,8 +667,9 @@ function buildCanopy(): THREE.BufferGeometry {
   return geo;
 }
 
-// Inflated tubes in one geometry: the fat leading edge along the front and the
-// struts running back over the canopy, each tapering toward its end.
+// Inflated tubes in one geometry: the fat leading edge (thickest in the
+// middle), the five struts running back over the canopy and a thin batten
+// closing each squared-off wingtip, each tapering toward its end.
 function buildTubes(): THREE.BufferGeometry {
   const pos: number[] = [];
   const nrm: number[] = [];
@@ -550,26 +677,33 @@ function buildTubes(): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
   const radii: number[] = [];
   const refs: THREE.Vector3[] = [];
+  const radial = (s: number) => new THREE.Vector3(Math.sin(s * KITE_ARC_HALF), Math.cos(s * KITE_ARC_HALF), 0);
   const n = 40;
   for (let i = 0; i <= n; i++) {
     const s = (i / n) * 2 - 1;
     pts.push(canopyPoint(s, 0, new THREE.Vector3()));
-    radii.push(KITE_LE_R * (1 - 0.5 * s * s));
-    refs.push(new THREE.Vector3(Math.sin(s * KITE_ARC_HALF), Math.cos(s * KITE_ARC_HALF), 0));
+    radii.push(KITE_LE_R * (1 - 0.66 * Math.pow(Math.abs(s), 1.6)));
+    refs.push(radial(s));
   }
   addTube(pts, radii, refs, pos, nrm, idx);
-  for (const s of KITE_STRUTS) {
+  const chordwise = (s: number, c0: number, c1: number, r0: number, r1: number, lift: number) => {
     pts.length = 0;
     radii.length = 0;
     refs.length = 0;
-    const ref = new THREE.Vector3(Math.sin(s * KITE_ARC_HALF), Math.cos(s * KITE_ARC_HALF), 0);
+    const ref = radial(s);
     for (let j = 0; j <= 8; j++) {
-      const c = 0.04 + (j / 8) * 0.8;
-      pts.push(canopyPoint(s, c, new THREE.Vector3()).addScaledVector(ref, KITE_STRUT_R * 0.5));
-      radii.push(KITE_STRUT_R * (1 - 0.55 * (c / 0.84)));
+      const f = j / 8;
+      pts.push(canopyPoint(s, c0 + (c1 - c0) * f, new THREE.Vector3()).addScaledVector(ref, lift));
+      radii.push(r0 + (r1 - r0) * f);
       refs.push(ref);
     }
     addTube(pts, radii, refs, pos, nrm, idx);
+  };
+  for (const i of KITE_STRUTS) {
+    chordwise(spanAt(i), 0.03, 0.94, KITE_STRUT_R, KITE_STRUT_R * 0.4, KITE_STRUT_R * 0.6);
+  }
+  for (const s of [-1, 1]) {
+    chordwise(s, 0, 1, 0.008, 0.006, 0);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -604,16 +738,24 @@ function addTube(pts: THREE.Vector3[], radii: number[], refs: THREE.Vector3[], p
   }
 }
 
-// Bridle: lines from three leading-edge points per side to the junction the
-// front line ties to (kite space).
+// Front bridle (kite space), per side: the two inner leading-edge points meet
+// at a pulley, which joins the outer one at the junction the front line ties to.
 function buildBridle(jl: THREE.Vector3, jr: THREE.Vector3): THREE.BufferGeometry {
   const pos: number[] = [];
-  const p = new THREE.Vector3();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const pulley = new THREE.Vector3();
+  const seg = (p: THREE.Vector3, q: THREE.Vector3) => pos.push(p.x, p.y, p.z, q.x, q.y, q.z);
   for (const [sign, j] of [[1, jl], [-1, jr]] as const) {
-    for (const s of BRIDLE_ATTACH) {
-      canopyPoint(sign * s, 0, p);
-      pos.push(p.x, p.y, p.z, j.x, j.y, j.z);
-    }
+    canopyPoint(sign * BRIDLE_ATTACH[0], 0, a);
+    canopyPoint(sign * BRIDLE_ATTACH[1], 0, b);
+    canopyPoint(sign * BRIDLE_ATTACH[2], 0, c);
+    pulley.copy(a).add(b).multiplyScalar(0.5).lerp(j, 0.5);
+    seg(a, pulley);
+    seg(b, pulley);
+    seg(pulley, j);
+    seg(c, j);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -656,45 +798,71 @@ function writeLine(lines: THREE.LineSegments, n: number, a: THREE.Vector3, b: TH
   }
 }
 
-// Canopy print (multiplied by the identity colour): panel seams across the
-// chord, overlapping swirl arcs, a pale trailing edge. u across the span, v
-// leading -> trailing edge.
+// Canopy print, multiplied by the identity colour (white = that colour, dark
+// = contrast): bold blocking as on production kites — a wide and a narrow
+// dark diagonal panel on each half, a plain dark badge with a chevron in the
+// middle panel, seams along the struts and a reinforced trailing edge. u
+// across the span (canvas left -> right), v leading -> trailing edge (canvas
+// bottom -> top). No real brand marks.
 function makeCanopyTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 128;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 128;
+  c.width = W;
+  c.height = H;
   const ctx = c.getContext('2d');
   if (ctx) {
+    const X = (u: number) => u * W;
+    const Y = (v: number) => (1 - v) * H;
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 512, 128);
-    // Print: big overlapping arcs in a darker shade.
-    ctx.strokeStyle = 'rgba(30, 40, 50, 0.22)';
-    ctx.lineWidth = 7;
-    for (let k = 0; k < 9; k++) {
-      ctx.beginPath();
-      ctx.arc(40 + k * 58, 150, 90 + (k % 3) * 18, Math.PI * 1.1, Math.PI * 1.9);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.lineWidth = 3;
-    for (let k = 0; k < 9; k++) {
-      ctx.beginPath();
-      ctx.arc(70 + k * 58, -20, 80 + (k % 2) * 20, Math.PI * 0.15, Math.PI * 0.85);
-      ctx.stroke();
-    }
-    // Panel seams parallel to the chord.
-    ctx.strokeStyle = 'rgba(20, 26, 34, 0.35)';
+    ctx.fillRect(0, 0, W, H);
+    const dark = 'rgba(14, 18, 24, 0.9)';
+    // Diagonal panels: from the leading edge outward to the trailing edge, mirrored on both halves.
+    const diagonal = (uLead: number, uTrail: number, width: number) => {
+      for (const side of [1, -1]) {
+        const lead = 0.5 + side * uLead;
+        const trail = 0.5 + side * uTrail;
+        ctx.beginPath();
+        ctx.moveTo(X(lead), Y(0));
+        ctx.lineTo(X(lead + side * width), Y(0));
+        ctx.lineTo(X(trail + side * width), Y(1));
+        ctx.lineTo(X(trail), Y(1));
+        ctx.closePath();
+        ctx.fill();
+      }
+    };
+    ctx.fillStyle = dark;
+    diagonal(0.13, 0.25, 0.075);
+    diagonal(0.245, 0.34, 0.018);
+    // Badge in the middle panel: a dark block with a light chevron.
+    ctx.fillRect(X(0.455), Y(0.72), X(0.09), Y(0.34) - Y(0.72));
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    ctx.moveTo(X(0.474), Y(0.62));
+    ctx.lineTo(X(0.5), Y(0.44));
+    ctx.lineTo(X(0.526), Y(0.62));
+    ctx.stroke();
+    // Seams along the struts and half way down the chord.
+    ctx.strokeStyle = 'rgba(14, 18, 24, 0.4)';
     ctx.lineWidth = 2;
-    for (let k = 1; k < 12; k++) {
-      const x = (k / 12) * 512;
+    for (const i of KITE_STRUTS) {
+      const x = X(i / KITE_SPAN_SEG);
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, 128);
+      ctx.lineTo(x, H);
       ctx.stroke();
     }
-    // Pale trailing edge band.
-    ctx.fillStyle = 'rgba(240, 244, 248, 0.9)';
-    ctx.fillRect(0, 116, 512, 12);
+    ctx.strokeStyle = 'rgba(14, 18, 24, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, Y(0.52));
+    ctx.lineTo(W, Y(0.52));
+    ctx.stroke();
+    // Reinforced trailing edge.
+    ctx.fillStyle = 'rgba(14, 18, 24, 0.55)';
+    ctx.fillRect(0, Y(1), W, Y(0.94) - Y(1));
   }
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;

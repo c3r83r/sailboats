@@ -519,14 +519,43 @@ p {
   backdrop-filter: blur(12px);
 }
 
+/* The deck sits under the view buttons (12 + 38 px) and may use the rest of the
+   height; it goes denser on short screens by itself (see ControlPanelComponent),
+   scrolling is only the last resort. */
 .content.fullscreen app-control-panel {
   position: absolute;
-  top: 64px;
-  right: 14px;
+  top: 58px;
+  right: 12px;
   width: 340px;
-  max-height: calc(100vh - 78px);
-  overflow: auto;
+  max-height: calc(100vh - 70px);
+  max-height: calc(100dvh - 70px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
   z-index: 4;
+}
+
+/* Small screens (phones, tiny windows): the deck becomes a dock along the
+   bottom edge - folded to its strip of readouts until the player opens it,
+   and even open it keeps a third of the height clear (it scrolls inside) -
+   and the lake info stays short, so both leave the lake in view. Keep the
+   condition in sync with SMALL_SCREEN in ControlPanelComponent. */
+@media (max-width: 760px), (max-height: 600px) {
+  .content.fullscreen app-control-panel {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: min(66vh, calc(100vh - 62px));
+    max-height: min(66dvh, calc(100dvh - 62px));
+  }
+
+  .content.fullscreen .info-panel {
+    top: 8px;
+    left: 8px;
+    width: 210px;
+    max-height: 40vh;
+  }
 }
 
 .info-panel {
@@ -644,6 +673,16 @@ p {
 @media (max-width: 980px) {
   .content {
     grid-template-columns: 1fr;
+  }
+
+  /* One column: the lake first, the control deck right under it (it lays its
+     cards out in columns when it is this wide), the lake info last. */
+  .canvas-stage {
+    order: -1;
+  }
+
+  .info-panel {
+    order: 1;
   }
 }
 

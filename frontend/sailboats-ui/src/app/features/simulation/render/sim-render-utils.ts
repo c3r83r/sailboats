@@ -78,8 +78,11 @@ export function deriveRemoteSail(sailTrim: number, headingDeg: number, windDirec
   };
 }
 
-/** Horizontal distance (world units) from a kiteboarder to the kite on full lines. */
-export const KITE_LINE_LENGTH = 7;
+/**
+ * Length (world units) of a kiteboarder's lines: about 25 m at 5 m per world
+ * unit. The kite itself spans about 1.15 units (see the 2D / 3D kite models).
+ */
+export const KITE_LINE_LENGTH = 5;
 /** How far (deg) a flying kite sits off dead downwind, toward the rider's course. */
 export const KITE_LEAD_DEG = 40;
 /** Half-amplitude (deg) of a powered kite's side-to-side sweep. */

@@ -5,9 +5,10 @@
 //  - windsurf: W/S sheet in / out, Q/E rake the rig to the bow / stern (moves
 //    the centre of effort: aft luffs up, forward bears away), springs back;
 //  - kite: W/S pull the bar in / push it out (power), Q/E pull the left / right
-//    end of the bar: the kite turns that way and flies where it points (level
-//    bar = straight on to the edge of the window and up to 12), T autopilot,
-//    Z park it in the zenith.
+//    end of the bar: the kite walks that way round the wind window, calmly
+//    (toward 9 / toward 3 o'clock, over 12 in between); with the bar level it
+//    holds its place. T autopilot (keeps it at the riding spot on the side we
+//    travel), Z park it in the zenith.
 // Pure functions, no Angular.
 import { HelmControlState, LandingKind } from '../../../store/simulation/simulation.models';
 import { approach, clamp, deg2rad } from '../shared/sim-math';
@@ -28,8 +29,10 @@ const TILT_RETURN = 3.6;
 const SHEET_RATE = 0.9;
 const RAKE_RATE = 3.0;
 const RAKE_RETURN = 2.4;
-const KITE_STEER_RATE = 7; // bar tilt per second
-const KITE_STEER_RETURN = 9;
+// Bar tilt per second: a firm but unhurried pull (the server eases the kite
+// into the move on top of this).
+const KITE_STEER_RATE = 5;
+const KITE_STEER_RETURN = 6;
 const BAR_RATE = 1.0;
 export const DEFAULT_BAR = 0.6;
 /** Window position (fraction of the edge) the kite is redirected to when Q/E are held in the air. */
@@ -141,7 +144,8 @@ export function stepBoard(controls: HelmControlState, keys: BoardKeys, ctx: Boar
 
 /**
  * Kite bar: Q/E pull the left / right end (springs back level on release);
- * steering by hand switches the autopilot off for that moment.
+ * steering by hand switches the autopilot off for that moment, and the kite
+ * then stays where it was left until the autopilot takes it back.
  */
 function steerKiteBar(
   controls: HelmControlState,

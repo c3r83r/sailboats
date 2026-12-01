@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, hashId, RAD2DEG, smoothingFactor } from '../../shared/sim-math';
+import { clamp, hashId, smoothingFactor } from '../../shared/sim-math';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
 import { loftBoard } from './hull-loft';
 import { ModelResources } from './model-resources';
@@ -155,8 +155,32 @@ const WS_MAST = WS_LENGTH * 1.9;
 const WS_BOOM = WS_LENGTH * 0.78;
 const WS_BOOM_H = WS_MAST * 0.3;
 const WS_FOOT_X = 0.07;
-const WS_LEAN_MIN = 6 * DEG;
-const WS_LEAN_MAX = 45 * DEG;
+/**
+ * A drawing sail is raked to WINDWARD, over the rider (the opposite of a
+ * yacht's mast, which heels to leeward): a few degrees while slogging along,
+ * well over once planing, more the harder it pulls. On the plane the rig also
+ * goes a little aft.
+ */
+const WS_WINDWARD_SLOG: readonly [number, number] = [4 * DEG, 12 * DEG];
+const WS_WINDWARD_PLANING: readonly [number, number] = [14 * DEG, 24 * DEG];
+const WS_AFT_PLANING = 6 * DEG;
+/** Luffing (uphauled, sail flagging): tipped a little to leeward. */
+const WS_LUFF_LEAN = 14 * DEG;
+/** Rig lean / planing stance follow at this rate (1/s), so a tack swings the rig across instead of snapping. */
+const WS_POSE_RATE = 5;
+/**
+ * The rider's straight arm, shoulder to hand (model units: a third of his
+ * height), and how far behind the middle of his hands the shoulders sit
+ * (sub-planing / extra on the plane). With the boom ~0.6 above the deck this
+ * puts the body about 0.1-0.35 rad further over than the rig.
+ */
+const WS_ARM = 0.27;
+const WS_SHOULDER_BACK = 0.04;
+const WS_SHOULDER_BACK_PLANING = 0.05;
+/** Half the width between the shoulders (as the rider figure places the arms). */
+const WS_SHOULDER_HALF = 0.075;
+/** The least the rider's body leans out beyond the rig across the board, while the sail draws (rad). */
+const WS_HANG_OVER_RIG = 0.08;
 const WS_WISHBONE_BOW = 0.13;
 /** Full rake of the rig along the board (rad) and how fast it follows (1/s). */
 const WS_RAKE_MAX = 28 * DEG;
@@ -177,6 +201,9 @@ const WS_SPRAY: SprayLayout = {
 class WindsurfDriver implements VesselDriver {
   /** Smoothed rig rake -1..1. */
   rake = 0;
+  /** Smoothed sideways lean of the rig (rad, + = toward +Z) and planing stance 0..1. */
+  lean = 0;
+  plane = 0;
 
   constructor(
     private readonly kit: WindsurfKit,
@@ -206,8 +233,10 @@ class WindsurfDriver implements VesselDriver {
 /**
  * Windsurf: a white board with an identity-coloured nose, a free-sail rig on a
  * mast foot (identity-coloured film sail with a clear window, wishbone boom)
- * and a rider hanging out to windward the harder the rig pulls. The rig leans
- * with the heel (as in 2D), lies flat on the water when dropped or capsized.
+ * and a rider hanging under it. A drawing sail is pulled over to WINDWARD (the
+ * rider's weight on the boom balances it), further the harder it pulls and
+ * furthest on the plane, as in 2D; luffing it flags to leeward, and it lies
+ * flat on the water when dropped or capsized.
  */
 export class WindsurfKit implements VesselKit {
   readonly hull: THREE.Group;
@@ -232,6 +261,7 @@ export class WindsurfKit implements VesselKit {
   private readonly vShoulders = new THREE.Vector3();
   private readonly vHandA = new THREE.Vector3();
   private readonly vHandB = new THREE.Vector3();
+  private readonly vMast = new THREE.Vector3();
   private readonly vAxis = new THREE.Vector3(1, 0, 0);
   private readonly walk = createWalkJoints();
 
@@ -304,6 +334,9 @@ export class WindsurfKit implements VesselKit {
     const planing = p.planing && !fallen && !p.anchored;
 
     // Rig pose: yaw about the mast foot (boom direction), then lean about the boom.
+    const poseK = smoothingFactor(WS_POSE_RATE, p.dt);
+    d.plane += ((planing ? 1 : 0) - d.plane) * poseK;
+    const drawing = !fallen && !luffing;
     let yaw: number;
     let lean: number;
     if (fallen) {
@@ -312,20 +345,23 @@ export class WindsurfKit implements VesselKit {
     } else if (luffing) {
       // Held up loosely, the sail weathervanes downwind and flags.
       yaw = Math.PI - p.windLocal + Math.sin(p.t * 4.1) * 0.05;
-      lean = L * (14 + Math.sin(p.t * 1.9) * 3) * DEG;
+      lean = L * (WS_LUFF_LEAN + Math.sin(p.t * 1.9) * 3 * DEG);
     } else {
       yaw = L * (0.12 + (1 - sheet) * 0.95);
-      const heelDeg = Math.abs(p.heelRad) * RAD2DEG;
-      lean = L * clamp(WS_LEAN_MIN + heelDeg * 0.7 * DEG, WS_LEAN_MIN, WS_LEAN_MAX);
+      // Powered up: raked to windward over the rider, well over on the plane.
+      const slog = WS_WINDWARD_SLOG[0] + (WS_WINDWARD_SLOG[1] - WS_WINDWARD_SLOG[0]) * sheet;
+      const plane = WS_WINDWARD_PLANING[0] + (WS_WINDWARD_PLANING[1] - WS_WINDWARD_PLANING[0]) * sheet;
+      lean = -L * (slog + (plane - slog) * d.plane);
     }
+    d.lean += (lean - d.lean) * poseK;
     // Rake (steering): + tilts the mast toward the tail (luff up), - toward the nose.
     d.rake += ((fallen ? 0 : clamp(p.rake, -1, 1)) - d.rake) * smoothingFactor(WS_RAKE_RATE, p.dt);
     const pivot = d.rigPivot;
     // On foot the rig lies in the water (or on the sand) beside the rider.
     pivot.position.set(walking ? WS_FOOT_X - 0.25 : WS_FOOT_X, walking && p.ashore ? 0.02 : fallen ? 0.01 : WS_DECK, walking ? -0.3 : 0);
-    this.qRake.setFromAxisAngle(Z_AXIS, d.rake * WS_RAKE_MAX);
+    this.qRake.setFromAxisAngle(Z_AXIS, d.rake * WS_RAKE_MAX + (drawing ? WS_AFT_PLANING * d.plane : 0));
     this.qYaw.setFromAxisAngle(Y_AXIS, yaw);
-    this.qLean.setFromAxisAngle(X_AXIS, lean);
+    this.qLean.setFromAxisAngle(X_AXIS, d.lean);
     pivot.quaternion.copy(this.qRake).multiply(this.qYaw).multiply(this.qLean);
 
     const shape = this.shape;
@@ -337,9 +373,10 @@ export class WindsurfKit implements VesselKit {
     shape.roach = 0.17;
     this.shaper.shapeTriangle(d.sail, this.sailUv, this.vTack, this.vHead, this.vClew, shape);
 
-    // Rider: on the windward rail aft of the mast foot, hanging out further
-    // (and further back in the straps) the harder the rig pulls; hands on the
-    // windward wishbone tube. Swimming next to the board when fallen.
+    // Rider: to windward aft of the mast foot, hanging under the rig with
+    // straight arms on the windward wishbone tube, so the body leans out past
+    // the rig: lower and further back in the straps on the plane. Luffing he
+    // stands almost upright; fallen he swims next to the board.
     const fa = this.vFootA;
     const fb = this.vFootB;
     const hip = this.vHip;
@@ -366,16 +403,44 @@ export class WindsurfKit implements VesselKit {
       this.vHandA.set(-0.02, WS_DECK, w * 0.16);
       this.vHandB.set(-0.22, WS_DECK, w * 0.16);
     } else {
-      const back = planing ? 0.1 : 0;
       const w = -L;
-      fa.set(-0.04 - back, WS_DECK, w * 0.06);
-      fb.set(-0.3 - back, WS_DECK, w * 0.09);
-      const hang = (luffing ? 0.12 : 0.18 + 0.55 * power) + (planing ? 0.15 : 0);
-      const legTilt = hang * 0.55;
-      hip.set((fa.x + fb.x) / 2 - 0.02, WS_DECK + LEG * Math.cos(legTilt), (fa.z + fb.z) / 2 + w * LEG * Math.sin(legTilt));
-      sc.set(hip.x - 0.03, hip.y + TORSO * Math.cos(hang), hip.z + w * TORSO * Math.sin(hang));
+      const back = drawing ? 0.1 * d.plane : 0;
+      const rail = drawing ? 0.05 * d.plane : 0;
+      fa.set(-0.04 - back, WS_DECK, w * (0.06 + rail));
+      fb.set(-0.3 - back, WS_DECK, w * (0.09 + rail));
+      // With the sail eased the back hand slides forward along the tube.
       this.windwardTube(this.vHandA, 0.16, -L, pivot);
-      this.windwardTube(this.vHandB, 0.42, -L, pivot);
+      this.windwardTube(this.vHandB, drawing ? 0.42 - 0.12 * (1 - sheet) : 0.42, -L, pivot);
+      const footZ = (fa.z + fb.z) / 2;
+      const hipX = (fa.x + fb.x) / 2 - 0.02;
+      let hang = 0.12;
+      let shoulderX = hipX - 0.03;
+      if (drawing) {
+        // The shoulders sit on the circle the straight body sweeps about the
+        // feet, a straight arm's length outboard of the boom: the further the
+        // rig comes over to windward, the further out and lower the rider
+        // hangs. Fore and aft they stay a little behind the middle of the
+        // hands, so the arm's reach across the board is what the fore-and-aft
+        // offsets leave of it.
+        const ha = this.vHandA;
+        const hb = this.vHandB;
+        shoulderX = (ha.x + hb.x) / 2 - WS_SHOULDER_BACK - WS_SHOULDER_BACK_PLANING * d.plane;
+        const dxA = ha.x - (shoulderX + WS_SHOULDER_HALF);
+        const dxB = hb.x - (shoulderX - WS_SHOULDER_HALF);
+        const arm = Math.sqrt(Math.max(0.0144, WS_ARM * WS_ARM - (dxA * dxA + dxB * dxB) / 2));
+        const reachY = (ha.y + hb.y) / 2 - WS_DECK;
+        const reachZ = ((ha.z + hb.z) / 2 - footZ) * w;
+        const body = LEG + TORSO;
+        const dist = Math.max(1e-3, Math.hypot(reachY, reachZ));
+        const cosA = clamp((body * body + dist * dist - arm * arm) / (2 * body * dist), -1, 1);
+        // He always hangs out past the rig he is pulling over himself.
+        const mast = this.vMast.set(0, 1, 0).applyQuaternion(pivot.quaternion);
+        const rigAcross = Math.atan2(w * mast.z, mast.y);
+        hang = clamp(Math.max(Math.atan2(reachZ, reachY) + Math.acos(cosA), rigAcross + WS_HANG_OVER_RIG), 0.1, 1.2);
+      }
+      const legTilt = drawing ? hang : hang * 0.55;
+      hip.set(hipX, WS_DECK + LEG * Math.cos(legTilt), footZ + w * LEG * Math.sin(legTilt));
+      sc.set(shoulderX, hip.y + TORSO * Math.cos(hang), hip.z + w * TORSO * Math.sin(hang));
     }
     d.rider.pose(this.shaper, fa, fb, hip, sc, axis, this.vHandA, this.vHandB);
     // No spray in the air; a wave face ahead throws a little more off the rail.

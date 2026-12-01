@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, Input } from '@angular/core';
+import { Component, Input, OnDestroy } from '@angular/core';
 import { FireSide, HelmControlState } from '../../../../store/simulation/simulation.models';
 import {
   BoardDeckInfo,
@@ -10,518 +10,465 @@ import {
   kiteWindowXY,
   landingText,
 } from '../../helm/board-helm';
+import { throttleText } from '../../helm/jetski-helm';
 
 export type SailStateLabel = 'down' | 'luff' | 'trim' | 'stall' | 'back';
 export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad' | 'deeprun' | 'run';
 
+/** The player's fold / unfold choice survives reloads. */
+const FOLD_KEY = 'sailboats.deckFolded';
+/** Screens on which the fullscreen deck is a bottom dock (keep in sync with app.component.css) and starts folded. */
+const SMALL_SCREEN = '(max-width: 760px), (max-height: 600px)';
+
+/**
+ * Kite wind-window drawing (SVG user units, viewBox 200 x 116): centre of the
+ * horizon line, radius, clock-label radius. The labels stand clear of the edge,
+ * so a kite parked on it (where it rides) never covers its own clock number.
+ */
+const WIN_CX = 100;
+const WIN_CY = 100;
+const WIN_R = 78;
+const WIN_LABEL_R = 93;
+
+/**
+ * The control deck. Layout, top to bottom:
+ *  - header: vessel, status chips (they wrap), fold button;
+ *  - essentials (always visible, also when folded): speed, wind, heel, course
+ *    vs. the wind, hull (jet ski: speed, wind, hull);
+ *  - per-vessel cards (steering, sails / board rig / kite / jet ski, jumps,
+ *    outboard, guns);
+ *  - the context hint from the game shell, last.
+ *
+ * Nothing has a fixed pixel column: every grid track is `minmax(0, 1fr)` or
+ * auto-fit, long values get a full-width row, chips and hints wrap. The deck
+ * adapts to its own width (container queries: < 280 px two readouts per row,
+ * >= 600 px one row of readouts and cards in columns, >= 800 px header beside
+ * the readouts) and to the viewport height (<= 800 / 740 / 700 px: denser
+ * step by step, the card hints go first; <= 600 px or <= 760 px wide the
+ * fullscreen deck is a bottom dock that starts folded).
+ */
 @Component({
   selector: 'app-control-panel',
   standalone: true,
   imports: [CommonModule],
   template: `
-    <section class="deck" [class.overlay]="overlay">
-      <header class="deck-head">
-        <div class="deck-title">
-          <h2>Control Deck</h2>
-          <small class="deck-vessel" *ngIf="vesselName">{{ vesselName }}</small>
-        </div>
-        <span class="chips">
-          <span class="auto-chip" *ngIf="autoTrim">&#9881; AUTO-TRYM</span>
-          <span class="anchor-chip" *ngIf="controls.anchored && !board">&#9875; KOTWICA</span>
-          <span class="air-chip" *ngIf="engine && controls.engineOn">&#9881; SILNIK {{ throttleLabel }}</span>
-          <span class="air-chip" *ngIf="board && boardInfo.airborne">&#9650; {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
-          <span class="air-chip" *ngIf="board && boardInfo.walking">&#128694; {{ boardInfo.ashore ? 'NA PLAŻY' : 'BRODZISZ' }}</span>
-          <span class="anchor-chip" *ngIf="board && boardInfo.rigDown && !boardInfo.airborne && !boardInfo.ashore">{{ board === 'kite' ? 'LATAWIEC' : 'PĘDNIK' }} W WODZIE</span>
+    <!-- l label, v 0..1 fill, c fill class, t value text, full = own row, p card name for the screen reader -->
+    <ng-template #meter let-l="l" let-v="v" let-c="c" let-t="t" let-full="full" let-p="p">
+      <div class="m" [class.full]="full">
+        <span class="ml">{{ l }}</span>
+        <span
+          class="bar"
+          role="meter"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          [attr.aria-label]="p ? p + ': ' + l : l"
+          [attr.aria-valuenow]="clampPct(v) | number : '1.0-0'"
+          [attr.aria-valuetext]="t">
+          <i class="fill" [ngClass]="c" [style.width.%]="clampPct(v)"></i>
         </span>
+        <em>{{ t }}</em>
+      </div>
+    </ng-template>
+
+    <section class="deck" [class.overlay]="overlay" [class.folded]="folded" [class.motor]="motor">
+      <header class="head">
+        <div class="tc">
+          <div class="title">
+            <h2>Control Deck</h2>
+            <small *ngIf="vesselName">{{ vesselName }}</small>
+          </div>
+          <span class="chips">
+            <span class="chip" *ngIf="autoTrim">&#9881; AUTO-TRYM</span>
+            <span class="chip amber" *ngIf="controls.anchored && !board">&#9875; KOTWICA</span>
+            <span class="chip green" *ngIf="engine && controls.engineOn" [title]="'Silnik: ' + throttleLabel">&#9881; SILNIK {{ throttleShort }}</span>
+            <span class="chip green" *ngIf="planing">ŚLIZG</span>
+            <span class="chip green" *ngIf="board && boardInfo.airborne">&#9650; {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
+            <span class="chip green" *ngIf="board && boardInfo.walking">&#128694; {{ boardInfo.ashore ? 'NA PLAŻY' : 'BRODZISZ' }}</span>
+            <span class="chip amber" *ngIf="board && boardInfo.rigDown && !boardInfo.airborne && !boardInfo.ashore">{{ board === 'kite' ? 'LATAWIEC' : 'PĘDNIK' }} W WODZIE</span>
+            <span class="chip green" *ngIf="repairing">&#128295; NAPRAWA W PORCIE</span>
+            <span class="chip heel-chip" [ngClass]="heelAbs >= 40 ? 'red' : 'amber'" *ngIf="heelAlert" [title]="heelLabel">&#9888; {{ heelChip }}</span>
+          </span>
+        </div>
+        <button
+          type="button"
+          class="fold"
+          tabindex="-1"
+          (mousedown)="$event.preventDefault()"
+          (click)="toggleFold($event)"
+          [attr.aria-expanded]="!folded"
+          [attr.aria-label]="folded ? 'Rozwiń panel sterowania' : 'Zwiń panel sterowania'"
+          [title]="folded ? 'Rozwiń panel' : 'Zwiń panel do paska odczytów'">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2 7.5 6 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </header>
 
-      <div class="stats">
-        <div class="stat">
-          <span class="stat-label">Prędkość</span>
-          <span class="stat-value">{{ boatSpeed | number : '1.1-1' }}<i>kn</i></span>
+      <div class="ess">
+        <div class="tile">
+          <span class="lbl">Prędkość</span>
+          <span class="val">{{ boatSpeed | number : '1.1-1' }}<i>kn</i></span>
         </div>
-        <div class="stat">
-          <span class="stat-label">Wiatr</span>
-          <span class="stat-value">{{ windStrength | number : '1.0-1' }}<i>kn</i></span>
-          <span class="wind-arrow" [style.transform]="'rotate(' + (windDirection - 90) + 'deg)'">&#8595;</span>
+        <div class="tile" title="Strzałka: dokąd wieje wiatr">
+          <span class="lbl">Wiatr</span>
+          <span class="val">{{ windStrength | number : '1.0-1' }}<i>kn</i></span>
+          <svg class="wind-arrow" viewBox="0 0 16 16" aria-hidden="true" [style.transform]="'rotate(' + (windDirection - 90) + 'deg)'">
+            <path d="M8 2.5v10M4 8.8l4 4 4-4" />
+          </svg>
         </div>
-        <div class="stat">
-          <span class="stat-label">Przechył</span>
-          <span class="stat-value" [class.warn]="heelAbs >= 40">{{ heelAbs | number : '1.0-0' }}<i>&deg;{{ heelSide }}</i></span>
+        <div class="tile" *ngIf="!motor" [class.warn]="heelAbs >= 40" [title]="heelLabel">
+          <span class="lbl">Przechył</span>
+          <span class="val">{{ heelAbs | number : '1.0-0' }}<i>&deg;{{ heelSide }}</i></span>
+          <span class="track heel" role="img" [attr.aria-label]="'Przechył: ' + heelLabel">
+            <i class="mid"></i>
+            <i class="mark" [style.left.%]="heelMarkLeft"></i>
+          </span>
+        </div>
+        <div class="tile course" *ngIf="!motor" [class.warn]="pointOfSail === 'irons'">
+          <span class="lbl">Kurs wzgl. wiatru</span>
+          <span class="txt">{{ pointOfSailText }}</span>
+        </div>
+        <div class="tile hull" [class.warn]="health <= 30">
+          <span class="lbl">Kadłub</span>
+          <span class="row">
+            <span class="num">{{ health | number : '1.0-0' }}%</span>
+            <span class="bar" role="meter" aria-label="Stan kadłuba" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="health | number : '1.0-0'">
+              <i class="fill hull" [class.low]="health <= 30" [style.width.%]="clampPct(health / 100)"></i>
+            </span>
+          </span>
         </div>
       </div>
 
-      <p class="vessel-hint" *ngIf="vesselHint">{{ vesselHint }}</p>
-
-      <article class="card heel" [class.warn]="heelAbs >= 40">
-        <div class="card-top">
-          <span class="card-title">Wychylenie</span>
-          <span class="card-meta">{{ heelLabel }}</span>
-        </div>
-        <div class="heel-track">
-          <i class="heel-mid"></i>
-          <i class="heel-mark" [style.left.%]="heelMarkLeft"></i>
-        </div>
-      </article>
-
-      <article class="card hull" [class.warn]="health <= 30">
-        <div class="card-top">
-          <span class="card-title">Kadłub</span>
-          <span class="card-meta">{{ health | number : '1.0-0' }}%<b class="repair" *ngIf="repairing"> · 🔧 naprawa w porcie</b></span>
-        </div>
-        <div class="bar big"><i class="fill hull" [class.low]="health <= 30" [style.width.%]="clampPct(health / 100)"></i></div>
-      </article>
-
-      <article class="card course" [class.warn]="pointOfSail === 'irons'">
-        <div class="card-top">
-          <span class="card-title">Kurs</span>
-          <span class="card-sub">wzgl. wiatru</span>
-        </div>
-        <div class="course-value">{{ pointOfSailText }}</div>
-      </article>
-
-      <article class="card">
-        <div class="card-top">
-          <span class="card-title">{{ board ? 'Deska' : 'Ster' }}</span>
-          <span class="card-meta">{{ rudderAngleAbs | number : '1.0-0' }}&deg; {{ rudderDir }}</span>
-        </div>
-        <div class="rudder-track">
-          <i class="rudder-mid"></i>
-          <i class="rudder-fill" [style.left.%]="rudderFillLeft" [style.width.%]="rudderFillWidth"></i>
-        </div>
-        <small [class.warn]="rudderBraking">{{ rudderBraking ? 'Za duży kąt — ster hamuje' : rudderHint }}</small>
-      </article>
-
-      <article class="card kite" *ngIf="board === 'kite'">
-        <div class="card-top">
-          <span class="card-title">Latawiec</span>
-          <span class="badge" [ngClass]="kiteBadgeClass">{{ kiteBadge }}</span>
-        </div>
-        <svg class="window" viewBox="0 0 200 116" role="img" aria-label="Okno wiatrowe latawca widziane zza zawodnika">
-          <defs>
-            <radialGradient id="deck-kite-power" [attr.cx]="powerCentreX" cy="104" r="92" gradientUnits="userSpaceOnUse">
-              <stop offset="0" stop-color="#ff7a45" stop-opacity="0.7" />
-              <stop offset="0.6" stop-color="#ffb347" stop-opacity="0.28" />
-              <stop offset="1" stop-color="#8fe3ff" stop-opacity="0.05" />
-            </radialGradient>
-          </defs>
-          <path d="M10 104 A90 90 0 0 1 190 104 Z" fill="url(#deck-kite-power)" stroke="rgba(143,227,255,0.45)" stroke-width="1.2" />
-          <line x1="100" y1="104" x2="100" y2="14" class="w-axis" />
-          <text *ngFor="let c of clockMarks" [attr.x]="c.x" [attr.y]="c.y" class="w-lbl">{{ c.label }}</text>
-          <text [attr.x]="100 + boardInfo.travelSide * 44" y="114" class="w-travel">{{ boardInfo.travelSide < 0 ? '◀ jazda' : 'jazda ▶' }}</text>
-          <circle *ngIf="controls.kiteAuto || controls.zenith" [attr.cx]="kiteTarget.x" [attr.cy]="kiteTarget.y" r="6.5" class="w-target" />
-          <line x1="100" y1="104" [attr.x2]="kiteDot.x" [attr.y2]="kiteDot.y" class="w-line" [class.slack]="!boardInfo.kiteUp" />
-          <line *ngIf="boardInfo.kiteUp" [attr.x1]="kiteDot.x" [attr.y1]="kiteDot.y" [attr.x2]="kiteNose.x" [attr.y2]="kiteNose.y" class="w-nose" />
-          <circle [attr.cx]="kiteDot.x" [attr.cy]="kiteDot.y" r="6" class="w-kite" [class.down]="!boardInfo.kiteUp" />
-        </svg>
-        <div class="bar-tilt" title="Wychylenie baru: Q ciągnie lewą stronę, E prawą">
-          <span class="bt-end left" [class.on]="(controls.kiteSteer ?? 0) < -0.1">L</span>
-          <i class="bt-bar" [style.transform]="'rotate(' + (controls.kiteSteer ?? 0) * 18 + 'deg)'"></i>
-          <span class="bt-end right" [class.on]="(controls.kiteSteer ?? 0) > 0.1">P</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Bar (moc)</label>
-            <div class="bar"><i class="fill sheet" [style.width.%]="clampPct(controls.bar ?? 0.6)"></i></div>
-            <em>{{ (controls.bar ?? 0.6) * 100 | number : '1.0-0' }}%</em>
+      <div class="cards" *ngIf="!folded">
+        <article class="card steer" *ngIf="!motor">
+          <div class="top">
+            <span class="ct">{{ board ? 'Deska' : 'Ster' }}</span>
+            <span class="meta" [class.warn]="rudderBraking">{{ rudderAngleAbs | number : '1.0-0' }}&deg; {{ rudderDir }}<ng-container *ngIf="rudderBraking"> · hamuje</ng-container></span>
           </div>
-          <div class="meter">
-            <label>Ciąg</label>
-            <div class="bar"><i class="fill main" [class.stall]="boardInfo.kitePower > 1.25" [style.width.%]="clampPct(boardInfo.kitePower / 1.6)"></i></div>
-            <em>{{ boardInfo.kitePower * 100 | number : '1.0-0' }}%</em>
+          <div class="track" role="img" [attr.aria-label]="(board ? 'Deska: ' : 'Ster: ') + rudderHint">
+            <i class="mid"></i>
+            <i class="tfill" [style.left.%]="rudderFillLeft" [style.width.%]="rudderFillWidth"></i>
           </div>
-        </div>
-        <small>{{ kiteHint }}</small>
-      </article>
+          <small class="hint" [class.warn]="rudderBraking || roundingUp" [class.keep]="rudderBraking || roundingUp">{{ steerHint }}</small>
+        </article>
 
-      <article class="card" *ngIf="board === 'windsurf'">
-        <div class="card-top">
-          <span class="card-title">Pędnik</span>
-          <span class="badge" [ngClass]="boardInfo.rigDown ? 'st-down' : 'st-' + mainState">{{ boardInfo.rigDown ? 'W WODZIE' : stateText(mainState) }}</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Szot</label>
-            <div class="bar"><i class="fill sheet" [style.width.%]="clampPct(controls.main.sheet)"></i></div>
-            <em>{{ controls.main.sheet * 100 | number : '1.0-0' }}%</em>
+        <article class="card scooter" *ngIf="motor">
+          <div class="top">
+            <span class="ct">Skuter</span>
+            <span class="badge" [ngClass]="motorBadgeClass">{{ motorThrottleLabel }}</span>
           </div>
-          <div class="meter">
-            <label>Napęd</label>
-            <div class="bar">
-              <i class="fill main" [class.stall]="mainState === 'stall'" [style.width.%]="clampPct(mainThrust)"></i>
+          <div class="g throttle">
+            <span class="ml">Gaz</span>
+            <span class="meta">{{ motorThrottleText }}</span>
+            <div
+              class="track big"
+              role="meter"
+              aria-label="Gaz skutera"
+              aria-valuemin="-100"
+              aria-valuemax="100"
+              [attr.aria-valuenow]="motorThrottle * 100 | number : '1.0-0'"
+              [attr.aria-valuetext]="motorThrottleLabel">
+              <i class="mid"></i>
+              <i class="tfill" [ngClass]="motorThrottle < 0 ? 'rev' : 'fwd'" [style.left.%]="motorFillLeft" [style.width.%]="motorFillWidth"></i>
             </div>
-            <em>{{ mainThrust * 100 | number : '1.0-0' }}%</em>
+            <div class="scale" aria-hidden="true"><span>wstecz</span><span>luz</span><span>naprzód</span></div>
           </div>
-        </div>
-        <div class="rake">
-          <span>dziób</span>
-          <div class="rudder-track">
-            <i class="rudder-mid"></i>
-            <i class="rudder-fill" [style.left.%]="rakeFillLeft" [style.width.%]="rakeFillWidth"></i>
-          </div>
-          <span>rufa</span>
-        </div>
-        <small>{{ rakeHint }}</small>
-      </article>
-
-      <article class="card jump" *ngIf="board">
-        <div class="card-top">
-          <span class="card-title">Skoki</span>
-          <span class="card-meta air" *ngIf="boardInfo.airborne">W POWIETRZU {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
-          <span class="card-meta" *ngIf="!boardInfo.airborne">rekord {{ boardInfo.bestJump | number : '1.1-1' }} m</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>{{ board === 'kite' ? 'Krawędź' : 'Fala' }}</label>
-            <div class="bar"><i class="fill charge" [style.width.%]="clampPct(jumpTiming)"></i></div>
-            <em>{{ jumpTiming * 100 | number : '1.0-0' }}%</em>
-          </div>
-          <div class="meter" *ngIf="boardInfo.lastJumpHeight > 0">
-            <label>Ostatni</label>
-            <span class="last-jump">{{ boardInfo.lastJumpHeight | number : '1.1-1' }} m &middot; {{ boardInfo.lastJumpAir | number : '1.1-1' }} s w powietrzu</span>
-          </div>
-        </div>
-        <small class="landing" *ngIf="boardInfo.landing" [ngClass]="'ld-' + boardInfo.landing">{{ landingLabel }}</small>
-        <small *ngIf="!boardInfo.landing">{{ jumpHint }}</small>
-      </article>
-
-      <article class="card" *ngIf="!board">
-        <div class="card-top">
-          <span class="card-title">{{ mainLabel }}</span>
-          <span class="badge" [ngClass]="'st-' + mainState">{{ stateText(mainState) }}</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Rozwinięcie</label>
-            <div class="bar"><i class="fill deploy" [style.width.%]="clampPct(controls.main.deploy)"></i></div>
-            <em>{{ controls.main.deploy * 100 | number : '1.0-0' }}%</em>
-          </div>
-          <div class="meter">
-            <label>{{ mainSheetLabel }}</label>
-            <div class="bar"><i class="fill sheet" [style.width.%]="clampPct(controls.main.sheet)"></i></div>
-            <em>{{ controls.main.sheet * 100 | number : '1.0-0' }}%</em>
-          </div>
-          <div class="meter">
-            <label>Napęd</label>
-            <div class="bar">
-              <i class="fill main" [class.stall]="mainState === 'stall'" [style.width.%]="clampPct(mainThrust)"></i>
+          <div class="g bars">
+            <span class="ml">Kierownica</span>
+            <span class="meta">{{ steerText }}</span>
+            <div class="track" role="img" [attr.aria-label]="'Kierownica: ' + steerText">
+              <i class="mid"></i>
+              <i class="tfill" [style.left.%]="rudderFillLeft" [style.width.%]="rudderFillWidth"></i>
             </div>
-            <em>{{ mainThrust * 100 | number : '1.0-0' }}%</em>
           </div>
-        </div>
-      </article>
+          <small class="hint">{{ motorHint }}</small>
+        </article>
 
-      <article class="card" *ngIf="hasJib">
-        <div class="card-top">
-          <span class="card-title">Fok</span>
-          <span class="badge" [ngClass]="'st-' + jibState">{{ stateText(jibState) }}</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Rozwinięcie</label>
-            <div class="bar"><i class="fill deploy" [style.width.%]="clampPct(controls.jib.deploy)"></i></div>
-            <em>{{ controls.jib.deploy * 100 | number : '1.0-0' }}%</em>
+        <article class="card kite" *ngIf="board === 'kite'">
+          <div class="top">
+            <span class="ct">Latawiec</span>
+            <span class="badge" [ngClass]="kiteBadgeClass">{{ kiteBadge }}</span>
           </div>
-          <div class="meter">
-            <label>Szot {{ jibSideLabel }}</label>
-            <div class="bar"><i class="fill sheet" [style.width.%]="clampPct(controls.jib.sheet)"></i></div>
-            <em>{{ controls.jib.sheet * 100 | number : '1.0-0' }}%</em>
-          </div>
-          <div class="meter">
-            <label>Napęd</label>
-            <div class="bar">
-              <i class="fill jib" [class.stall]="jibState === 'stall'" [class.back]="jibState === 'back'" [style.width.%]="clampPct(absJib)"></i>
+          <div class="kite-body">
+            <svg class="window" viewBox="0 0 200 116" role="img" aria-label="Okno wiatrowe latawca widziane zza zawodnika">
+              <defs>
+                <radialGradient id="deck-kite-power" [attr.cx]="powerCentreX" cy="100" r="80" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ff7a45" stop-opacity="0.75" />
+                  <stop offset="0.6" stop-color="#ffb347" stop-opacity="0.3" />
+                  <stop offset="1" stop-color="#8fe3ff" stop-opacity="0.06" />
+                </radialGradient>
+              </defs>
+              <path d="M22 100 A78 78 0 0 1 178 100 Z" fill="url(#deck-kite-power)" stroke="rgba(143,227,255,0.55)" stroke-width="1.4" />
+              <line x1="100" y1="100" x2="100" y2="22" class="w-axis" />
+              <text *ngFor="let c of clockMarks" [attr.x]="c.x" [attr.y]="c.y" class="w-lbl">{{ c.label }}</text>
+              <text [attr.x]="100 + boardInfo.travelSide * 44" y="113" class="w-travel">{{ boardInfo.travelSide < 0 ? '◀ jazda' : 'jazda ▶' }}</text>
+              <circle *ngIf="controls.kiteAuto || controls.zenith" [attr.cx]="kiteTarget.x" [attr.cy]="kiteTarget.y" r="7" class="w-target" />
+              <line x1="100" y1="100" [attr.x2]="kiteDot.x" [attr.y2]="kiteDot.y" class="w-line" [class.slack]="!boardInfo.kiteUp" />
+              <line *ngIf="boardInfo.kiteUp" [attr.x1]="kiteDot.x" [attr.y1]="kiteDot.y" [attr.x2]="kiteNose.x" [attr.y2]="kiteNose.y" class="w-nose" />
+              <circle [attr.cx]="kiteDot.x" [attr.cy]="kiteDot.y" r="6.5" class="w-kite" [class.down]="!boardInfo.kiteUp" />
+            </svg>
+            <div class="kite-side">
+              <div class="tilt" role="img" title="Wychylenie baru: Q ciągnie lewą stronę, E prawą" [attr.aria-label]="barTiltLabel">
+                <span class="end l" [class.on]="barTilt < -0.1">L</span>
+                <i class="tbar" [style.transform]="'rotate(' + barTilt * 14 + 'deg)'"></i>
+                <span class="end" [class.on]="barTilt > 0.1">P</span>
+              </div>
+              <ng-container *ngTemplateOutlet="meter; context: { l: 'Bar (moc)', v: controls.bar ?? 0.6, c: 'sheet', t: pct(controls.bar ?? 0.6) }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="
+                  meter;
+                  context: { l: 'Ciąg', v: boardInfo.kitePower / 1.6, c: boardInfo.kitePower > 1.25 ? 'main stall' : 'main', t: pct(boardInfo.kitePower) }
+                "></ng-container>
             </div>
-            <em>{{ jibThrust * 100 | number : '1.0-0' }}%</em>
           </div>
-        </div>
-      </article>
+          <small class="hint">{{ kiteHint }}</small>
+        </article>
 
-      <article class="card engine" *ngIf="engine">
-        <div class="card-top">
-          <span class="card-title">Silnik</span>
-          <span class="badge" [ngClass]="controls.engineOn ? 'st-trim' : controls.engineDown ? 'st-luff' : 'st-down'">{{ engineState }}</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Gaz</label>
-            <div class="bar"><i class="fill main" [style.width.%]="clampPct(controls.engineOn ? (controls.throttle ?? 0) : 0)"></i></div>
-            <em>{{ throttleLabel }}</em>
+        <article class="card rig" *ngIf="board === 'windsurf'">
+          <div class="top">
+            <span class="ct">Pędnik</span>
+            <span class="badge" [ngClass]="boardInfo.rigDown ? 'st-down' : 'st-' + mainState">{{ boardInfo.rigDown ? 'W WODZIE' : stateText(mainState) }}</span>
           </div>
-        </div>
-        <small>{{ engineHint }}</small>
-      </article>
+          <div class="ms">
+            <ng-container *ngTemplateOutlet="meter; context: { l: 'Szot', v: controls.main.sheet, c: 'sheet', t: pct(controls.main.sheet) }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Napęd', v: mainThrust, c: mainState === 'stall' ? 'main stall' : 'main', t: pct(mainThrust) }"></ng-container>
+          </div>
+          <div class="rake" role="img" [attr.aria-label]="rakeHint">
+            <span>dziób</span>
+            <div class="track">
+              <i class="mid"></i>
+              <i class="tfill" [style.left.%]="rakeFillLeft" [style.width.%]="rakeFillWidth"></i>
+            </div>
+            <span>rufa</span>
+          </div>
+          <small class="hint">{{ rakeHint }}</small>
+        </article>
 
-      <article class="card cannons" *ngIf="armed">
-        <div class="card-top">
-          <span class="card-title">Działa</span>
-          <span class="badge" [ngClass]="cannonReady ? 'st-trim' : 'st-stall'">{{ cannonStatusText }}</span>
-        </div>
-        <div class="meters">
-          <div class="meter">
-            <label>Ładowanie {{ armedSideLabel }}</label>
-            <div class="bar"><i class="fill charge" [style.width.%]="clampPct(cannonCharge)"></i></div>
-            <em>{{ cannonCharge * 100 | number : '1.0-0' }}%</em>
+        <article class="card jump" *ngIf="board">
+          <div class="top">
+            <span class="ct">Skoki</span>
+            <span class="meta air" *ngIf="boardInfo.airborne">W POWIETRZU {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
+            <span class="meta" *ngIf="!boardInfo.airborne">rekord {{ boardInfo.bestJump | number : '1.1-1' }} m</span>
           </div>
-          <div class="meter">
-            <label>Przeładunek</label>
-            <div class="bar"><i class="fill cool" [style.width.%]="clampPct(1 - cannonCooldown)"></i></div>
-            <em>{{ cannonReady ? 'gotów' : 'czekaj' }}</em>
+          <div class="ms">
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: board === 'kite' ? 'Krawędź' : 'Fala', v: jumpTiming, c: 'charge', t: pct(jumpTiming) }"></ng-container>
+            <div class="m last" *ngIf="boardInfo.lastJumpHeight > 0">
+              <span class="ml">Ostatni skok</span>
+              <strong>{{ boardInfo.lastJumpHeight | number : '1.1-1' }} m &middot; {{ boardInfo.lastJumpAir | number : '1.1-1' }} s lotu</strong>
+            </div>
           </div>
-        </div>
-      </article>
+          <small class="hint keep landing" *ngIf="boardInfo.landing" [ngClass]="'ld-' + boardInfo.landing">{{ landingLabel }}</small>
+          <small class="hint" *ngIf="!boardInfo.landing">{{ jumpHint }}</small>
+        </article>
+
+        <article class="card sail" *ngIf="!board && !motor">
+          <div class="top">
+            <span class="ct">{{ mainLabel }}</span>
+            <span class="badge" [ngClass]="'st-' + mainState">{{ stateText(mainState) }}</span>
+          </div>
+          <div class="ms">
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Rozwinięcie', v: controls.main.deploy, c: 'deploy', t: pct(controls.main.deploy), p: mainLabel }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: mainSheetLabel, v: controls.main.sheet, c: 'sheet', t: pct(controls.main.sheet), p: mainLabel }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="
+                meter;
+                context: { l: 'Napęd', v: mainThrust, c: mainState === 'stall' ? 'main stall' : 'main', t: pct(mainThrust), p: mainLabel }
+              "></ng-container>
+          </div>
+        </article>
+
+        <article class="card sail" *ngIf="hasJib && !motor">
+          <div class="top">
+            <span class="ct">Fok</span>
+            <span class="badge" [ngClass]="'st-' + jibState">{{ stateText(jibState) }}</span>
+          </div>
+          <div class="ms">
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Rozwinięcie', v: controls.jib.deploy, c: 'deploy', t: pct(controls.jib.deploy), p: 'Fok' }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Szot ' + jibSideLabel, v: controls.jib.sheet, c: 'sheet', t: pct(controls.jib.sheet), p: 'Fok' }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="
+                meter;
+                context: { l: 'Napęd', v: absJib, c: jibState === 'stall' ? 'jib stall' : jibState === 'back' ? 'jib back' : 'jib', t: pct(jibThrust), p: 'Fok' }
+              "></ng-container>
+          </div>
+        </article>
+
+        <article class="card engine" *ngIf="engine && !motor">
+          <div class="top">
+            <span class="ct">Silnik</span>
+            <span class="badge" [ngClass]="controls.engineOn ? 'st-trim' : controls.engineDown ? 'st-luff' : 'st-down'">{{ engineState }}</span>
+          </div>
+          <div class="ms">
+            <ng-container
+              *ngTemplateOutlet="
+                meter;
+                context: { l: 'Gaz', v: controls.engineOn ? (controls.throttle ?? 0) : 0, c: 'main', t: throttleLabel, full: true }
+              "></ng-container>
+          </div>
+          <small class="hint">{{ engineHint }}</small>
+        </article>
+
+        <article class="card cannons" *ngIf="armed && !motor">
+          <div class="top">
+            <span class="ct">Działa <small *ngIf="armedSideLabel">{{ armedSideLabel }}</small></span>
+            <span class="badge" [ngClass]="cannonReady ? 'st-trim' : 'st-stall'">{{ cannonStatusText }}</span>
+          </div>
+          <div class="ms">
+            <ng-container *ngTemplateOutlet="meter; context: { l: 'Ładowanie', v: cannonCharge, c: 'charge', t: pct(cannonCharge) }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Przeładunek', v: 1 - cannonCooldown, c: 'cool', t: cannonReady ? 'gotów' : 'czekaj' }"></ng-container>
+          </div>
+        </article>
+      </div>
+
+      <!-- Last, so the instruments never move when advice comes and goes. -->
+      <p class="vhint" *ngIf="vesselHint && !folded">{{ vesselHint }}</p>
     </section>
   `,
   styles: [
     `
+    :host { display: block; container-type: inline-size; }
+
     .deck {
-      background: linear-gradient(160deg, rgba(13, 42, 71, 0.92), rgba(8, 28, 49, 0.92));
-      border: 1px solid rgba(143, 227, 255, 0.22);
-      border-radius: 18px;
-      padding: 16px;
+      --g: 8px;
+      --p: 12px;
+      --cv: 8px;
       display: grid;
-      gap: 12px;
+      gap: var(--g);
+      padding: var(--p);
+      border-radius: 16px;
+      border: 1px solid rgba(143, 227, 255, 0.22);
+      background: linear-gradient(160deg, rgba(13, 42, 71, 0.94), rgba(8, 28, 49, 0.94));
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32);
       backdrop-filter: blur(6px);
+      color: #eaf6ff;
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
     }
-
+    /* Over the lake: still mostly opaque, small text on bright water is unreadable otherwise. */
     .deck.overlay {
-      background: linear-gradient(160deg, rgba(13, 42, 71, 0.52), rgba(8, 28, 49, 0.52));
+      background: linear-gradient(160deg, rgba(13, 42, 71, 0.8), rgba(8, 28, 49, 0.84));
       backdrop-filter: blur(12px);
     }
 
-    .deck-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    h2 {
-      margin: 0;
-      font-size: 1.18rem;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      color: var(--accent);
-    }
-
-    .anchor-chip {
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(255, 209, 102, 0.16);
-      border: 1px solid rgba(255, 209, 102, 0.4);
-      color: #ffe19a;
-    }
-
-    .chips {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .auto-chip {
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(143, 227, 255, 0.16);
-      border: 1px solid rgba(143, 227, 255, 0.45);
-      color: #cdf2ff;
-    }
-
-    .stats {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .stat {
-      position: relative;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 10px 12px;
-      display: grid;
-      gap: 2px;
-    }
-
-    .stat-label {
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      opacity: 0.6;
-    }
-
-    .stat-value {
-      font-size: 1.55rem;
-      font-weight: 800;
-      line-height: 1;
-      color: #eaf6ff;
-    }
-
-    .stat-value i {
-      font-size: 0.8rem;
-      font-weight: 600;
-      font-style: normal;
-      opacity: 0.6;
-      margin-left: 3px;
-    }
-
-    .wind-arrow {
-      position: absolute;
-      top: 10px;
-      right: 12px;
-      font-size: 1.4rem;
-      line-height: 1;
-      color: var(--sea-foam);
-      transition: transform 0.2s ease;
-    }
-
-    .card {
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 11px 13px;
-      display: grid;
-      gap: 9px;
-    }
-
-    .card.warn {
-      border-color: rgba(255, 154, 154, 0.45);
-      background: rgba(122, 46, 46, 0.16);
-    }
-
-    .card-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .card-title {
+    /* Chips sit beside the title while they fit, else on their own line(s) under it. */
+    .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+    .tc { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+    .title { display: grid; }
+    h2 { margin: 0; font-size: 1rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1.15; white-space: nowrap; color: var(--accent); }
+    .title small { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #a8e4fb; overflow-wrap: anywhere; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+    .chips:empty { display: none; }
+    .chip {
+      max-width: 100%;
+      padding: 3px 8px;
+      border-radius: 11px;
+      font-size: 0.64rem;
       font-weight: 800;
       letter-spacing: 0.05em;
-      text-transform: uppercase;
-      font-size: 0.82rem;
-      color: #cfe9ff;
+      line-height: 1.25;
+      text-align: center;
+      color: #cdf2ff;
+      background: rgba(143, 227, 255, 0.16);
+      border: 1px solid rgba(143, 227, 255, 0.45);
     }
-
-    .card-sub { font-size: 0.72rem; opacity: 0.5; }
-    .card-meta { font-size: 0.86rem; font-weight: 700; opacity: 0.85; }
-
-    .course-value {
-      font-size: 1.15rem;
-      font-weight: 800;
-      letter-spacing: 0.03em;
-      color: var(--accent);
-    }
-
-    .card.warn .course-value { color: #ff9a9a; }
-
-    .rudder-track {
-      position: relative;
-      height: 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      overflow: hidden;
-    }
-
-    .rudder-mid {
-      position: absolute;
-      left: 50%;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      transform: translateX(-1px);
-      background: rgba(255, 255, 255, 0.35);
-    }
-
-    .rudder-fill {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #ffd166, #f4a52a);
-      transition: left 0.08s linear, width 0.08s linear;
-    }
-
-    .heel-track {
-      position: relative;
-      height: 12px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, rgba(42,157,143,0.35), rgba(255,255,255,0.08) 45%, rgba(255,255,255,0.08) 55%, rgba(214,145,50,0.35));
-      overflow: hidden;
-    }
-
-    .heel-mid {
-      position: absolute;
-      left: 50%;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      transform: translateX(-1px);
-      background: rgba(255, 255, 255, 0.4);
-    }
-
-    .heel-mark {
-      position: absolute;
-      top: -2px;
-      width: 4px;
-      height: 16px;
-      border-radius: 2px;
-      transform: translateX(-2px);
-      background: #7bdff2;
-      box-shadow: 0 0 6px rgba(123, 223, 242, 0.8);
-      transition: left 0.1s linear;
-    }
-
-    .card.heel.warn .heel-mark { background: #ff9a9a; box-shadow: 0 0 6px rgba(255, 120, 120, 0.9); }
-
-    .meters { display: grid; gap: 7px; }
-
-    .meter {
+    .chip.amber { color: #ffe19a; background: rgba(255, 209, 102, 0.16); border-color: rgba(255, 209, 102, 0.45); }
+    .chip.green { color: #9dffd0; background: rgba(120, 255, 190, 0.16); border-color: rgba(120, 255, 190, 0.4); }
+    .chip.red { color: #ffc2c2; background: rgba(192, 57, 43, 0.4); border-color: rgba(255, 154, 154, 0.6); }
+    .fold {
+      width: 24px;
+      height: 24px;
+      margin-top: 3px;
+      padding: 0;
       display: grid;
-      grid-template-columns: 72px 1fr 38px;
-      align-items: center;
-      gap: 9px;
+      place-items: center;
+      border-radius: 7px;
+      border: 1px solid rgba(143, 227, 255, 0.35);
+      background: rgba(8, 24, 40, 0.55);
+      color: #d8f4ff;
+      cursor: pointer;
     }
+    .fold:hover { background: rgba(143, 227, 255, 0.22); }
+    .fold svg { transition: transform 0.15s ease; }
+    .folded .fold svg { transform: rotate(180deg); }
 
-    .meter label {
-      font-size: 0.74rem;
-      opacity: 0.7;
-    }
-
-    .meter em {
-      font-style: normal;
-      font-size: 0.78rem;
-      font-weight: 700;
-      text-align: right;
-      opacity: 0.9;
-    }
-
-    .bar {
+    /* Essentials: what the helmsman reads all the time. */
+    .ess { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .tile {
       position: relative;
-      height: 9px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.09);
-      overflow: hidden;
+      min-width: 0;
+      display: grid;
+      align-content: start;
+      gap: 1px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .course { grid-column: span 2; }
+    /* Jet ski: speed, wind, hull - one row. */
+    .motor .ess { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .lbl { font-size: 0.64rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: #a9c4d8; overflow-wrap: anywhere; }
+    .val { font-size: 1.3rem; font-weight: 800; line-height: 1.1; white-space: nowrap; }
+    .val i { margin-left: 2px; font-size: 0.7rem; font-weight: 600; font-style: normal; color: #a9c4d8; }
+    .txt { font-size: 0.92rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.2; color: var(--accent); overflow-wrap: anywhere; }
+    .num { font-size: 0.92rem; font-weight: 800; line-height: 1.2; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; }
+    .row .bar { flex: 1 1 24px; }
+    .wind-arrow { position: absolute; top: 5px; right: 7px; width: 16px; height: 16px; fill: none; stroke: var(--sea-foam); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
+    .tile.warn { border-color: rgba(255, 154, 154, 0.5); background: rgba(122, 46, 46, 0.24); }
+    .tile.warn .val, .tile.warn .txt, .tile.warn .num { color: #ff9a9a; }
+
+    .vhint {
+      margin: 0;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: rgba(255, 209, 102, 0.14);
+      color: #ffdc8f;
+      font-size: 0.74rem;
+      font-weight: 600;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
     }
 
-    .bar.big { height: 13px; }
-
-    .fill {
-      position: absolute;
-      inset: 0 auto 0 0;
-      display: block;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.18);
-      transition: width 0.08s linear;
+    /* Cards: one column in the side panel, several when the deck is a wide strip. */
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 262px), 1fr)); grid-auto-flow: dense; align-items: start; gap: var(--g); }
+    .card {
+      min-width: 0;
+      display: grid;
+      gap: 6px;
+      padding: var(--cv) 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
     }
+    .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; }
+    .ct { font-size: 0.74rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #cfe9ff; }
+    .ct small { font-size: 0.68rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: #b5cbdc; }
+    .meta { font-size: 0.76rem; font-weight: 700; color: #dbeaf5; }
+    .meta.air { color: #9dffd0; font-weight: 800; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.64rem; font-weight: 800; letter-spacing: 0.05em; text-align: center; background: rgba(255, 255, 255, 0.14); }
+    .st-luff { background: rgba(255, 209, 102, 0.25); color: #ffe19a; }
+    .st-stall { background: rgba(214, 145, 50, 0.32); color: #ffd9a3; }
+    .st-back { background: rgba(192, 57, 43, 0.42); color: #ffc2c2; }
+    .st-trim { background: rgba(42, 157, 143, 0.38); color: #c8f5e6; }
+    .st-down { background: rgba(255, 255, 255, 0.12); color: #d3deea; }
 
+    /* Meters: label on its own line, then bar + value; as many per row as fit. */
+    .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr)); gap: 6px; }
+    .m { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 5px; }
+    .m.full { grid-column: 1 / -1; }
+    .ml { grid-column: 1 / -1; font-size: 0.68rem; line-height: 1.2; color: #b5cbdc; }
+    .m em { font-style: normal; font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
+    .m strong { grid-column: 1 / -1; font-size: 0.74rem; line-height: 1.25; }
+    .bar { position: relative; display: block; height: 8px; min-width: 20px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+    .fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: rgba(255, 255, 255, 0.2); transition: width 0.08s linear; }
     .fill.deploy { background: linear-gradient(90deg, #c8d8ff, #6f8fd6); }
     .fill.sheet { background: linear-gradient(90deg, #d8c8ff, #8a6fd6); }
     .fill.main { background: linear-gradient(90deg, #8fe3ff, #2d8ec4); }
@@ -530,121 +477,105 @@ export type PointOfSailLabel = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad
     .fill.back { background: linear-gradient(90deg, #ff9a9a, #c0392b); }
     .fill.hull { background: linear-gradient(90deg, #7ef0a6, #2a9d8f); }
     .fill.hull.low { background: linear-gradient(90deg, #ff9a9a, #c0392b); }
-    .repair { color: #7ef0a6; font-weight: 700; }
-    .deck-head .chips > span {
-      white-space: nowrap;
-    }
-    .deck-title {
-      display: grid;
-      gap: 1px;
-    }
-    .deck-vessel {
-      font-size: 0.72rem;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      color: rgba(143, 227, 255, 0.85);
-    }
-    .vessel-hint {
-      margin: 0;
-      padding: 7px 10px;
-      border-radius: 10px;
-      background: rgba(255, 209, 102, 0.14);
-      color: #ffd166;
-      font-size: 0.78rem;
-      font-weight: 700;
-    }
     .fill.charge { background: linear-gradient(90deg, #ffe19a, #ffb02e); }
     .fill.cool { background: linear-gradient(90deg, #8fc9ff, #2d6ec4); }
 
-    small {
-      font-size: 0.78rem;
-      opacity: 0.85;
-    }
+    /* Centred tracks: rudder / board edge, rake, throttle, heel. */
+    .track { position: relative; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+    .track.big { height: 12px; }
+    .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(255, 255, 255, 0.5); }
+    .tfill { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, #ffd166, #f4a52a); transition: left 0.08s linear, width 0.08s linear; }
+    .tfill.fwd { background: linear-gradient(90deg, #7ef0a6, #2a9d8f); }
+    .tfill.rev { background: linear-gradient(90deg, #e0603c, #ff9a9a); }
+    .track.heel { display: block; height: 5px; margin-top: 2px; overflow: visible; background: linear-gradient(90deg, rgba(42, 157, 143, 0.5), rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0.12) 55%, rgba(214, 145, 50, 0.5)); }
+    .mark { position: absolute; top: -2px; bottom: -2px; width: 4px; margin-left: -2px; border-radius: 2px; background: #7bdff2; box-shadow: 0 0 5px rgba(123, 223, 242, 0.8); transition: left 0.1s linear; }
+    .tile.warn .mark { background: #ff9a9a; box-shadow: 0 0 5px rgba(255, 120, 120, 0.9); }
+    .g { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 8px; }
+    .g .ml { grid-column: auto; }
+    .g .track, .scale { grid-column: 1 / -1; }
+    .scale { display: flex; justify-content: space-between; font-size: 0.64rem; color: #a9c4d8; }
+    .rake, .tilt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 0.68rem; color: #b5cbdc; }
 
-    .badge {
-      padding: 2px 9px;
-      border-radius: 999px;
-      font-weight: 800;
-      font-size: 0.68rem;
-      letter-spacing: 0.05em;
-      background: rgba(255, 255, 255, 0.12);
-    }
-
-    .badge.st-luff { background: rgba(255, 209, 102, 0.25); color: #ffe19a; }
-    .badge.st-stall { background: rgba(214, 145, 50, 0.3); color: #ffd9a3; }
-    .badge.st-back { background: rgba(192, 57, 43, 0.4); color: #ffb3b3; }
-    .badge.st-trim { background: rgba(42, 157, 143, 0.35); color: #c8f5e6; }
-    .badge.st-down { background: rgba(255, 255, 255, 0.1); color: #cdd9e6; }
-
-    .warn { color: #ff9a9a; font-weight: 700; }
-
-    .air-chip {
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(120, 255, 190, 0.18);
-      color: #9dffd0;
-    }
-
-    .window {
-      width: 100%;
-      max-height: 120px;
-      display: block;
-    }
-    .w-axis { stroke: rgba(255, 255, 255, 0.14); stroke-dasharray: 3 4; }
-    .w-lbl { fill: rgba(230, 242, 255, 0.55); font-size: 8px; text-anchor: middle; }
-    .w-travel { fill: #9dffd0; font-size: 8px; font-weight: 700; text-anchor: middle; }
-    .w-target { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-dasharray: 2 2; }
-    .w-line { stroke: rgba(255, 255, 255, 0.7); stroke-width: 1; }
-    .w-line.slack { stroke-dasharray: 2 3; opacity: 0.5; }
-    .w-kite { fill: #ff5d73; stroke: #fff; stroke-width: 1.2; }
-    .w-kite.down { fill: #7a8a9a; }
-    .w-nose { stroke: #ff5d73; stroke-width: 2.2; stroke-linecap: round; }
-    .bar-tilt {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.72rem;
-      font-weight: 800;
-    }
-    .bt-bar {
-      display: block;
-      height: 6px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #e04848 0 50%, #e8edf3 50% 100%);
-      transition: transform 0.08s linear;
-    }
-    .bt-end { opacity: 0.45; }
-    .bt-end.left { color: #ff8a8a; }
-    .bt-end.on { opacity: 1; }
-
-    .rake {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.72rem;
-      opacity: 0.85;
-    }
-
-    .last-jump {
-      grid-column: 2 / span 2;
-      font-size: 0.78rem;
-      font-weight: 700;
-    }
-    .card-meta.air { color: #9dffd0; font-weight: 800; }
+    .hint { font-size: 0.72rem; line-height: 1.3; color: #c3d6e4; overflow-wrap: anywhere; }
+    .warn { color: #ff9a9a; }
+    .hint.warn { font-weight: 700; }
     .landing { font-weight: 800; }
     .ld-clean { color: #9dffd0; }
     .ld-stall, .ld-hard { color: #ffd166; }
     .ld-flat, .ld-crash, .ld-catapult { color: #ff9a9a; }
+
+    /* Kite: wind window beside the bar tilt and the two meters (they wrap under it when narrow). */
+    .kite-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .window { flex: 1 1 130px; min-width: 0; max-width: 210px; aspect-ratio: 200 / 116; display: block; margin: 0 auto; }
+    .kite-side { flex: 1 1 100px; min-width: 0; display: grid; gap: 6px; }
+    .w-axis { stroke: rgba(255, 255, 255, 0.22); stroke-dasharray: 3 4; }
+    .w-lbl { fill: #c9dceb; font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .w-travel { fill: #9dffd0; font-size: 11px; font-weight: 700; text-anchor: middle; }
+    .w-target { fill: none; stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.3; stroke-dasharray: 3 2; }
+    .w-line { stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.2; }
+    .w-line.slack { stroke-dasharray: 2 3; opacity: 0.5; }
+    .w-kite { fill: #ff5d73; stroke: #fff; stroke-width: 1.4; }
+    .w-kite.down { fill: #7a8a9a; }
+    .w-nose { stroke: #ff5d73; stroke-width: 2.6; stroke-linecap: round; }
+    /* A short bar with room to tilt, so its ends never sweep over the readouts. */
+    .tilt { min-height: 28px; font-weight: 800; }
+    .tbar { display: block; justify-self: center; width: min(100%, 84px); height: 6px; border-radius: 999px; background: linear-gradient(90deg, #e04848 0 50%, #e8edf3 50% 100%); transition: transform 0.08s linear; }
+    .end { color: #9db2c4; font-weight: 600; }
+    .end.on { color: #fff; font-weight: 800; }
+    .end.l.on { color: #ff8a8a; }
+
+    /* Very narrow deck: two readouts per row. */
+    @container (max-width: 279px) {
+      .ess, .motor .ess { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; }
+      .motor .hull { grid-column: 1 / -1; }
+    }
+
+    /* Wide deck (stacked under the canvas, bottom dock): essentials in one row,
+       cards in columns (auto-fit above: two from ~560 px, three from ~830 px). */
+    @container (min-width: 600px) {
+      .ess { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      /* The kite card takes two columns, the short cards stack beside it. */
+      .card.kite { grid-column: span 2; grid-row: span 2; }
+    }
+
+    /* Wider still: the header moves beside the readouts, so the folded deck is
+       a single strip and the open one loses a row. */
+    @container (min-width: 800px) {
+      .deck { grid-template-columns: fit-content(220px) minmax(0, 1fr); align-items: center; }
+      .head { grid-column: 1; }
+      .ess { grid-column: 2; }
+      .cards, .vhint { grid-column: 1 / -1; }
+    }
+
+    /* Shorter viewports: tighter step by step, the droppable hints go first
+       (warnings and landing verdicts are .keep and stay). */
+    @media (max-height: 800px) {
+      .deck { --g: 7px; --cv: 6px; }
+      .steer .hint:not(.keep) { display: none; }
+    }
+    @media (max-height: 740px), (max-width: 760px) {
+      .deck { --g: 5px; --p: 9px; --cv: 4px; border-radius: 14px; }
+      .card { gap: 4px; }
+      .tile { padding: 3px 8px; }
+      .val { font-size: 1.16rem; }
+      .txt, .num { font-size: 0.86rem; }
+      .vhint { padding: 4px 8px; font-size: 0.7rem; }
+    }
+    @media (max-height: 700px), (max-width: 760px) {
+      .overlay .hint:not(.keep) { display: none; }
+      /* In the page the keyboard help bar above the lake says the same. */
+      @container (max-width: 599px) {
+        .hint:not(.keep) { display: none; }
+      }
+    }
+    @media (max-height: 600px) {
+      h2 { font-size: 0.9rem; }
+      .window { max-width: 170px; }
+    }
     `,
   ],
 })
-export class ControlPanelComponent {
+export class ControlPanelComponent implements OnDestroy {
   @Input() controls: HelmControlState = {
     rudder: 0,
     sailTrim: 0,
@@ -684,6 +615,46 @@ export class ControlPanelComponent {
   @Input() engine = false;
   /** Heel that capsizes this craft; null = ballasted keelboat (rounds up instead). */
   @Input() capsizeDeg: number | null = null;
+  /**
+   * Engine-only craft (jet ski): no sails and no course vs. the wind. Shows the
+   * "Skuter" card (`controls.throttle` -1 full astern .. +1 full ahead,
+   * `controls.rudder` = handlebars) instead of the sail, outboard and gun cards.
+   */
+  @Input() motor = false;
+  /** Server: the hull is planing (dinghy, boards, jet ski). */
+  @Input() planing = false;
+
+  /** Explicit fold choice (null = automatic: folded only as the small-screen dock). */
+  private foldPref: boolean | null = loadFold();
+  private smallScreen = false;
+  private readonly smallQuery: MediaQueryList | null =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(SMALL_SCREEN) : null;
+  private readonly onSmallScreen = (e: MediaQueryListEvent): void => {
+    this.smallScreen = e.matches;
+  };
+
+  constructor() {
+    if (this.smallQuery) {
+      this.smallScreen = this.smallQuery.matches;
+      this.smallQuery.addEventListener?.('change', this.onSmallScreen);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.smallQuery?.removeEventListener?.('change', this.onSmallScreen);
+  }
+
+  /** Folded = header and the essentials strip only. */
+  get folded(): boolean {
+    return this.foldPref ?? (this.overlay && this.smallScreen);
+  }
+
+  /** Fold / unfold; the button gives the focus back at once so it never swallows game keys. */
+  toggleFold(event?: Event): void {
+    this.foldPref = !this.folded;
+    saveFold(this.foldPref);
+    (event?.currentTarget as HTMLElement | null)?.blur?.();
+  }
 
   get engineState(): string {
     if (this.controls.engineOn) return 'PRACUJE';
@@ -695,40 +666,110 @@ export class ControlPanelComponent {
     return t >= 1 ? 'CAŁA NAPRZÓD' : t > 0 ? 'PÓŁ' : 'LUZ';
   }
 
+  /** The throttle in one word, for the header chip. */
+  get throttleShort(): string {
+    const t = this.controls.throttle ?? 0;
+    return t >= 1 ? 'CAŁA' : t > 0 ? 'PÓŁ' : 'LUZ';
+  }
+
   get engineHint(): string {
     if (!this.controls.engineDown) return 'O: opuść silnik do wody';
     if (!this.controls.engineOn) return 'P: uruchom · O: podnieś';
     return 'R/V gaz · P: zgaś · O: podnieś';
   }
 
+  // ---- Jet ski ------------------------------------------------------------------
+
+  /** Jet ski throttle, -1 (full astern) .. +1 (full ahead). */
+  get motorThrottle(): number {
+    const t = this.controls.throttle ?? 0;
+    return Number.isFinite(t) ? Math.max(-1, Math.min(1, t)) : 0;
+  }
+
+  /** Lever position in words (WSTECZ / LUZ / WOLNO / PÓŁ / CAŁA NAPRZÓD), as the helm names it. */
+  get motorThrottleLabel(): string {
+    return throttleText(this.motorThrottle);
+  }
+
+  /** Signed throttle percentage next to the gauge. */
+  get motorThrottleText(): string {
+    const p = Math.round(this.motorThrottle * 100);
+    return p > 0 ? `+${p}%` : `${p}%`;
+  }
+
+  /** Badge colour, in step with the words of `throttleText` (astern amber, neutral grey, ahead green). */
+  get motorBadgeClass(): string {
+    const t = this.motorThrottle;
+    return t <= -0.05 ? 'st-stall' : t < 0.05 ? 'st-down' : 'st-trim';
+  }
+
+  /** Throttle gauge fill: from the centre to the left (astern) or to the right (ahead). */
+  get motorFillLeft(): number {
+    const t = this.motorThrottle;
+    return t >= 0 ? 50 : 50 + t * 50;
+  }
+
+  get motorFillWidth(): number {
+    return Math.abs(this.motorThrottle) * 50;
+  }
+
+  /** Handlebars: how far and which way they are turned. */
+  get steerText(): string {
+    const r = this.controls.rudder;
+    if (Math.abs(r) < 0.02) return 'na wprost';
+    return `${Math.round(Math.abs(r) * 100)}% ${r < 0 ? 'w lewo' : 'w prawo'}`;
+  }
+
+  get motorHint(): string {
+    return 'W gaz · S hamulec / wsteczny · A/D kierownica (skręca tylko pod gazem) · K kotwica';
+  }
+
+  // ---- Kite -----------------------------------------------------------------------
+
   /** Kite dot on the window view (seen from behind the rider, looking downwind). */
   get kiteDot(): { x: number; y: number } {
     return windowPoint(this.boardInfo.kiteAngle, this.boardInfo.kiteElevation);
   }
 
-  /** Where the rider is steering the kite to (Q/E target, Z / jump = zenith). */
+  /**
+   * Where the autopilot (T) or Z / a jump takes the kite: the server's target,
+   * azimuth `kitePos * KITE_EDGE_DEG + windowShift / 2` (the riding spot moves
+   * half as far as the window turns), at the riding height or in the zenith.
+   */
   get kiteTarget(): { x: number; y: number } {
     const up = this.controls.zenith || this.controls.jump;
-    const az = (this.controls.kitePos ?? 0) * KITE_EDGE_DEG + this.boardInfo.windowShift;
+    const az = (this.controls.kitePos ?? 0) * KITE_EDGE_DEG + 0.5 * this.boardInfo.windowShift;
     return windowPoint(Math.max(-85, Math.min(85, az)), up ? 90 : KITE_RIDE_ELEVATION);
   }
 
   /** Clock positions along the window edge (9 o'clock left .. 3 o'clock right). */
   readonly clockMarks = [9, 10, 11, 12, 1, 2, 3].map((h, i) => {
     const ang = (Math.PI * i) / 6; // 0 = 9 o'clock (left), PI = 3 o'clock
-    return { label: String(h), x: 100 - Math.cos(ang) * 99, y: 108 - Math.sin(ang) * 99 };
+    return { label: String(h), x: WIN_CX - Math.cos(ang) * WIN_LABEL_R, y: WIN_CY + 4 - Math.sin(ang) * WIN_LABEL_R };
   });
 
   /** Power zone centre, turned with the window by the apparent wind. */
   get powerCentreX(): number {
-    return 100 + Math.sin((this.boardInfo.windowShift * Math.PI) / 180) * 90;
+    return WIN_CX + Math.sin((this.boardInfo.windowShift * Math.PI) / 180) * WIN_R;
   }
 
   /** Tip of the heading arrow drawn from the kite dot (leading edge direction). */
   get kiteNose(): { x: number; y: number } {
     const p = this.kiteDot;
     const r = (this.boardInfo.kiteHeading * Math.PI) / 180;
-    return { x: p.x + Math.sin(r) * 13, y: p.y - Math.cos(r) * 13 };
+    return { x: p.x + Math.sin(r) * 14, y: p.y - Math.cos(r) * 14 };
+  }
+
+  /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
+  get barTilt(): number {
+    return this.controls.kiteSteer ?? 0;
+  }
+
+  get barTiltLabel(): string {
+    const s = this.barTilt;
+    if (s < -0.1) return 'Bar: ciągniesz lewą stronę — latawiec idzie w lewo';
+    if (s > 0.1) return 'Bar: ciągniesz prawą stronę — latawiec idzie w prawo';
+    return 'Bar poziomo — latawiec stoi';
   }
 
   get kiteBadge(): string {
@@ -750,14 +791,21 @@ export class ControlPanelComponent {
     return 'st-trim';
   }
 
+  /**
+   * Flight model: with the bar level the kite holds its place; Q / E walk it
+   * calmly round the window (toward 9 / toward 3 o'clock, over 12 in between);
+   * T keeps it at the riding spot on the side of travel.
+   */
   get kiteHint(): string {
     const b = this.boardInfo;
     if (!b.kiteUp) return 'G: postaw latawiec z wody';
     if (b.airborne) return 'Trzymaj Spację = zenit; puść nisko = lądowanie';
     if (b.kiteElevation >= 80) return 'W zenicie nie ciągnie — dobre na postój';
     if (b.kitePower > 1.25) return 'Głęboko w strefie mocy — uważaj w szkwałach';
-    return 'Q/E skręca latawiec (lewa / prawa strona baru), W/S moc, T autopilot';
+    return 'Q/E prowadzi latawiec w lewo / prawo po oknie (puszczony stoi) · W/S moc · T autopilot';
   }
+
+  // ---- Windsurf / jumps ---------------------------------------------------------
 
   get rakeFillLeft(): number {
     const r = this.controls.rake ?? 0;
@@ -790,6 +838,8 @@ export class ControlPanelComponent {
     return landingText(this.boardInfo.landing);
   }
 
+  // ---- Heel -----------------------------------------------------------------------
+
   get heelAbs(): number {
     return Math.abs(this.heel);
   }
@@ -809,11 +859,35 @@ export class ControlPanelComponent {
     return 'na równej stępce';
   }
 
+  /** The heel warning in a few words (chip); the full wording stays in `heelLabel`. */
+  get heelChip(): string {
+    const a = this.heelAbs;
+    if (this.capsizeDeg !== null && a >= this.capsizeDeg) return 'WYWROTKA!';
+    return a >= 40 ? 'BURTA W WODZIE' : 'MOCNY PRZECHYŁ';
+  }
+
+  /** A ballasted keelboat laid over this far rounds up into the wind by itself. */
+  get roundingUp(): boolean {
+    return !this.board && !this.motor && this.capsizeDeg === null && this.heelAbs >= 45;
+  }
+
+  /**
+   * Heel worth a warning chip: a hard-pressed hull, or - for a board rider, who
+   * always leans against the rig - only the angle that throws them.
+   */
+  get heelAlert(): boolean {
+    if (this.motor) return false;
+    if (this.board) return this.capsizeDeg !== null && this.heelAbs >= this.capsizeDeg;
+    return this.heelAbs >= 22;
+  }
+
   // Marker on a -60..+60 deg track (0 = centre, upright).
   get heelMarkLeft(): number {
     const clamped = Math.max(-60, Math.min(60, this.heel));
     return 50 + (clamped / 60) * 50;
   }
+
+  // ---- Rudder / board edge --------------------------------------------------------
 
   get rudderAngle(): number {
     return this.controls.rudder * 60;
@@ -848,6 +922,15 @@ export class ControlPanelComponent {
     return this.controls.rudder < 0 ? 'Skręt w lewo' : 'Skręt w prawo';
   }
 
+  /** The line under the rudder / board-edge track. */
+  get steerHint(): string {
+    if (this.rudderBraking) return 'Za duży kąt — ster hamuje';
+    if (this.roundingUp) return 'Burta w wodzie — jacht sam ostrzy';
+    return this.rudderHint;
+  }
+
+  // ---- Sails / guns ---------------------------------------------------------------
+
   get absJib(): number {
     return Math.abs(this.jibThrust);
   }
@@ -881,7 +964,12 @@ export class ControlPanelComponent {
   }
 
   clampPct(value: number): number {
-    return Math.max(0, Math.min(1, value)) * 100;
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) * 100 : 0;
+  }
+
+  /** A 0..1 (or signed) fraction as a whole percentage. */
+  pct(value: number): string {
+    return `${Number.isFinite(value) ? Math.round(value * 100) : 0}%`;
   }
 
   get cannonReady(): boolean {
@@ -904,8 +992,25 @@ export class ControlPanelComponent {
   }
 }
 
-/** Window view coordinates (SVG): centre (100, 104), radius 90. */
+/** Window view coordinates (SVG): centre (100, 100), radius 78. */
 function windowPoint(kiteAngleDeg: number, kiteElevationDeg: number): { x: number; y: number } {
   const p = kiteWindowXY(kiteAngleDeg, kiteElevationDeg);
-  return { x: 100 + p.x * 90, y: 104 - p.y * 90 };
+  return { x: WIN_CX + p.x * WIN_R, y: WIN_CY - p.y * WIN_R };
+}
+
+function loadFold(): boolean | null {
+  try {
+    const saved = localStorage.getItem(FOLD_KEY);
+    return saved === '1' ? true : saved === '0' ? false : null;
+  } catch {
+    return null; // storage unavailable: automatic
+  }
+}
+
+function saveFold(folded: boolean): void {
+  try {
+    localStorage.setItem(FOLD_KEY, folded ? '1' : '0');
+  } catch {
+    /* storage unavailable: keep for this session only */
+  }
 }

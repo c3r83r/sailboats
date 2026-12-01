@@ -19,18 +19,25 @@ export interface NavLightMount {
   readonly masthead: THREE.Vector3;
   /** All-round white anchor light at the masthead. */
   readonly anchor: THREE.Vector3;
-  /** Black anchor ball shown by day, hung in the fore-triangle, and its radius. */
+  /** Black anchor ball shown by day, hung in the fore-triangle, and its radius (0 = the class shows none). */
   readonly ball: THREE.Vector3;
   readonly ballRadius: number;
 }
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-/** Keelboats and the dinghy carry lights; boards carry none. */
+/**
+ * Keelboats, the dinghy and the jet ski carry lights; boards carry none. The
+ * jet ski (lights on its pitching deck, see `BoatVisual.lightMount`) has its
+ * sidelights on the hood, the stern light on the transom, the steaming and
+ * the all-round anchor light on top of the visor ahead of the handlebars, and
+ * no rig to hoist an anchor ball in.
+ */
 export const NAV_LIGHT_MOUNTS: Readonly<Partial<Record<VesselClass, NavLightMount>>> = {
   sloop: { side: v(1.02, 0.46, 0.27), stern: v(-1.17, 0.46, 0), masthead: v(0.3, 3.05, 0), anchor: v(0.25, 3.87, 0), ball: v(0.88, 1.55, 0), ballRadius: 0.07 },
   schooner: { side: v(1.62, 0.8, 0.46), stern: v(-1.9, 0.76, 0), masthead: v(1.12, 3.3, 0), anchor: v(1.05, 4.41, 0), ball: v(2.1, 2.0, 0), ballRadius: 0.1 },
   omega: { side: v(0.72, 0.34, 0.22), stern: v(-0.76, 0.3, 0), masthead: v(0.47, 1.9, 0), anchor: v(0.44, 2.35, 0), ball: v(0.68, 0.9, 0), ballRadius: 0.05 },
+  jetski: { side: v(0.4, 0.285, 0.11), stern: v(-0.53, 0.135, 0), masthead: v(0.3, 0.37, 0), anchor: v(0.3, 0.385, 0), ball: v(0.3, 0.385, 0), ballRadius: 0 },
 };
 
 /** Sidelight arc each side of the bow, and the masthead light's half arc (rad): 112.5° (handbook p. 81). */
@@ -176,7 +183,7 @@ export class NavLights implements VesselDriver {
     show(this.stern, underWay, s.stern);
     show(this.masthead, underWay && p.engineOn, s.masthead);
     show(this.anchor, night && p.anchored, 1);
-    this.ball.visible = anchored && p.lamps < BALL_MAX;
+    this.ball.visible = anchored && p.lamps < BALL_MAX && this.ball.scale.x > 0;
   }
 
   /** Everything is shared with the kit: nothing to free per boat. */
