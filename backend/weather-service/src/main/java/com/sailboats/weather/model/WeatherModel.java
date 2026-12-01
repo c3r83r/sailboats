@@ -448,8 +448,36 @@ public final class WeatherModel {
         return (int) cells.stream().filter(cell -> cell.type == type).count();
     }
 
+    /**
+     * The wind sea the wind builds up to: the Beaufort scale's probable wave
+     * height for the mean wind (a gale, 34-40 kn, raises some 5.5 m), a little
+     * higher in a gusty wind. The sea gets there with a lag (see update).
+     */
     private static double equilibriumWave(WeatherTimeline.Conditions c) {
-        return 0.008 * c.windKnots() * c.windKnots() * (1 + 0.5 * c.gustiness());
+        return beaufortWave(c.windKnots() * DISPLAY_KNOTS) * (1 + 0.15 * c.gustiness());
+    }
+
+    /** Game knots x this = knots as the players see them (the HUD and the Beaufort scale). */
+    static final double DISPLAY_KNOTS = 2.5;
+    // Beaufort scale (Met Office): mean wind (kn) -> probable height (m) of a well-developed wind sea.
+    private static final double[] BEAUFORT_KNOTS = {0, 2, 5, 9, 13, 19, 24, 30, 37, 44, 52, 60, 70};
+    private static final double[] BEAUFORT_WAVE = {0, 0.1, 0.2, 0.6, 1.0, 2.0, 3.0, 4.0, 5.5, 7.0, 9.0, 11.5, 14.0};
+
+    /** Probable wave height (m) for a mean wind of {@code knots}: the Beaufort table, interpolated. */
+    static double beaufortWave(double knots) {
+        if (!(knots > 0)) {
+            return 0;
+        }
+        int last = BEAUFORT_KNOTS.length - 1;
+        if (knots >= BEAUFORT_KNOTS[last]) {
+            return BEAUFORT_WAVE[last];
+        }
+        int i = 1;
+        while (BEAUFORT_KNOTS[i] < knots) {
+            i++;
+        }
+        double t = (knots - BEAUFORT_KNOTS[i - 1]) / (BEAUFORT_KNOTS[i] - BEAUFORT_KNOTS[i - 1]);
+        return BEAUFORT_WAVE[i - 1] + (BEAUFORT_WAVE[i] - BEAUFORT_WAVE[i - 1]) * t;
     }
 
     static String name(Regime r) {

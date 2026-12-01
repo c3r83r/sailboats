@@ -1,4 +1,4 @@
-import { BREAKER_RATIO, Bathymetry, DEEP_WATER, SHOAL_GAIN, WaveField } from './wave-field';
+import { BREAKER_RATIO, Bathymetry, DEEP_WATER, SHOAL_GAIN, WaveField, seaHeightScale } from './wave-field';
 
 /** A beach along x: dry up to x = 10, then the bottom falls away at `slope` per unit. */
 function beach(slope = 0.2, cell = 0.25): Bathymetry {
@@ -18,9 +18,10 @@ function flat(depth: number): Bathymetry {
   return { cols: 41, rows: 41, cell: 1, x0: 0, z0: 0, depth: d };
 }
 
+/** A gale: 16 game knots (40 kn on the HUD) and its 6 m Beaufort sea. */
 function storm(waves: WaveField): void {
-  waves.setWind(70, 9);
-  waves.setSea(2.4, 6);
+  waves.setWind(70, 16);
+  waves.setSea(6, 6.9);
 }
 
 /** Highest crest and deepest trough at a point over a few wave periods. */
@@ -127,7 +128,8 @@ describe('WaveField', () => {
     const bed = beach(0.2);
     waves.setBathymetry(bed);
     waves.setShoalReach(1.25);
-    expect(waves.amplitude).toBeGreaterThan(0.35); // a real storm sea
+    // A real storm sea: crests some 3 m (0.6 units) above the mean, 6 m crest to trough.
+    expect(waves.amplitude).toBeGreaterThan(0.6);
     for (let x = 0; x <= 40; x += 0.37) {
       const depthHere = Math.max(0, (x - 10) * 0.2);
       const { crest, trough } = swing(waves, x, 10);
@@ -179,6 +181,28 @@ describe('WaveField', () => {
     expect(piled.crest).toBeGreaterThan(-piled.trough * 1.15); // sharp crests, flat troughs
     const lapping = swing(waves, 11.2, 10);
     expect(lapping.crest).toBeLessThan(far.crest * 0.25);
+  });
+
+  it('draws the sea to scale: a gale sea of the Beaufort scale stands metres high, a calm only ripples', () => {
+    const METRES_PER_UNIT = 5;
+    const crestToTrough = (height: number, knots: number): number => {
+      const waves = new WaveField();
+      waves.setWind(70, knots / 2.5); // the server's game knots
+      waves.setSea(height, 2 + 2 * Math.sqrt(height));
+      return 2 * waves.amplitude * METRES_PER_UNIT;
+    };
+    // Fair breeze (Beaufort 4, ~15 kn, 1.3 m): the sea the base look always drew.
+    expect(crestToTrough(1.33, 15)).toBeGreaterThan(1.2);
+    expect(crestToTrough(1.33, 15)).toBeLessThan(1.8);
+    // Gale (Beaufort 8, 37 kn, 5.5 m) and storm (Beaufort 10, 52 kn, 9 m): to scale, give or take the gusts.
+    expect(crestToTrough(5.5, 37)).toBeGreaterThan(5);
+    expect(crestToTrough(5.5, 37)).toBeLessThan(8);
+    expect(crestToTrough(9, 52)).toBeGreaterThan(8.5);
+    expect(crestToTrough(9, 52)).toBeLessThan(13);
+    // A calm (Beaufort 2): well under a metre.
+    expect(crestToTrough(0.2, 5)).toBeLessThan(1);
+    expect(seaHeightScale(0.2)).toBeLessThan(seaHeightScale(1.33));
+    expect(seaHeightScale(20)).toBe(seaHeightScale(16)); // capped
   });
 
   it('recomputes the shoal depths when the bed or the reach changes', () => {

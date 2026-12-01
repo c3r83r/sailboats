@@ -377,8 +377,9 @@ export class WaterSurface implements SceneModule {
     const amp = frame.waves.amplitude;
     u.uCrest.value = amp * 0.55;
     u.uCrestBand.value = Math.max(0.02, amp * 0.35);
-    const waveHeight = frame.weather?.waveHeight ?? 0.3;
-    u.uCrestStrength.value = Math.max(0, Math.min(1, (waveHeight - 0.45) / 0.8));
+    // White horses: a few in a fair breeze (Beaufort 4, ~1.3 m), the sea white by a gale (~5.5 m).
+    const waveHeight = frame.weather?.waveHeight ?? 1.0;
+    u.uCrestStrength.value = Math.max(0, Math.min(1, (waveHeight - 1.0) / 3.5));
     // Surf zone: from where the piled-up waves start to break, in to the beach;
     // a light sea only laps, a heavy one breaks white.
     u.uBreakDepth.value = (amp * (1 + SHOAL_GAIN)) / BREAKER_RATIO;

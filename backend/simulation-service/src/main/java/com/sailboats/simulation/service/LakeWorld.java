@@ -79,8 +79,10 @@ public class LakeWorld {
     // longer shadow) and funnelled (venturi) through gaps with land on both sides.
     // Bots reef to keep heel below this, so a gale does not capsize them all.
     private static final double BOT_MAX_HEEL_DEG = 32.0;
-    // Waves slow boats down (fraction of speed lost per metre of wave height).
-    private static final double WAVE_DRAG_PER_METRE = 0.05;
+    // Waves slow boats down (fraction of speed lost per metre of wave height), up
+    // to this height: beyond it a storm sea slows them no further.
+    private static final double WAVE_DRAG_PER_METRE = 0.03;
+    private static final double WAVE_DRAG_MAX_HEIGHT = 6.0;
     // Lightning: radius around a strike that damages boats, and the damage.
     private static final double LIGHTNING_RADIUS = 1.2;
     private static final double LIGHTNING_DAMAGE = 20.0;
@@ -172,7 +174,7 @@ public class LakeWorld {
     private static final double JET_REVERSE_SPEED = 0.7;
     private static final double JET_BRAKE_RESPONSE = 1.6;
     private static final double JET_COAST_RESPONSE = 0.4;
-    private static final double JET_WAVE_DRAG = 0.10;
+    private static final double JET_WAVE_DRAG = 0.06;
     private static final double JET_IDLE_STEER = 0.2;
     private static final double JET_PLANE_SPEED = 2.4;
     private static final double JET_LEAN_DEG = 26;
@@ -719,7 +721,7 @@ public class LakeWorld {
         strikesThisTick = weather.beginTick(now, latestWeather);
         strikesToSend.addAll(strikesThisTick);
         applyLightning(now);
-        double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight());
+        double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, weather.waveHeight());
         for (BoatState boat : boats.values()) {
             if (boat.isSunk()) {
                 boat.setSpeed(0);
@@ -794,7 +796,7 @@ public class LakeWorld {
             VesselClass vessel = boat.getVessel();
             // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
             double into = Math.max(0, Math.cos(Math.toRadians(beta)));
-            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight()) * (0.3 + 1.7 * into);
+            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, weather.waveHeight()) * (0.3 + 1.7 * into);
             double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * courseDrag * vessel.speedScale();
             // Kites need enough wind to fly; below it the kite drops into the water.
             boolean kiteUp = !vessel.needsKiteWind() || localKnots >= vessel.minWindKnots();
@@ -989,7 +991,7 @@ public class LakeWorld {
         }
         double throttle = clampFinite(boat.getThrottle(), -1, 1);
         double waves = weather.waveHeight() * (terrain.inShoal(boat.getX(), boat.getY()) ? LAGOON_WAVES : 1.0);
-        double chop = 1.0 - JET_WAVE_DRAG * Math.min(3.0, waves);
+        double chop = 1.0 - JET_WAVE_DRAG * Math.min(WAVE_DRAG_MAX_HEIGHT, waves);
         double target = throttle >= 0 ? throttle * v.maxSpeed() * chop : throttle * JET_REVERSE_SPEED;
         double speed = boat.isReversing() ? -boat.getSpeed() : boat.getSpeed();
         double response = v.speedResponse();

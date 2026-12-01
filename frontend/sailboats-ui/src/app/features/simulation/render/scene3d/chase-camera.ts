@@ -121,7 +121,9 @@ export class ChaseCamera {
 
   /**
    * `groundAt` (optional) gives the terrain height under a point; the camera is
-   * kept above it so it never ends up inside a hill behind the boat.
+   * kept above it so it never ends up inside a hill behind the boat. `crest`
+   * is the highest a wave can reach: in a storm sea the camera stays above it
+   * too, never under a breaking crest.
    */
   update(
     dt: number,
@@ -130,6 +132,7 @@ export class ChaseCamera {
     boatZ: number,
     headRad: number,
     groundAt?: (x: number, z: number) => number | null,
+    crest = 0,
   ): void {
     this.elevation = clamp(this.elevation + this.pitchDir * PITCH_SPEED * dt, MIN_ELEVATION, MAX_ELEVATION);
     this.orbit += this.orbitDir * ORBIT_SPEED * dt;
@@ -176,6 +179,7 @@ export class ChaseCamera {
         this.desired.y = ground + clearance;
       }
     }
+    this.desired.y = Math.max(this.desired.y, Math.max(0, crest) + GROUND_CLEARANCE);
     this.lookTarget.set(boatX, boatY + this.lookHeight, boatZ);
     if (sw > 0) {
       this.lookTarget.lerp(this.subject, SUBJECT_LOOK_SHARE * sw + SUBJECT_HIGH_LOOK * high);

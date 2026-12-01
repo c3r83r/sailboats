@@ -44,7 +44,7 @@ import { SkyDome } from '../../render/scene3d/sky-dome';
 import { disposeObjectTree } from '../../render/scene3d/three-dispose';
 import { WakeEffect } from '../../render/scene3d/wake-effect';
 import { WaterSurface } from '../../render/scene3d/water-surface';
-import { WaveField } from '../../render/scene3d/wave-field';
+import { SHOAL_GAIN, WaveField } from '../../render/scene3d/wave-field';
 import { WindStreaks } from '../../render/scene3d/wind-streaks';
 import { WorldLayer } from '../../render/scene3d/world-layer';
 import { QualityProfile, qualityProfile } from '../../render/scene3d/quality';
@@ -597,7 +597,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const by = this.waves.height(bx, bz, t) + this.playerLift * 0.6;
     this.wake.setVessel(this.playerSize, this.playerPlaning, this.playerAirborne);
     this.wake.update(frame, bx, bz, headRad);
-    chase.update(dt, bx, by, bz, headRad, this.groundAt);
+    chase.update(dt, bx, by, bz, headRad, this.groundAt, this.waves.amplitude * (1 + SHOAL_GAIN));
 
     for (const module of this.ambient) {
       module.update(frame);
