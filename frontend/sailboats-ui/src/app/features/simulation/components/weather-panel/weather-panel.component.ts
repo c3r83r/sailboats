@@ -68,7 +68,7 @@ interface ForecastRow {
 
         @if (rows.length) {
           <button type="button" class="wx-toggle" (click)="showForecast = !showForecast">
-            {{ showForecast ? '▾' : '▸' }} Prognoza (wydana {{ issuedAt }})
+            {{ showForecast ? '▾' : '▸' }} Prognoza z {{ issuedAt }} <small>(wiatr w kn)</small>
           </button>
           @if (showForecast) {
             <table class="wx-forecast">
@@ -77,9 +77,12 @@ interface ForecastRow {
                   <tr [title]="row.label + ', pewność ' + (row.confidence * 100 | number: '1.0-0') + '%'">
                     <td class="t">{{ row.time }}</td>
                     <td>{{ row.icon }}</td>
-                    <td>{{ row.wind }}</td>
-                    <td class="p" [class.hi]="row.rain >= 0.5">💧{{ row.rain * 100 | number: '1.0-0' }}%</td>
-                    <td class="p" [class.hi]="row.storm >= 0.3">⚡{{ row.storm * 100 | number: '1.0-0' }}%</td>
+                    <td class="w">{{ row.wind }}</td>
+                    @if (row.storm >= 0.3) {
+                      <td class="p hi" title="Szansa burzy">⚡{{ row.storm * 100 | number: '1.0-0' }}%</td>
+                    } @else {
+                      <td class="p" [class.hi]="row.rain >= 0.5" title="Szansa opadu">💧{{ row.rain * 100 | number: '1.0-0' }}%</td>
+                    }
                   </tr>
                 }
               </tbody>
@@ -96,8 +99,10 @@ interface ForecastRow {
       .wx {
         display: grid;
         gap: 8px;
+        min-width: 0;
         font-size: 0.8rem;
         color: #d8f4ff;
+        overflow-wrap: anywhere;
       }
       .wx.muted {
         opacity: 0.6;
@@ -126,6 +131,7 @@ interface ForecastRow {
       }
       .wx-warning {
         margin: 0;
+        font-size: 0.75rem;
         padding: 5px 8px;
         border-radius: 8px;
         background: rgba(255, 183, 3, 0.18);
@@ -163,10 +169,24 @@ interface ForecastRow {
       .wx-forecast {
         border-collapse: collapse;
         width: 100%;
+        table-layout: fixed;
+        font-size: 0.72rem;
       }
       .wx-forecast td {
-        padding: 2px 3px;
+        padding: 2px 2px;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .wx-forecast td:nth-child(1) {
+        width: 3.2em;
+      }
+      .wx-forecast td:nth-child(2) {
+        width: 1.5em;
+      }
+      .wx-forecast td:nth-child(4) {
+        width: 5em;
+        text-align: right;
       }
       .wx-forecast .t {
         opacity: 0.75;
@@ -268,7 +288,7 @@ export class WeatherPanelComponent {
         time: clock(hourAt(e.fromMinutes)),
         icon: REGIME_ICONS[e.regime] ?? '❔',
         label: REGIME_LABELS[e.regime] ?? e.regime,
-        wind: `${Math.round(knots)}–${Math.round(displayKnots(e.gustKnots))} kn ${windFromName(e.windDirection)}`,
+        wind: `${Math.round(knots)}–${Math.round(displayKnots(e.gustKnots))} ${windFromName(e.windDirection)}`,
         windFrom: windFromName(e.windDirection),
         rain: e.precipProbability,
         storm: e.stormProbability,
