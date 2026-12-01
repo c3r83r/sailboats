@@ -114,6 +114,11 @@ export class BoatModelFactory {
     this.res.setPbr(profile.pbr);
   }
 
+  /** Sail / kite design textures alive (held by boats, or idle for a while): one per design, however many fly it. */
+  get designTextures(): number {
+    return this.res.sharedTextureCount;
+  }
+
   /** Frees every shared geometry, material and texture of every class. */
   dispose(): void {
     this.res.dispose();

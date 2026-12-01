@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { hueFromId } from '../../shared/sim-math';
 import { VESSEL_ORDER } from '../../vessels/vessel-catalog';
+import { boardDesign, identityColor } from '../board-designs';
 import { KITE_LINE_LENGTH, kiteOffset } from '../sim-render-utils';
 import { KITE_ARC_HALF as KITE_ARC_HALF_2D, KITE_ARC_R as KITE_ARC_R_2D, KITE_CHORD as KITE_CHORD_2D, SPRITE_UNITS_PER_WORLD_UNIT } from '../world2d/vessels-2d';
 import { BoatModelFactory, createRigParams } from './boat-model-factory';
 import { BoatVisual, RigParams, vesselWorldLength } from './boat-visual';
 import { KITE_CHORD, KITE_SPAN } from './kite-model';
+import { MAX_IDLE_SHARED_TEXTURES } from './model-resources';
 import { NavLights } from './nav-lights';
 import { qualityProfile } from './quality';
 import { BOAT_SCALE } from './scene-types';
@@ -61,6 +63,18 @@ function assertFinite(root: THREE.Object3D): void {
       }
     }
   });
+}
+
+/** Every standard material under a boat (each once). */
+function materialsOf(visual: BoatVisual): THREE.MeshStandardMaterial[] {
+  const out = new Set<THREE.MeshStandardMaterial>();
+  visual.group.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (m?.isMeshStandardMaterial) {
+      out.add(m);
+    }
+  });
+  return [...out];
 }
 
 /** Hull length along the bow axis in world units (body scale applied). */
@@ -158,20 +172,105 @@ describe('vessel models', () => {
     factory.dispose();
   });
 
-  it('paints the board sail, the kite canopy and the jet ski deck in the boat identity colour', () => {
+  it("paints the jet ski deck in the boat identity colour, the board sail and the kite canopy with the rider's design, which carries it", () => {
     const factory = new BoatModelFactory();
     const expected = new THREE.Color().setHSL(hueFromId('id-7') / 360, 0.82, 0.56);
-    for (const vessel of ['windsurf', 'kite', 'jetski'] as VesselClass[]) {
+    const tinted = (visual: BoatVisual) => materialsOf(visual).filter((m) => m.map && m.color.equals(expected));
+    expect(tinted(factory.createBoat('id-7', false, 'jetski')).length).toBeGreaterThan(0);
+    for (const [vessel, surface] of [['windsurf', 'sail'], ['kite', 'kite']] as const) {
+      const design = boardDesign('id-7', surface);
+      expect(design.colors.slice(0, 2)).toContain(identityColor('id-7'));
       const visual = factory.createBoat('id-7', false, vessel);
-      let found = 0;
-      visual.group.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-        if (m?.isMeshStandardMaterial && m.map && m.color.equals(expected)) {
-          found++;
-        }
-      });
-      expect(found).toBeGreaterThan(0);
+      // The cloth: untinted, printed with the design's full-colour (sRGB) texture.
+      const cloth = materialsOf(visual).filter((m) => m.map && m.map.colorSpace === THREE.SRGBColorSpace);
+      expect(cloth.length).toBeGreaterThan(0);
+      expect(cloth.every((m) => m.color.getHex() === 0xffffff)).toBe(true);
+      // The board's deck decal keeps the identity colour.
+      expect(materialsOf(visual).some((m) => !m.map && m.color.equals(expected))).toBe(true);
     }
+    factory.dispose();
+  });
+
+  it('shares one texture per sail / kite design however many ride it, and frees it once nobody does', () => {
+    const factory = new BoatModelFactory();
+    const clothOf = (visual: BoatVisual) => materialsOf(visual).find((m) => m.map && m.map.colorSpace === THREE.SRGBColorSpace)?.map as THREE.Texture;
+    // Five riders with one design (the same id): one texture.
+    const same = [0, 1, 2, 3, 4].map(() => factory.createBoat('same', false, 'kite'));
+    const tex = clothOf(same[0]);
+    expect(tex).toBeDefined();
+    expect(same.every((v) => clothOf(v) === tex)).toBe(true);
+    expect(factory.designTextures).toBe(1);
+    // Its windsurf sail is another design; other riders, other designs.
+    factory.createBoat('same', false, 'windsurf');
+    expect(factory.designTextures).toBe(2);
+    const others = Array.from({ length: 12 }, (_, i) => factory.createBoat('other-' + i, false, i % 2 === 0 ? 'kite' : 'windsurf'));
+    for (const v of others) {
+      expect(clothOf(v)).not.toBe(tex);
+    }
+    expect(factory.designTextures).toBe(14);
+    // Gone riders: their textures wait a while (a rider coming back finds his), then are freed.
+    const spies = others.map((v) => jest.spyOn(clothOf(v), 'dispose'));
+    const kept = jest.spyOn(tex, 'dispose');
+    others.forEach((v) => v.dispose());
+    expect(factory.designTextures).toBe(2 + MAX_IDLE_SHARED_TEXTURES);
+    expect(spies.filter((s) => s.mock.calls.length > 0).length).toBe(12 - MAX_IDLE_SHARED_TEXTURES);
+    same.slice(1).forEach((v) => v.dispose());
+    expect(kept).not.toHaveBeenCalled(); // still flown by one rider
+    const back = factory.createBoat('other-11', false, 'windsurf');
+    expect(clothOf(back)).toBe(clothOf(others[11])); // the idle one, not a new texture
+    // Disposing a visual twice does not hand the texture back twice.
+    same[0].dispose();
+    same[0].dispose();
+    expect(kept).not.toHaveBeenCalled();
+    // The factory frees every shared texture.
+    factory.dispose();
+    expect(kept).toHaveBeenCalled();
+    expect(spies.every((s) => s.mock.calls.length > 0)).toBe(true);
+    expect(factory.designTextures).toBe(0);
+  });
+
+  it("prints the board sail in the sail's own frame: luff, foot and the leech on the texture's diagonal", () => {
+    const factory = new BoatModelFactory();
+    const visual = factory.createBoat('uv', false, 'windsurf');
+    let sail: THREE.Mesh | undefined;
+    visual.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (m?.map?.colorSpace === THREE.SRGBColorSpace) {
+        sail = o as THREE.Mesh;
+      }
+    });
+    const uv = (sail as THREE.Mesh).geometry.getAttribute('uv') as THREE.BufferAttribute;
+    let onLeech = 0;
+    let maxU = 0;
+    let maxV = 0;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      const v = uv.getY(i);
+      expect(u).toBeGreaterThanOrEqual(-1e-6);
+      expect(v).toBeGreaterThanOrEqual(-1e-6);
+      expect(u + v).toBeLessThanOrEqual(1 + 1e-6); // inside the sail triangle (tack, clew, head)
+      onLeech += u > 1e-6 && Math.abs(u + v - 1) < 1e-6 ? 1 : 0;
+      maxU = Math.max(maxU, u);
+      maxV = Math.max(maxV, v);
+    }
+    expect(onLeech).toBeGreaterThan(5);
+    expect(maxU).toBeCloseTo(1, 6); // the clew
+    expect(maxV).toBeCloseTo(1, 6); // the head
+    factory.dispose();
+  });
+
+  it('builds no textures while riding: designs are painted once per design', () => {
+    const factory = new BoatModelFactory();
+    const visuals = (['windsurf', 'kite'] as VesselClass[]).map((vessel) => factory.createBoat('ride-' + vessel, false, vessel));
+    const create = jest.spyOn(document, 'createElement');
+    for (const visual of visuals) {
+      const p = sailing(createRigParams());
+      run(factory, visual, p, 1);
+      p.planing = true;
+      run(factory, visual, p, 1);
+    }
+    expect(create).not.toHaveBeenCalled();
+    create.mockRestore();
     factory.dispose();
   });
 

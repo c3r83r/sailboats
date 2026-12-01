@@ -12,11 +12,31 @@ export interface VesselKit {
   create(boatId: string, highlighted: boolean): BoatVisual;
 }
 
-/** The boat's identity colour (same hue as its 2D flag): burgee, board sail, kite canopy. */
+/** The boat's identity colour (same hue as its 2D flag): burgee, board deck decals, jet ski deck. */
 export function identityMaterial(boatId: string): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(), roughness: 0.6, side: THREE.DoubleSide });
   m.color.setHSL(hueFromId(boatId) / 360, 0.82, 0.56);
   return m;
+}
+
+/** Cloth printed with a rider's design (board sail, kite canopy): the design's texture, untinted. */
+export function designMaterial(map: THREE.Texture, roughness: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: new THREE.Color('#ffffff'), roughness, side: THREE.DoubleSide, map });
+}
+
+/** A full-colour (sRGB) canvas texture of `width` x `height` px painted by `paint` (not called without a 2D context). */
+export function designTexture(width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    paint(ctx);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 /** Masthead burgee: a small triangular pennant whose fly points along -X. */

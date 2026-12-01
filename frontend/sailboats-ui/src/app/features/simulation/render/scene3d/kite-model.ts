@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, hashId, RAD2DEG, smoothingFactor } from '../../shared/sim-math';
+import { BoardDesign, DESIGN_CANVAS, KITE_TUBE_LIGHT, boardDesign, kiteBays, paintDesign } from '../board-designs';
 import { KITE_LINE_LENGTH, WindowVec, estimateKiteElevationDeg, kiteNoseVector, kiteOffset, parkedKiteHeading } from '../sim-render-utils';
 import { DEG, LEG, Rider, RiderKit, TORSO, approach, carryBoard, createWalkJoints, deckDecal, leewardSide, mergeDecals, smooth, walkPose } from './board-models';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
@@ -8,7 +9,7 @@ import { ModelResources } from './model-resources';
 import { JumpFx, PlaningSpray, SprayKit, SprayLayout } from './planing-spray';
 import { SailShaper, profile } from './sail-shaper';
 import { BOAT_SCALE } from './scene-types';
-import { VesselKit, identityMaterial } from './vessel-parts';
+import { VesselKit, designMaterial, designTexture, identityMaterial } from './vessel-parts';
 
 /** Kite falls / relaunches at this rate (fraction of the way per second) — as in 2D. */
 const KITE_DROP_RATE = 1.4;
@@ -60,6 +61,8 @@ const KITE_CHORD_SEG = 8;
 /** Span stations of the wingtips and the five struts: the canopy's panels (bays) lie between them. */
 const KITE_BAYS: readonly number[] = [0, 4, 10, 16, 22, 28, 32];
 const KITE_STRUTS: readonly number[] = KITE_BAYS.slice(1, -1);
+/** The same as the designs see them (u across the span): wingtip panels and panel blocks follow the seams. */
+const KITE_DESIGN_BAYS = kiteBays(KITE_BAYS, KITE_SPAN_SEG);
 const TUBE_SIDES = 8;
 /** Front bridle per side: two leading-edge points meet at a pulley, joined by a third at the junction the front line ties to. */
 const BRIDLE_ATTACH: readonly number[] = [0.19, 0.44, 0.69];
@@ -133,6 +136,8 @@ class KiteDriver implements VesselDriver {
     readonly spray: PlaningSpray,
     readonly jump: JumpFx,
     readonly seed: number,
+    /** The canopy's design (its texture is shared with every rider flying the same one). */
+    readonly design: BoardDesign,
   ) {
     this.air = 1;
   }
@@ -146,6 +151,7 @@ class KiteDriver implements VesselDriver {
     this.decalMat.dispose();
     this.lines.geometry.dispose();
     this.jump.dispose();
+    this.kit.releaseDesign(this.design);
   }
 }
 
@@ -163,10 +169,11 @@ interface BarParts {
  * Kiteboard: a twin-tip (straps, pads, four small fins) ridden on its heel
  * edge, a rider in a harness hooked into the chicken loop with relaxed arms on
  * the bar (red left end), four thin lines up to an inflatable (LEI) kite sized
- * like a real one next to him: an open-C canopy in the boat's identity colour
- * with dark diagonal panels and white wingtips, a fat swept leading-edge tube,
- * five struts with the canopy billowing between them, a scalloped trailing
- * edge and a pulley bridle. The kite sits on the wind-window sphere where the
+ * like a real one next to him: an open-C canopy printed with the rider's
+ * design (board-designs: a palette round the identity colour, colour blocking
+ * or fades, wingtip panels), a fat swept leading-edge tube, five struts with
+ * the canopy billowing between them, a scalloped trailing edge and a pulley
+ * bridle. The kite sits on the wind-window sphere where the
  * server puts it and points its leading edge where `kiteHeading` says (see
  * kiteNoseVector: parked at the edge of the window, level into the wind,
  * wingtip over wingtip); the bar tilts with `kiteSteer`. In the water it lies
@@ -184,13 +191,13 @@ export class KiteKit implements VesselKit {
   private readonly bridleGeo: THREE.BufferGeometry;
   private readonly decalGeo: THREE.BufferGeometry;
   private readonly loopGeo: THREE.BufferGeometry;
+  /** Inflated tubes: dark, or light on designs that ask for them. */
   private readonly tubeMat: THREE.Material;
-  private readonly tipMat: THREE.Material;
+  private readonly tubeLightMat: THREE.Material;
   private readonly lineMat: THREE.LineBasicMaterial;
   private readonly redMat: THREE.Material;
   private readonly whiteMat: THREE.Material;
   private readonly darkMat: THREE.Material;
-  private readonly canopyTex: THREE.Texture;
   /** Kite-space attachment points: bridle junctions (front lines) and wingtip corners (back lines). */
   private readonly junctionL = BRIDLE_JUNCTION.clone();
   private readonly junctionR = BRIDLE_JUNCTION.clone().setX(-BRIDLE_JUNCTION.x);
@@ -238,15 +245,14 @@ export class KiteKit implements VesselKit {
     private readonly sprayKit: SprayKit,
   ) {
     this.rider = new RiderKit(res);
-    this.canopyTex = res.tex(makeCanopyTexture());
-    // Identity-coloured body between the outer struts, contrasting panels at the wingtips.
+    // The body between the outer struts and the wingtip panels (both printed with the design).
     this.canopyGeo = res.geo(buildCanopy([[KITE_BAYS[1], KITE_BAYS[KITE_BAYS.length - 2]]]));
     this.tipGeo = res.geo(buildCanopy([[KITE_BAYS[0], KITE_BAYS[1]], [KITE_BAYS[KITE_BAYS.length - 2], KITE_BAYS[KITE_BAYS.length - 1]]]));
     this.tubeGeo = res.geo(buildTubes());
     this.bridleGeo = res.geo(buildBridle(this.junctionL, this.junctionR));
     this.loopGeo = res.geo(new THREE.TorusGeometry(1, 0.28, 5, 10));
     this.tubeMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#20262d'), roughness: 0.45 }), 0.7);
-    this.tipMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#f3f5f7'), roughness: 0.55, side: THREE.DoubleSide }), 0.4);
+    this.tubeLightMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color(KITE_TUBE_LIGHT), roughness: 0.45 }), 0.7);
     this.lineMat = res.mat(new THREE.LineBasicMaterial({ color: 0x161a20, transparent: true, opacity: 0.7 }));
     this.redMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#e2432a'), roughness: 0.45 }), 0.6);
     this.whiteMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#eef1f3'), roughness: 0.4 }), 0.6);
@@ -269,14 +275,15 @@ export class KiteKit implements VesselKit {
     board.add(hull, new THREE.Mesh(this.decalGeo, decalMat));
     visual.body.add(board);
 
-    const canopyMat = this.res.styleOwned(identityMaterial(boatId), 0.4);
-    canopyMat.map = this.canopyTex;
-    canopyMat.roughness = 0.55;
+    // The rider's design: one texture per design, shared by every rider flying it.
+    const design = boardDesign(boatId, 'kite');
+    const canopyTex = this.res.sharedTexture(design.key, () => makeKiteDesignTexture(design));
+    const canopyMat = this.res.styleOwned(designMaterial(canopyTex, 0.55), 0.4);
     const kite = new THREE.Group();
     kite.add(
       new THREE.Mesh(this.canopyGeo, canopyMat),
-      new THREE.Mesh(this.tipGeo, this.tipMat),
-      new THREE.Mesh(this.tubeGeo, this.tubeMat),
+      new THREE.Mesh(this.tipGeo, canopyMat),
+      new THREE.Mesh(this.tubeGeo, design.tube === KITE_TUBE_LIGHT ? this.tubeLightMat : this.tubeMat),
       new THREE.LineSegments(this.bridleGeo, this.lineMat),
     );
     const lines = makeLines(this.lineMat);
@@ -295,8 +302,13 @@ export class KiteKit implements VesselKit {
     const jump = new JumpFx(this.sprayKit, KB_LENGTH * BOAT_SCALE * 1.2);
     visual.group.add(spray.group, jump.group);
     const seed = (hashId(boatId) % 1000) * 0.00628;
-    visual.driver = new KiteDriver(this, visual, kite, canopyMat, decalMat, lines, bar, rider, board, spray, jump, seed);
+    visual.driver = new KiteDriver(this, visual, kite, canopyMat, decalMat, lines, bar, rider, board, spray, jump, seed, design);
     return visual;
+  }
+
+  /** A boat no longer flies `design` (its shared texture is freed once nobody does). */
+  releaseDesign(design: BoardDesign): void {
+    this.res.releaseShared(design.key);
   }
 
   update(d: KiteDriver, p: RigParams): void {
@@ -827,55 +839,20 @@ function writeLine(lines: THREE.LineSegments, n: number, a: THREE.Vector3, b: TH
   }
 }
 
-// Canopy print, multiplied by the identity colour (white = that colour, dark
-// = contrast): bold blocking as on production kites — a wide and a narrow
-// dark diagonal panel on each half, a plain dark badge with a chevron in the
-// middle panel, seams along the struts and a reinforced trailing edge. u
-// across the span (canvas left -> right), v leading -> trailing edge (canvas
-// bottom -> top). No real brand marks.
-function makeCanopyTexture(): THREE.CanvasTexture {
-  const W = 512;
-  const H = 128;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d');
-  if (ctx) {
+// Canopy print: the rider's design (board-designs: palette round the identity
+// colour, colour blocking or fades, wingtip panels on this canopy's own
+// seams), then the cloth's construction over it: seams along the struts and
+// half way down the chord, a reinforced trailing edge. u across the span
+// (canvas left -> right), v leading -> trailing edge (canvas bottom -> top).
+// Shared by every rider flying the design.
+function makeKiteDesignTexture(design: BoardDesign): THREE.CanvasTexture {
+  const { width: W, height: H } = DESIGN_CANVAS.kite;
+  return designTexture(W, H, (ctx) => {
     const X = (u: number) => u * W;
     const Y = (v: number) => (1 - v) * H;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, W, H);
-    const dark = 'rgba(14, 18, 24, 0.9)';
-    // Diagonal panels: from the leading edge outward to the trailing edge, mirrored on both halves.
-    const diagonal = (uLead: number, uTrail: number, width: number) => {
-      for (const side of [1, -1]) {
-        const lead = 0.5 + side * uLead;
-        const trail = 0.5 + side * uTrail;
-        ctx.beginPath();
-        ctx.moveTo(X(lead), Y(0));
-        ctx.lineTo(X(lead + side * width), Y(0));
-        ctx.lineTo(X(trail + side * width), Y(1));
-        ctx.lineTo(X(trail), Y(1));
-        ctx.closePath();
-        ctx.fill();
-      }
-    };
-    ctx.fillStyle = dark;
-    diagonal(0.13, 0.25, 0.075);
-    diagonal(0.245, 0.34, 0.018);
-    // Badge in the middle panel: a dark block with a light chevron.
-    ctx.fillRect(X(0.455), Y(0.72), X(0.09), Y(0.34) - Y(0.72));
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5;
-    ctx.lineJoin = 'miter';
-    ctx.beginPath();
-    ctx.moveTo(X(0.474), Y(0.62));
-    ctx.lineTo(X(0.5), Y(0.44));
-    ctx.lineTo(X(0.526), Y(0.62));
-    ctx.stroke();
-    // Seams along the struts and half way down the chord.
+    paintDesign(ctx, design, KITE_DESIGN_BAYS);
     ctx.strokeStyle = 'rgba(14, 18, 24, 0.4)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     for (const i of KITE_STRUTS) {
       const x = X(i / KITE_SPAN_SEG);
       ctx.beginPath();
@@ -889,11 +866,7 @@ function makeCanopyTexture(): THREE.CanvasTexture {
     ctx.moveTo(0, Y(0.52));
     ctx.lineTo(W, Y(0.52));
     ctx.stroke();
-    // Reinforced trailing edge.
-    ctx.fillStyle = 'rgba(14, 18, 24, 0.55)';
+    ctx.fillStyle = 'rgba(14, 18, 24, 0.5)';
     ctx.fillRect(0, Y(1), W, Y(0.94) - Y(1));
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.anisotropy = 4;
-  return tex;
+  });
 }

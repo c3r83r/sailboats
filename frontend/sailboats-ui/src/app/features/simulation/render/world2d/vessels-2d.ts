@@ -11,6 +11,8 @@ import { SailControl, VesselClass } from '../../../../store/simulation/simulatio
 import type { SailVisualState } from '../../helm/helm-model';
 import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingFactor } from '../../shared/sim-math';
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
+import { BoardDesign, boardDesign } from '../board-designs';
+import { canopyBays, drawCanopyDesign, drawSailDesign } from './board-designs-2d';
 import {
   KITE_LINE_LENGTH,
   WindowVec,
@@ -371,10 +373,8 @@ const KITE_STRUTS: readonly number[] = [2, 4, 6, 8, 10];
 const KITE_FRONT_LINES: readonly number[] = [4, 8];
 /** How far the trailing edge is cut back between struts (share of the chord there). */
 const KITE_SCALLOP = 0.2;
-/** Kite livery besides the identity colour: inflated tubes, dark panels, white wingtips. */
-const KITE_TUBE = '#20262d';
-const KITE_DARK = 'rgba(14, 18, 24, 0.88)';
-const KITE_TIP_WHITE = 'rgba(244, 246, 248, 0.96)';
+/** The canopy's wingtips and struts as the rider's design sees them (its wingtip panels and panel blocks sit between them). */
+const KITE_DESIGN_BAYS = canopyBays(KITE_SEGMENTS, KITE_STRUTS);
 /** LEI shape: how far the tips bow toward the lines, and how far they are swept back. */
 const KITE_BOW = 1;
 const KITE_SWEEP = 0.45;
@@ -2385,8 +2385,9 @@ export class Vessels2D {
 
   /**
    * Windsurf sail from the rig pose: luff on the mast, roached leech to the
-   * clew, cambered foot back to the tack; identity-coloured film with a clear
-   * window and battens. A fallen sail lies flat, waterlogged.
+   * clew, cambered foot back to the tack; film printed with the rider's
+   * design (board-designs), a clear window and battens. A fallen sail lies
+   * flat, waterlogged.
    */
   private drawWindsurfSail(ctx: CanvasRenderingContext2D, r: RigPose2D, f: VesselFrame2D, power: number, L: number, fallen: boolean): void {
     const chord = Math.hypot(r.clewX - r.footX, r.clewY - r.footY);
@@ -2400,17 +2401,17 @@ export class Vessels2D {
     const lcy = (r.tipY + r.clewY) / 2 + r.by * roach + by * 0.45;
     const fcx = (r.clewX + r.footX) / 2 + bx;
     const fcy = (r.clewY + r.footY) / 2 + by;
+    const design = boardDesign(f.key, 'sail');
 
-    ctx.beginPath();
-    ctx.moveTo(r.footX, r.footY);
-    ctx.lineTo(r.tipX, r.tipY);
-    ctx.quadraticCurveTo(lcx, lcy, r.clewX, r.clewY);
-    ctx.quadraticCurveTo(fcx, fcy, r.footX, r.footY);
-    ctx.closePath();
+    sailOutline(ctx, r, lcx, lcy, fcx, fcy);
     ctx.save();
     ctx.globalAlpha = fallen ? 0.72 : 0.9;
-    ctx.fillStyle = f.color.flag;
+    ctx.fillStyle = design.colors[0];
     ctx.fill();
+    // The design, in the sail's own frame, clipped to the outline (seen edge-on: the base colour alone).
+    if (drawSailDesign(ctx, design, r.footX, r.footY, r.clewX, r.clewY, r.tipX, r.tipY, f.scale)) {
+      sailOutline(ctx, r, lcx, lcy, fcx, fcy);
+    }
     if (fallen) {
       ctx.globalAlpha = 0.4;
       ctx.fillStyle = WATER_TINT;
@@ -2716,44 +2717,43 @@ export class Vessels2D {
     }
 
     if (!packed) {
-      this.drawLeiKite(ctx, pts, f.color.flag, size, placed ? height * air : 0, air, f.phase);
+      this.drawLeiKite(ctx, pts, boardDesign(f.key, 'kite'), size, placed ? height * air : 0, air, f.phase, f.scale);
     }
   }
 
   /**
-   * LEI kite from the projected canopy, coloured like a production kite: the
-   * canopy in the boat's identity colour with a dark diagonal panel on each
-   * half and white wingtips, a scalloped trailing edge, dark inflated strut
-   * tubes running back over it and a fat dark leading-edge tube (thickest in
-   * the middle) with a sheen; waterlogged and rippled once down.
+   * LEI kite from the projected canopy, printed like a production kite with
+   * the rider's design (board-designs: palette round the identity colour,
+   * colour blocking, fades, wingtip panels), a scalloped trailing edge,
+   * inflated strut tubes running back over it and a fat leading-edge tube
+   * (thickest in the middle) with a sheen; waterlogged and rippled once down.
+   * `scale`: screen px per sprite unit.
    */
-  private drawLeiKite(ctx: CanvasRenderingContext2D, pts: Float32Array, flag: string, size: number, light: number, air: number, phase: number): void {
+  private drawLeiKite(
+    ctx: CanvasRenderingContext2D,
+    pts: Float32Array,
+    design: BoardDesign,
+    size: number,
+    light: number,
+    air: number,
+    phase: number,
+    scale: number,
+  ): void {
     const te = 2 * (KITE_SEGMENTS + 1);
     canopyPath(ctx, pts, 0, 0);
-    ctx.fillStyle = flag;
+    ctx.fillStyle = design.colors[0];
     ctx.fill();
     // Everything painted on the canopy stays inside its (scalloped) outline.
     ctx.save();
     ctx.clip();
+    drawCanopyDesign(ctx, design, pts, KITE_SEGMENTS, KITE_DESIGN_BAYS, scale);
     // Higher kites catch more light.
+    canopyPath(ctx, pts, 0, 0);
     ctx.globalAlpha = 0.1 + 0.2 * light;
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.globalAlpha = 1;
-    // Colour blocking: white wingtip panels, a dark diagonal panel on each half.
-    ctx.fillStyle = KITE_TIP_WHITE;
-    canopyPanel(ctx, pts, 0, KITE_STRUTS[0], 0, KITE_STRUTS[0]);
-    ctx.fill();
-    canopyPanel(ctx, pts, KITE_STRUTS[KITE_STRUTS.length - 1], KITE_SEGMENTS, KITE_STRUTS[KITE_STRUTS.length - 1], KITE_SEGMENTS);
-    ctx.fill();
-    ctx.fillStyle = KITE_DARK;
-    const mid = KITE_SEGMENTS / 2;
-    canopyPanel(ctx, pts, mid + 1, mid + 2, mid + 2, mid + 3);
-    ctx.fill();
-    canopyPanel(ctx, pts, mid - 2, mid - 1, mid - 3, mid - 2);
-    ctx.fill();
     if (air < 0.95) {
-      canopyPath(ctx, pts, 0, 0);
       ctx.globalAlpha = 0.45 * (1 - air);
       ctx.fillStyle = WATER_TINT;
       ctx.fill();
@@ -2768,7 +2768,7 @@ export class Vessels2D {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     // Struts: from the leading edge back across the canopy.
-    ctx.strokeStyle = KITE_TUBE;
+    ctx.strokeStyle = design.tube;
     ctx.lineWidth = Math.max(0.5, 0.9 * size);
     for (const i of KITE_STRUTS) {
       const x0 = pts[2 * i];
@@ -2917,6 +2917,16 @@ export class Vessels2D {
   }
 }
 
+/** Windsurf sail outline (a new current path): luff up the mast, roached leech to the clew, bellied foot back. */
+function sailOutline(ctx: CanvasRenderingContext2D, r: RigPose2D, lcx: number, lcy: number, fcx: number, fcy: number): void {
+  ctx.beginPath();
+  ctx.moveTo(r.footX, r.footY);
+  ctx.lineTo(r.tipX, r.tipY);
+  ctx.quadraticCurveTo(lcx, lcy, r.clewX, r.clewY);
+  ctx.quadraticCurveTo(fcx, fcy, r.footX, r.footY);
+  ctx.closePath();
+}
+
 /** Centre of the wishbone tubes' control points: a little ahead of mid-boom (widest forward). */
 function wishboneCtrlX(r: RigPose2D): number {
   return (r.boomX + r.clewX) / 2 - r.bx * WS_BOOM_LEN * 0.1;
@@ -3044,20 +3054,6 @@ function canopyPath(ctx: CanvasRenderingContext2D, pts: Float32Array, ox: number
     const cx = pts[te + 2 * i] + (pts[2 * i] - pts[te + 2 * i]) * KITE_SCALLOP;
     const cy = pts[te + 2 * i + 1] + (pts[2 * i + 1] - pts[te + 2 * i + 1]) * KITE_SCALLOP;
     ctx.quadraticCurveTo(cx + ox, cy + oy, pts[te + 2 * i - 2] + ox, pts[te + 2 * i - 1] + oy);
-  }
-  ctx.closePath();
-}
-
-/** A canopy panel: leading edge from sample `l0` to `l1`, trailing edge from `t1` back to `t0` (a diagonal when they differ). */
-function canopyPanel(ctx: CanvasRenderingContext2D, pts: Float32Array, l0: number, l1: number, t0: number, t1: number): void {
-  const te = 2 * (KITE_SEGMENTS + 1);
-  ctx.beginPath();
-  ctx.moveTo(pts[2 * l0], pts[2 * l0 + 1]);
-  for (let i = l0 + 1; i <= l1; i++) {
-    ctx.lineTo(pts[2 * i], pts[2 * i + 1]);
-  }
-  for (let i = t1; i >= t0; i--) {
-    ctx.lineTo(pts[te + 2 * i], pts[te + 2 * i + 1]);
   }
   ctx.closePath();
 }
