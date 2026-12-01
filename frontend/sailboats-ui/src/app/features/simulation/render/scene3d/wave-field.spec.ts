@@ -201,3 +201,99 @@ describe('WaveField', () => {
     expect(waves.shoalDepth(12, 10)).toBe(DEEP_WATER);
   });
 });
+
+describe('WaveField driven by step()', () => {
+  const FRAME = 1 / 60;
+
+  /** A sea that has been running for `seconds` of scene time, stepped every frame. */
+  function running(seconds: number, focusX: number, focusZ: number): WaveField {
+    const waves = new WaveField();
+    waves.setWind(70, 9);
+    waves.setSea(1.2, 4.2);
+    for (let t = 0; t <= seconds; t += FRAME) {
+      waves.step(t, focusX, focusZ);
+    }
+    return waves;
+  }
+
+  /** Largest height change between two frames over the area around the focus. */
+  function frameJump(waves: WaveField, t: number, fx: number, fz: number, change: () => void): number {
+    const before: number[] = [];
+    for (let dx = -40; dx <= 40; dx += 4) {
+      for (let dz = -40; dz <= 40; dz += 4) {
+        before.push(waves.height(fx + dx, fz + dz, t));
+      }
+    }
+    change();
+    waves.step(t + FRAME, fx, fz);
+    let worst = 0;
+    let n = 0;
+    for (let dx = -40; dx <= 40; dx += 4) {
+      for (let dz = -40; dz <= 40; dz += 4) {
+        worst = Math.max(worst, Math.abs(waves.height(fx + dx, fz + dz, t + FRAME) - before[n++]));
+      }
+    }
+    return worst;
+  }
+
+  it('does not jump when the weather updates, even after a long session far from the origin', () => {
+    const fx = 180;
+    const fz = 95;
+    const t = 1800; // half an hour into the session
+    // Calm frame-to-frame change of the running sea, for reference.
+    const calm = frameJump(running(t, fx, fz), t, fx, fz, () => undefined);
+    // The server rounds the wave period to 0.01 s and moves the wind a little every second.
+    const waves = running(t, fx, fz);
+    const update = frameJump(waves, t, fx, fz, () => {
+      waves.setSea(1.21, 4.21);
+      waves.setWind(70.8, 9.6);
+    });
+    expect(update).toBeLessThan(calm * 1.3 + 0.002);
+
+    // The stateless sea (no step) re-phases everything on the same update.
+    const old = new WaveField();
+    old.setWind(70, 9);
+    old.setSea(1.2, 4.2);
+    const before = old.height(fx + 20, fz, t);
+    old.setSea(1.21, 4.21);
+    expect(Math.abs(old.height(fx + 20, fz, t) - before)).toBeGreaterThan(update * 3);
+  });
+
+  it('still reaches the new sea state, just over a few seconds', () => {
+    const waves = running(10, 50, 50);
+    const start = waves.amplitude;
+    waves.setSea(2.4, 6);
+    waves.setWind(70, 9);
+    let t = 10;
+    waves.step((t += FRAME), 50, 50);
+    expect(waves.amplitude).toBeLessThan(start * 1.05); // eased, not snapped
+    for (; t < 40; t += FRAME) {
+      waves.step(t, 50, 50);
+    }
+    const target = new WaveField();
+    target.setWind(70, 9);
+    target.setSea(2.4, 6);
+    expect(waves.amplitude).toBeCloseTo(target.amplitude, 2);
+  });
+
+  it('keeps moving at the wave speed and survives a stalled frame or a clock reset', () => {
+    const waves = running(5, 0, 0);
+    const a = waves.height(3, 4, 5);
+    waves.step(5.5, 0, 0);
+    expect(waves.height(3, 4, 5.5)).not.toBeCloseTo(a, 4); // the sea moves
+    waves.step(30, 0, 0); // a tab in the background: one capped step, no blow-up
+    waves.step(2, 0, 0); // clock went back: no step backwards in time
+    const h = waves.height(3, 4, 2);
+    expect(Number.isFinite(h)).toBe(true);
+    expect(Math.abs(h)).toBeLessThanOrEqual(waves.amplitude * (1 + SHOAL_GAIN) + 1e-9);
+  });
+
+  it('takes over from the stateless clock without a seam', () => {
+    const waves = new WaveField();
+    waves.setWind(70, 9);
+    waves.setSea(1.2, 4.2);
+    const before = waves.height(12, -7, 321.5);
+    waves.step(321.5, 12, -7);
+    expect(waves.height(12, -7, 321.5)).toBeCloseTo(before, 9);
+  });
+});

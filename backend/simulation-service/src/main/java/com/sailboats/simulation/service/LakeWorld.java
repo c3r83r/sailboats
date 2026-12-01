@@ -253,7 +253,10 @@ public class LakeWorld {
     private static final double BUOY_HEAL = 30.0;
 
     // Land: running aground pushes the boat back out and grinds the hull.
-    private static final double SHORE_MARGIN = 0.35;
+    // Pushed back to just this far off the shore: the hull stops at the coast.
+    // (A wide margin threw the boat ~2 m back in one tick, and a boat running
+    // along a shore kept bouncing off it - visible as jumps.)
+    private static final double SHORE_MARGIN = 0.08;
     private static final double GROUND_DAMAGE = 6.0;
     private static final long GROUND_INTERVAL_MS = 900;
     // Spawns and pickups keep this much open water around them.
@@ -312,6 +315,8 @@ public class LakeWorld {
     private double lastForecastIssued = Double.NaN;
     private long lastForecastSentAt;
     private List<LightningDto> strikesThisTick = List.of();
+    // Strikes since the last snapshot (a catch-up step makes no snapshot of its own).
+    private final List<LightningDto> strikesToSend = new ArrayList<>();
 
     public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed,
                      double windDirection, boolean botsEnabled) {
@@ -599,9 +604,20 @@ public class LakeWorld {
      * (null = fair-weather fallback) and return a snapshot.
      */
     public SimulationSnapshotDto tick(long now, LakeWeatherDto latestWeather) {
+        advance(now, latestWeather);
+        return buildSnapshot(now);
+    }
+
+    /**
+     * One physics step of {@link #DELTA_SECONDS} at simulation time {@code now},
+     * without a snapshot: the engine catches up after a stalled tick this way
+     * and only sends the last step.
+     */
+    public void advance(long now, LakeWeatherDto latestWeather) {
         applyPendingInput();
         maintainBots(now);
         strikesThisTick = weather.beginTick(now, latestWeather);
+        strikesToSend.addAll(strikesThisTick);
         applyLightning(now);
         double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight());
         for (BoatState boat : boats.values()) {
@@ -847,7 +863,6 @@ public class LakeWorld {
         resolveGrounding(now);
         handleBuoys(now);
         updateProjectiles(now);
-        return buildSnapshot(now);
     }
 
     private static boolean isBoard(BoatState boat) {
@@ -1556,6 +1571,8 @@ public class LakeWorld {
     }
 
     private SimulationSnapshotDto buildSnapshot(long now) {
+        List<LightningDto> strikes = strikesToSend.isEmpty() ? null : List.copyOf(strikesToSend);
+        strikesToSend.clear();
         return SimulationSnapshotDto.builder()
             .serverTime(now)
             .windDirection(round3(weather.baseDirection()))
@@ -1640,7 +1657,7 @@ public class LakeWorld {
             .lakeCapacity(capacity)
             .weather(weatherToSend())
             .forecast(forecastToSend(now))
-            .lightning(strikesThisTick.isEmpty() ? null : strikesThisTick)
+            .lightning(strikes)
             .build();
     }
 

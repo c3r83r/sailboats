@@ -46,6 +46,21 @@ export const DEEP_WATER = 1e3;
 const DEFAULT_SHOAL_REACH = 1;
 
 /**
+ * How fast (1/s) the sea follows the weather once {@link WaveField.step} drives
+ * it. The server's weather moves in steps (a new state every second, the wave
+ * period rounded to 0.01 s): taken over directly, every step re-phased the whole
+ * sea at once - and the boats and the camera riding it - because the phase is
+ * k x position - w x time. Eased in, and with the phase carried across every
+ * change (see step), the sea only ever changes its pace and shape smoothly.
+ */
+const WIND_DIR_RATE = 0.4;
+const GUST_RATE = 0.6;
+const SEA_RATE = 0.25;
+/** Longest frame (s) the wave clock advances in one step (tab in the background). */
+const MAX_STEP_DT = 0.25;
+const TWO_PI = Math.PI * 2;
+
+/**
  * Water depth the waves feel, on a regular grid: node (i, j) sits at world
  * (x0 + i * cell, z0 + j * cell). Depths are in scene units (the water plane
  * is y = 0), 0 on land. Anything outside the grid is dry land: the water there
@@ -84,6 +99,27 @@ export class WaveField {
   private kScale = 1;
   private wScale = 1;
 
+  // What the weather asks for; with step() the values above ease toward these.
+  private targetDir = Math.PI / 2;
+  private targetGust = 1;
+  private targetHeight = 1;
+  private targetK = 1;
+  /** Current wave direction (rad), eased the short way round. */
+  private dirRad = Math.PI / 2;
+  /** step() drives the sea: parameter changes are eased and the phases carried over. */
+  private stepping = false;
+  /**
+   * Time part of each wave's phase, accumulated by step(): phase_n = K_n . p +
+   * theta_n, so changing a wave's frequency changes its pace from now on rather
+   * than re-phasing it, and changing its wavenumber or direction is compensated
+   * at the focus point. Without step() theta_n = -w_n t, as before.
+   */
+  private theta1 = 0;
+  private theta2 = 0;
+  private theta3 = 0;
+  /** Scene time (s) the thetas belong to. */
+  private thetaT = 0;
+
   private bathymetry: Bathymetry | null = null;
   private reach = DEFAULT_SHOAL_REACH;
   /** Shallowest depth within `reach` of every bathymetry node (built lazily). */
@@ -98,12 +134,20 @@ export class WaveField {
   /** BREAKER_RATIO / open-water amplitude: depth -> multiples of the breaking depth. */
   private perDepth = BREAKER_RATIO / (SWELL_AMP + CHOP_AMP + RIPPLE_AMP);
 
+  /**
+   * Wind for the waves. Applied at once until {@link step} drives the field;
+   * from then on the sea eases toward it.
+   */
   setWind(windDirectionDeg: number, windStrength: number): void {
-    const rad = deg2rad(windDirectionDeg);
-    this.dx = Math.cos(rad);
-    this.dz = Math.sin(rad);
-    this.gust = windGust(windStrength);
-    this.perDepth = BREAKER_RATIO / this.amplitude;
+    if (Number.isFinite(windDirectionDeg)) {
+      this.targetDir = deg2rad(windDirectionDeg);
+    }
+    if (Number.isFinite(windStrength)) {
+      this.targetGust = windGust(windStrength);
+    }
+    if (!this.stepping) {
+      this.applyTargets();
+    }
   }
 
   /**
@@ -114,10 +158,92 @@ export class WaveField {
   setSea(waveHeight: number | null | undefined, wavePeriod: number | null | undefined): void {
     const h = waveHeight != null && waveHeight > 0 ? waveHeight : REFERENCE_WAVE_HEIGHT;
     const p = wavePeriod != null && wavePeriod > 0 ? wavePeriod : REFERENCE_WAVE_PERIOD;
-    this.heightScale = Math.max(MIN_HEIGHT_SCALE, Math.min(MAX_HEIGHT_SCALE, Math.sqrt(h / REFERENCE_WAVE_HEIGHT)));
-    this.kScale = Math.max(MIN_LENGTH_SCALE, Math.min(MAX_LENGTH_SCALE, REFERENCE_WAVE_PERIOD / p));
+    this.targetHeight = Math.max(MIN_HEIGHT_SCALE, Math.min(MAX_HEIGHT_SCALE, Math.sqrt(h / REFERENCE_WAVE_HEIGHT)));
+    this.targetK = Math.max(MIN_LENGTH_SCALE, Math.min(MAX_LENGTH_SCALE, REFERENCE_WAVE_PERIOD / p));
+    if (!this.stepping) {
+      this.applyTargets();
+    }
+  }
+
+  /**
+   * Advances the sea to scene time `t` (s); call once per frame, after setWind /
+   * setSea and before sampling. The wave clock runs on the current frequencies,
+   * the wind and sea state ease toward the latest weather, and any change of
+   * wavenumber or direction is compensated at (focusX, focusZ) - the player -
+   * so the water there never jumps. Sampling with this same `t` afterwards gives
+   * exactly that surface.
+   */
+  step(t: number, focusX: number, focusZ: number): void {
+    if (!Number.isFinite(t)) {
+      return;
+    }
+    if (!this.stepping) {
+      // Take over from the stateless clock without a seam: theta_n = -w_n t.
+      this.stepping = true;
+      this.applyTargets();
+      this.theta1 = wrapPhase(-t * SWELL_W * this.wScale);
+      this.theta2 = wrapPhase(-t * CHOP_W * this.wScale);
+      this.theta3 = wrapPhase(t * RIPPLE_W);
+      this.thetaT = t;
+      return;
+    }
+    const dt = Math.max(0, Math.min(MAX_STEP_DT, t - this.thetaT));
+    // The clock first, at the frequencies that held over the frame.
+    this.theta1 -= dt * SWELL_W * this.wScale;
+    this.theta2 -= dt * CHOP_W * this.wScale;
+    this.theta3 += dt * RIPPLE_W;
+    this.thetaT = t;
+    // Then the weather, eased in; keep the phase at the focus where it was.
+    const k1x = SWELL_K * this.kScale * this.dx;
+    const k1z = SWELL_K * this.kScale * this.dz;
+    const k2x = (CHOP_K_ALONG * this.dx - CHOP_K_CROSS * this.dz) * this.kScale;
+    const k2z = (CHOP_K_ALONG * this.dz + CHOP_K_CROSS * this.dx) * this.kScale;
+    const k3x = -RIPPLE_K * this.dz;
+    const k3z = RIPPLE_K * this.dx;
+    let turn = this.targetDir - this.dirRad;
+    turn -= Math.round(turn / TWO_PI) * TWO_PI;
+    this.dirRad += turn * ease(WIND_DIR_RATE, dt);
+    this.dx = Math.cos(this.dirRad);
+    this.dz = Math.sin(this.dirRad);
+    this.gust += (this.targetGust - this.gust) * ease(GUST_RATE, dt);
+    this.heightScale += (this.targetHeight - this.heightScale) * ease(SEA_RATE, dt);
+    this.kScale += (this.targetK - this.kScale) * ease(SEA_RATE, dt);
     this.wScale = Math.sqrt(this.kScale);
     this.perDepth = BREAKER_RATIO / this.amplitude;
+    const n1x = SWELL_K * this.kScale * this.dx;
+    const n1z = SWELL_K * this.kScale * this.dz;
+    const n2x = (CHOP_K_ALONG * this.dx - CHOP_K_CROSS * this.dz) * this.kScale;
+    const n2z = (CHOP_K_ALONG * this.dz + CHOP_K_CROSS * this.dx) * this.kScale;
+    const n3x = -RIPPLE_K * this.dz;
+    const n3z = RIPPLE_K * this.dx;
+    this.theta1 = wrapPhase(this.theta1 + (k1x - n1x) * focusX + (k1z - n1z) * focusZ);
+    this.theta2 = wrapPhase(this.theta2 + (k2x - n2x) * focusX + (k2z - n2z) * focusZ);
+    this.theta3 = wrapPhase(this.theta3 + (k3x - n3x) * focusX + (k3z - n3z) * focusZ);
+  }
+
+  // The weather as it is now (before step() runs, or on its first call).
+  private applyTargets(): void {
+    this.dirRad = this.targetDir;
+    this.dx = Math.cos(this.dirRad);
+    this.dz = Math.sin(this.dirRad);
+    this.gust = this.targetGust;
+    this.heightScale = this.targetHeight;
+    this.kScale = this.targetK;
+    this.wScale = Math.sqrt(this.kScale);
+    this.perDepth = BREAKER_RATIO / this.amplitude;
+  }
+
+  /** Time part of the swell / chop / ripple phase at scene time t. */
+  private time1(t: number): number {
+    return this.stepping ? this.theta1 - (t - this.thetaT) * SWELL_W * this.wScale : -t * SWELL_W * this.wScale;
+  }
+
+  private time2(t: number): number {
+    return this.stepping ? this.theta2 - (t - this.thetaT) * CHOP_W * this.wScale : -t * CHOP_W * this.wScale;
+  }
+
+  private time3(t: number): number {
+    return this.stepping ? this.theta3 + (t - this.thetaT) * RIPPLE_W : t * RIPPLE_W;
   }
 
   /** The lake bed under the waves (null = open water everywhere). */
@@ -202,10 +328,9 @@ export class WaveField {
     const cross = -wx * this.dz + wz * this.dx;
     const a = this.gust * this.heightScale;
     const k = this.kScale;
-    const w = this.wScale;
-    const s1 = Math.sin(along * SWELL_K * k - t * SWELL_W * w);
-    const s2 = Math.sin((along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k - t * CHOP_W * w);
-    const s3 = Math.sin(cross * RIPPLE_K + t * RIPPLE_W);
+    const s1 = Math.sin(along * SWELL_K * k + this.time1(t));
+    const s2 = Math.sin((along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k + this.time2(t));
+    const s3 = Math.sin(cross * RIPPLE_K + this.time3(t));
     const a1 = SWELL_AMP * a;
     const a2 = CHOP_AMP * a;
     const a3 = RIPPLE_AMP * this.heightScale;
@@ -228,12 +353,11 @@ export class WaveField {
     const dz = this.dz;
     const a = this.gust * this.heightScale;
     const k = this.kScale;
-    const w = this.wScale;
     const along = wx * dx + wz * dz;
     const cross = -wx * dz + wz * dx;
-    const p1 = along * SWELL_K * k - t * SWELL_W * w;
-    const p2 = (along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k - t * CHOP_W * w;
-    const p3 = cross * RIPPLE_K + t * RIPPLE_W;
+    const p1 = along * SWELL_K * k + this.time1(t);
+    const p2 = (along * CHOP_K_ALONG + cross * CHOP_K_CROSS) * k + this.time2(t);
+    const p3 = cross * RIPPLE_K + this.time3(t);
     const a1 = SWELL_AMP * a;
     const a2 = CHOP_AMP * a;
     const a3 = RIPPLE_AMP * this.heightScale;
@@ -297,20 +421,19 @@ export class WaveField {
     const dz = this.dz;
     const a = this.gust * this.heightScale;
     const k = this.kScale;
-    const w = this.wScale;
     const a1 = SWELL_AMP * a;
     const a2 = CHOP_AMP * a;
     const a3 = RIPPLE_AMP * this.heightScale;
-    // Phase gradients: phase_n = kx_n * x + kz_n * z -/+ t * w_n.
+    // Phase gradients: phase_n = kx_n * x + kz_n * z + time part.
     const k1x = SWELL_K * k * dx;
     const k1z = SWELL_K * k * dz;
     const k2x = (CHOP_K_ALONG * dx - CHOP_K_CROSS * dz) * k;
     const k2z = (CHOP_K_ALONG * dz + CHOP_K_CROSS * dx) * k;
     const k3x = -RIPPLE_K * dz;
     const k3z = RIPPLE_K * dx;
-    const t1 = -t * SWELL_W * w;
-    const t2 = -t * CHOP_W * w;
-    const t3 = t * RIPPLE_W;
+    const t1 = this.time1(t);
+    const t2 = this.time2(t);
+    const t3 = this.time3(t);
     // Rotation by one column step.
     const r1c = Math.cos(k1x * step);
     const r1s = Math.sin(k1x * step);
@@ -481,4 +604,14 @@ export class WaveField {
     this.shoal = out;
     return out;
   }
+}
+
+/** Frame-rate independent easing factor for rate `k` (1/s) over `dt` (s). */
+function ease(k: number, dt: number): number {
+  return 1 - Math.exp(-k * dt);
+}
+
+/** Keeps an accumulated phase small (sin / cos are 2 pi periodic). */
+function wrapPhase(p: number): number {
+  return p - Math.round(p / TWO_PI) * TWO_PI;
 }

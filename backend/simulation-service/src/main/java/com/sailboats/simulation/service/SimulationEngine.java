@@ -44,6 +44,13 @@ public class SimulationEngine {
     private static final Logger log = LoggerFactory.getLogger(SimulationEngine.class);
 
     static final long TICK_MS = 50;
+    private static final long TICK_NANOS = TICK_MS * 1_000_000L;
+    // A run a little early still steps (scheduler and clock granularity).
+    private static final long EARLY_SLACK_NANOS = 5_000_000L;
+    // After a stall, catch up at most this many steps per run; a backlog longer
+    // than this (host suspended, very long GC) is dropped and the clock resyncs.
+    private static final int MAX_CATCH_UP_STEPS = 4;
+    private static final long MAX_BACKLOG_NANOS = 500_000_000L;
     private static final long LAKE_LIST_REFRESH_MS = 1000;
     private static final long ERROR_LOG_INTERVAL_MS = 10_000;
     static final String DEFAULT_BOAT_NAME = "Żeglarz";
@@ -62,8 +69,11 @@ public class SimulationEngine {
         return t;
     });
 
-    // Tick-thread-only state.
-    private long lastTickAt;
+    // Tick-thread-only state. The simulation clock: every physics step advances
+    // it by exactly TICK_MS, and snapshots are stamped with it.
+    private long simTimeMs;
+    private long simNanos;
+    private boolean clockStarted;
     private long lakesRefreshedAt;
     private long lastErrorLogAt;
     private int suppressedErrors;
@@ -105,16 +115,43 @@ public class SimulationEngine {
         listeners.add(listener);
     }
 
+    /**
+     * One scheduler run. Physics advances in fixed steps of {@link #TICK_MS} on
+     * a simulation clock, and every snapshot is stamped with that clock - not
+     * with the wall time the run happened to start at. Clients place snapshots on
+     * a timeline by their stamp, so a run that starts late (a GC pause, CPU taken
+     * by the other services) only delays the frame; it no longer makes the boats
+     * look as if they stopped and then lunged forward. A late run catches up the
+     * steps it missed instead of dropping them, so the game keeps real time.
+     */
     void tick() {
-        long now = System.currentTimeMillis();
-        // After a stall (GC pause, slow host) scheduleAtFixedRate fires the missed
-        // runs back-to-back. Physics uses a fixed step, so replaying them would
-        // fast-forward the world; skip the burst instead and just resume.
-        if (now - lastTickAt < TICK_MS / 2) {
-            return;
+        tick(System.nanoTime(), System.currentTimeMillis());
+    }
+
+    /** {@link #tick()} with the clocks given (tests). */
+    void tick(long nowNanos, long wallMs) {
+        if (!clockStarted || nowNanos - simNanos > MAX_BACKLOG_NANOS) {
+            // First run, or a stall too long to replay: resync, one step from here.
+            clockStarted = true;
+            simNanos = nowNanos - TICK_NANOS;
+            simTimeMs = wallMs - TICK_MS;
         }
-        lastTickAt = now;
+        long due = (nowNanos - simNanos + EARLY_SLACK_NANOS) / TICK_NANOS;
+        if (due <= 0) {
+            return; // the scheduler's catch-up burst after a stall: already done
+        }
+        int steps = (int) Math.min(due, MAX_CATCH_UP_STEPS);
         try {
+            for (int s = 1; s < steps; s++) {
+                simNanos += TICK_NANOS;
+                simTimeMs += TICK_MS;
+                for (LakeWorld world : worlds.values()) {
+                    world.advance(simTimeMs, weatherFeed.latest(world.getLakeId()));
+                }
+            }
+            simNanos += TICK_NANOS;
+            simTimeMs += TICK_MS;
+            long now = simTimeMs;
             int total = worlds.size();
             Map<String, SimulationSnapshotDto> snapshots = new HashMap<>(total * 2);
             for (LakeWorld world : worlds.values()) {
@@ -135,7 +172,7 @@ public class SimulationEngine {
         } catch (Throwable ex) {
             // An uncaught Throwable would cancel the scheduled task and freeze every
             // lake, so keep ticking - but don't flood the log at 20 Hz.
-            logThrottled(now, ex);
+            logThrottled(wallMs, ex);
         }
     }
 
@@ -243,6 +280,11 @@ public class SimulationEngine {
         }
         out.sort(Comparator.comparing(LakeSummary::name).thenComparing(LakeSummary::id));
         return out;
+    }
+
+    /** Direct access for tests in this package. */
+    LakeWorld worldForTest(String lakeId) {
+        return worlds.get(lakeId);
     }
 
     private LakeWorld worldOf(String boatId) {
