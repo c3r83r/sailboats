@@ -30,7 +30,8 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **Zwrot przez sztag zabija prędkość** (s. 47). Poprawka: łódź wytraca prędkość wolniej, niż ją zbiera.
 - [x] **Brak zrównoważenia żaglowego** (s. 37–38). Poprawka: różnica ciągu grot/fok tworzy moment,
   który ostrzy albo odpada.
-- [ ] **Wiatr pozorny w przechyle i trymie** (s. 31, 35). Przechył już zrobiony (gracze i boty); trym w kliencie zostaje do zrobienia.
+- [x] **Wiatr pozorny w przechyle i trymie** (s. 31, 35): przechył (gracze i boty) i trym żagli w kliencie; nazwa
+  kursu i polar liczone dalej od wiatru rzeczywistego.
 - [x] **Kąt martwy** (s. 32) jako jedna wartość na jednostkę, wspólna dla polara, helmu, HUD i botów.
 
 ## P1: pogoda i nawigacja

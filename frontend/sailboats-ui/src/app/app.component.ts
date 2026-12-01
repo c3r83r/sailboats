@@ -26,6 +26,8 @@ import {
   MAX_RUDDER_DEG,
   PointOfSail,
   SailVisualState,
+  betaOf,
+  classifyPointOfSail,
   computeDrive,
   freshControls,
   stepHelm,
@@ -270,6 +272,22 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   /** Wind the helm works with: the local wind at our boat, else the lake wind. */
+  /**
+   * Direction the apparent wind blows toward: the true wind minus the boat's own
+   * motion (same 0.4 speed scaling as the server's heel model).
+   */
+  get apparentWindDir(): number {
+    const trueDir = this.helmWindDir;
+    const w = (this.playerWindKnots ?? this.windStrength) / KNOTS_PER_UNIT;
+    const v = 0.4 * this.playerSpeed;
+    const ax = w * Math.cos(deg2rad(trueDir)) - v * Math.cos(deg2rad(this.playerHeading));
+    const ay = w * Math.sin(deg2rad(trueDir)) - v * Math.sin(deg2rad(this.playerHeading));
+    if (Math.hypot(ax, ay) < 1e-3) {
+      return trueDir;
+    }
+    return (Math.atan2(ay, ax) * 180) / Math.PI;
+  }
+
   get helmWindDir(): number {
     return this.playerWindDir ?? this.windDirection;
   }
@@ -1032,7 +1050,7 @@ export class AppComponent implements OnInit, OnDestroy {
       {
         dt,
         headingDeg: this.playerHeading,
-        windDirectionDeg: this.helmWindDir,
+        windDirectionDeg: this.apparentWindDir,
         autoTrim: this.autoTrim,
         jibWing: this.jibWing,
       },
@@ -1058,12 +1076,14 @@ export class AppComponent implements OnInit, OnDestroy {
       sailTrim = d.sailTrim;
       heelLoad = d.heelLoad;
     } else {
-      const drive = computeDrive(this.controls, this.playerHeading, this.helmWindDir, this.vessel.hasJib, this.vessel.noGoDeg);
+      // Sails are trimmed to the wind they feel (apparent); the course name and
+      // the polar stay relative to the true wind (podręcznik s. 31).
+      const drive = computeDrive(this.controls, this.playerHeading, this.apparentWindDir, this.vessel.hasJib, this.vessel.noGoDeg);
       this.mainThrust = drive.mainThrust;
       this.jibThrust = drive.jibThrust;
       this.mainState = drive.mainState;
       this.jibState = drive.jibState;
-      this.pointOfSail = drive.pointOfSail;
+      this.pointOfSail = classifyPointOfSail(betaOf(this.playerHeading, this.helmWindDir), this.vessel.noGoDeg);
       this.heel = visualHeel(drive, this.playerHeading, this.helmWindDir);
       sailTrim = drive.sailTrim;
       heelLoad = drive.heelLoad;
