@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 import { TerrainField } from '../terrain-field';
 import { TownLayout, houseCorners } from '../town-layout';
+import { Environment } from '../weather-visuals';
+import { setSrgb } from './sky-dome';
 import { TerrainRelief } from './terrain-mesh';
 
-const ROOF_OVERHANG = 0.05;
+/**
+ * 3D houses are drawn smaller than their layout footprint: next to the 3D
+ * yacht (mast ~1.8 units) full-size cottages read as too big. Positions stay
+ * the layout's, so the town plan matches the 2D view.
+ */
+const HOUSE_SCALE = 0.65;
+const ROOF_OVERHANG = 0.035;
+const WINDOW_WIDTH = 0.09;
+const WINDOW_HEIGHT = 0.075;
+const WINDOW_DEPTH = 0.02;
+const WINDOW_DARK = [0.16, 0.19, 0.23] as const;
+const WINDOW_LIT = [1, 0.8, 0.48] as const;
+/** Share of windows that light up at night. */
+const LIT_SHARE = 0.75;
 const WALL_BURY = 0.06; // walls start a little below the lowest corner (no floating on slopes)
 const PLAZA_LIFT = 0.012;
 const PIER_DECK_Y = 0.16;
@@ -15,10 +30,11 @@ const PIER_POST_BOTTOM = -0.85;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 /**
- * Port towns in 3D: every house wall, gable roof, plaza, pier deck and pier
- * post of the whole lake is drawn with one InstancedMesh per part (five draw
- * calls in total), from the deterministic {@link TownLayout}s. Static: built
- * once per map and freed on the next map / destroy. Lit by the scene lights.
+ * Port towns in 3D: every house wall, gable roof, window, plaza, pier deck and
+ * pier post of the whole lake is drawn with one InstancedMesh per part (six
+ * draw calls in total), from the deterministic {@link TownLayout}s. Built once
+ * per map and freed on the next map / destroy. Lit by the scene lights; the
+ * windows light up after dusk ({@link update}).
  */
 export class TownMesh {
   private readonly boxGeo: THREE.BoxGeometry;
@@ -31,6 +47,9 @@ export class TownMesh {
   private readonly plazaMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#cbbf9f'), roughness: 1 });
   private readonly deckMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#8a6a44'), roughness: 0.9 });
   private readonly postMat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#4e3a22'), roughness: 0.9 });
+  /** Unlit material: dark glass by day, warm light after dusk (set per frame). */
+  private readonly windowMat = new THREE.MeshBasicMaterial({ color: 0x2a3340 });
+  private readonly windowColor: [number, number, number] = [0, 0, 0];
   private meshes: THREE.InstancedMesh[] = [];
 
   // Scratch objects for composing instance matrices.
@@ -57,16 +76,24 @@ export class TownMesh {
     if (houses > 0) {
       const walls = new THREE.InstancedMesh(this.wallGeo, this.wallMat, houses);
       const roofs = new THREE.InstancedMesh(this.roofGeo, this.roofMat, houses);
+      const windows = new THREE.InstancedMesh(this.boxGeo, this.windowMat, houses * 2);
       let k = 0;
       for (const town of towns) {
-        for (const h of town.houses) {
+        for (const layoutHouse of town.houses) {
+          const h = {
+            ...layoutHouse,
+            length: layoutHouse.length * HOUSE_SCALE,
+            width: layoutHouse.width * HOUSE_SCALE,
+            wallHeight: layoutHouse.wallHeight * HOUSE_SCALE,
+            roofHeight: layoutHouse.roofHeight * HOUSE_SCALE,
+          };
           // Ground under the footprint: walls reach from just below the lowest
           // corner to the wall height above the highest one.
           const corners = houseCorners(h);
           let lo = Infinity;
           let hi = -Infinity;
           for (let n = 0; n < corners.length; n += 2) {
-            const y = relief.yAt(field, corners[n], corners[n + 1]);
+            const y = relief.yAt(corners[n], corners[n + 1]);
             lo = Math.min(lo, y);
             hi = Math.max(hi, y);
           }
@@ -83,16 +110,30 @@ export class TownMesh {
           );
           roofs.setMatrixAt(k, this.m);
           roofs.setColorAt(k, this.c.set(h.roofColor));
+          // One window on each long wall, a little above mid-height.
+          const nx = -Math.sin(h.angle) * (h.width / 2 + WINDOW_DEPTH * 0.3);
+          const ny = Math.cos(h.angle) * (h.width / 2 + WINDOW_DEPTH * 0.3);
+          for (const side of [1, -1]) {
+            this.m.compose(
+              this.p.set(h.x + nx * side, hi + h.wallHeight * 0.55, h.y + ny * side),
+              this.q,
+              this.s.set(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_DEPTH),
+            );
+            windows.setMatrixAt(k * 2 + (side > 0 ? 0 : 1), this.m);
+            // Not every window is lit: a fixed pattern from the house position.
+            const on = fract(Math.sin(h.x * 12.9898 + h.y * 78.233 + side) * 43758.5453) < LIT_SHARE;
+            windows.setColorAt(k * 2 + (side > 0 ? 0 : 1), this.c.setRGB(on ? 1 : 0.28, on ? 1 : 0.28, on ? 1 : 0.28));
+          }
           k++;
         }
       }
-      this.add(walls, roofs);
+      this.add(walls, roofs, windows);
     }
 
     if (towns.length > 0) {
       const plazas = new THREE.InstancedMesh(this.plazaGeo, this.plazaMat, towns.length);
       towns.forEach((t, i) => {
-        const y = relief.yAt(field, t.plazaX, t.plazaY) + PLAZA_LIFT;
+        const y = relief.yAt(t.plazaX, t.plazaY) + PLAZA_LIFT;
         this.q.identity();
         this.m.compose(this.p.set(t.plazaX, y, t.plazaY), this.q, this.s.set(t.plazaRadius, 1, t.plazaRadius));
         plazas.setMatrixAt(i, this.m);
@@ -153,6 +194,15 @@ export class TownMesh {
     }
   }
 
+  /** Windows: dark glass by day, warm light when the lamps come on. */
+  update(env: Environment): void {
+    const on = env.lampsOn;
+    for (let i = 0; i < 3; i++) {
+      this.windowColor[i] = WINDOW_DARK[i] + (WINDOW_LIT[i] - WINDOW_DARK[i]) * on;
+    }
+    setSrgb(this.windowMat.color, this.windowColor);
+  }
+
   clear(): void {
     for (const mesh of this.meshes) {
       this.scene.remove(mesh);
@@ -173,6 +223,7 @@ export class TownMesh {
     this.plazaMat.dispose();
     this.deckMat.dispose();
     this.postMat.dispose();
+    this.windowMat.dispose();
   }
 
   private add(...meshes: THREE.InstancedMesh[]): void {
@@ -186,6 +237,10 @@ export class TownMesh {
       this.meshes.push(mesh);
     }
   }
+}
+
+function fract(v: number): number {
+  return v - Math.floor(v);
 }
 
 /**

@@ -38,7 +38,7 @@ export class WorldLayer implements SceneModule {
 
   /** Scene Y of the ground at world (x, y), or null without a map. */
   groundY(x: number, y: number): number | null {
-    return this.field && this.relief ? this.relief.yAt(this.field, x, y) : null;
+    return this.field && this.relief ? this.relief.yAt(x, y) : null;
   }
 
   /**
@@ -55,10 +55,10 @@ export class WorldLayer implements SceneModule {
     this.islandsRef = islands;
     this.field = field;
     if (map && field) {
-      this.relief = new TerrainRelief(field.cell);
+      this.relief = new TerrainRelief(field);
       this.terrainMesh.build(field, this.relief);
       this.towns.build(buildTownLayouts(map, field), field, this.relief);
-      this.lighthouses.build(map.landmarks ?? [], field, this.relief);
+      this.lighthouses.build(map.landmarks ?? [], this.relief);
       this.marks.build(map.waterways ?? []);
     } else {
       this.relief = null;
@@ -71,6 +71,7 @@ export class WorldLayer implements SceneModule {
   }
 
   update(frame: FrameContext): void {
+    this.towns.update(frame.env);
     this.lighthouses.update(frame);
     this.marks.update(frame);
   }

@@ -4,28 +4,91 @@ import { TerrainField } from '../terrain-field';
 import { BEACH_TOP, ROCK_RGB, TerrainPalette } from '../terrain-palette';
 
 /**
- * Vertical scale of the terrain: land heights 0..1 become hills a few units
- * tall (taller on bigger lakes, whose islands are bigger), water -1..0 becomes
+ * Vertical shape of the terrain in 3D, built once per map: land heights 0..1
+ * become rolling hills (a lake district, not the Alps — a gentle curve that
+ * keeps lowlands flat, peaks a couple of units tall, a little higher on bigger
+ * lakes) smoothed inland so slopes don't turn into spikes; water -1..0 becomes
  * a seabed that is shallow near the shore. Beaches sit just above the water.
+ * Every 3D placement (houses, lighthouses, camera clearance) samples the same
+ * smoothed grid as the mesh, so nothing floats or sinks.
  */
 export class TerrainRelief {
   readonly peak: number;
   readonly depth = 2.4;
+  /** Scene Y per grid node (row-major, like the field). */
+  private readonly ys: Float32Array;
 
-  constructor(cell: number) {
-    this.peak = Math.max(2.4, Math.min(7, 4 * Math.sqrt(cell / 0.42)));
+  constructor(private readonly field: TerrainField) {
+    this.peak = Math.max(MIN_PEAK, Math.min(MAX_PEAK, PEAK_AT_MEDIUM * Math.sqrt(field.cell / MEDIUM_CELL)));
+    const { cols, rows } = field;
+    let ys = new Float32Array(cols * rows);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        ys[j * cols + i] = this.y(field.node(i, j));
+      }
+    }
+    // Soften the land: binomial blur of the land nodes (water keeps its seabed),
+    // never pushing land below the beach line so the coastline stays put.
+    for (let pass = 0; pass < SMOOTH_PASSES; pass++) {
+      const out = new Float32Array(ys);
+      for (let j = 1; j < rows - 1; j++) {
+        for (let i = 1; i < cols - 1; i++) {
+          const k = j * cols + i;
+          if (field.heights[k] <= 0) {
+            continue;
+          }
+          const sum =
+            4 * ys[k] +
+            2 * (ys[k - 1] + ys[k + 1] + ys[k - cols] + ys[k + cols]) +
+            ys[k - cols - 1] + ys[k - cols + 1] + ys[k + cols - 1] + ys[k + cols + 1];
+          out[k] = Math.max(Math.min(ys[k], BEACH_Y), sum / 16);
+        }
+      }
+      ys = out;
+    }
+    this.ys = ys;
   }
 
-  /** Scene Y of a normalised terrain height. */
+  /** Scene Y of a normalised terrain height (before smoothing). */
   y(h: number): number {
-    return h > 0 ? this.peak * Math.pow(h, 1.35) : -this.depth * Math.pow(-h, 0.7);
+    return h > 0 ? this.peak * Math.pow(h, LAND_CURVE) : -this.depth * Math.pow(-h, 0.7);
   }
 
-  /** Scene Y of the ground at world (x, y). */
-  yAt(field: TerrainField, x: number, y: number): number {
-    return this.y(field.heightAt(x, y));
+  /** Smoothed scene Y of grid node (i, j). */
+  nodeY(i: number, j: number): number {
+    return this.ys[j * this.field.cols + i];
+  }
+
+  /** Scene Y of the ground at world (x, y) — bilinear on the smoothed grid. */
+  yAt(x: number, y: number): number {
+    const { cols, rows, cell } = this.field;
+    const fx = x / cell;
+    const fy = y / cell;
+    if (!(fx >= 0 && fy >= 0 && fx <= cols - 1 && fy <= rows - 1)) {
+      return this.y(-1);
+    }
+    const i = Math.min(fx | 0, cols - 2);
+    const j = Math.min(fy | 0, rows - 2);
+    const tx = fx - i;
+    const ty = fy - j;
+    const ys = this.ys;
+    const k = j * cols + i;
+    const a = ys[k] + (ys[k + 1] - ys[k]) * tx;
+    const b = ys[k + cols] + (ys[k + cols + 1] - ys[k + cols]) * tx;
+    return a + (b - a) * ty;
   }
 }
+
+/** Peak height (scene units) on a MEDIUM lake; scales with √cell (bigger islands). */
+const PEAK_AT_MEDIUM = 2.2;
+const MEDIUM_CELL = 0.42;
+const MIN_PEAK = 1.2;
+const MAX_PEAK = 4.2;
+/** > 1 keeps the lowlands flat and the hills rounded. */
+const LAND_CURVE = 1.5;
+const SMOOTH_PASSES = 2;
+/** Smoothing never lowers land below this (just above the water). */
+const BEACH_Y = 0.03;
 
 // Seabed tints by depth (sRGB, converted to linear). Land colours come from
 // the per-map TerrainPalette shared with the 2D view.
@@ -107,7 +170,7 @@ export class TerrainMesh {
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
         const k = j * cols + i;
-        ys[k] = relief.y(field.node(i, j));
+        ys[k] = relief.nodeY(i, j);
         pos[k * 3] = i * cell;
         pos[k * 3 + 1] = ys[k];
         pos[k * 3 + 2] = j * cell;

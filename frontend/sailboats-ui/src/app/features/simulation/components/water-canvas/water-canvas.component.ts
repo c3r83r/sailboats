@@ -718,13 +718,11 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     const map = this.map;
     if (map) {
       drawWaterways(ctx, map.waterways ?? [], view);
-      drawChannelMarks(ctx, map.waterways ?? [], view);
     }
     drawTowns(ctx, this.towns, view);
     if (map) {
       drawLighthouses(ctx, map.landmarks ?? [], view);
     }
-    this.drawBuoys(ctx, lake, scale);
     // Wind blows over the islands too, so draw the particles on top of them.
     this.drawWindParticles(ctx, lake);
 
@@ -735,7 +733,6 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       for (const boat of this.boats) {
         this.drawBoatBody(ctx, boat, lake, scale);
       }
-      this.drawProjectiles(ctx, lake, scale);
     } else {
       this.drawPlaceholderBoat(ctx, lake, scale);
     }
@@ -749,11 +746,18 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     this.weather2d.drawFogVeil(ctx, view, focus.x, focus.y, env);
     this.weather2d.drawTint(ctx, view, env);
 
-    // 3. Lights and readable UI on top of the tint.
+    // 3. Lights, then everything the player must read or aim at — channel
+    //    marks, health buoys, cannonballs, names — on top of the tint and fog
+    //    so night and storms never hide them.
     this.weather2d.drawWindows(ctx, view, this.towns, env);
     if (map) {
       drawLighthouseLights(ctx, map.landmarks ?? [], view, env.lampsOn);
     }
+    if (map) {
+      drawChannelMarks(ctx, map.waterways ?? [], view);
+    }
+    this.drawBuoys(ctx, lake, scale);
+    this.drawProjectiles(ctx, lake, scale);
     drawPortNames(ctx, this.towns, view);
     for (const boat of this.boats) {
       this.drawBoatOverlay(ctx, boat, lake, scale);

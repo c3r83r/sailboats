@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { Landmark } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
-import { TerrainField } from '../terrain-field';
 import { FrameContext } from './scene-types';
 import { TerrainRelief } from './terrain-mesh';
 
@@ -13,10 +12,12 @@ const GALLERY_Y = TOWER_HEIGHT;
 const LANTERN_Y = TOWER_HEIGHT + 0.16;
 const ROOF_Y = TOWER_HEIGHT + 0.34;
 const BEAM_LENGTH = 9;
-const BEAM_RADIUS = 0.9;
+const BEAM_RADIUS = 1.8; // wide and soft: a narrow cone reads as a hard white line
+const BEAM_FADE_IN = 1.5; // units from the lantern before the beam reaches full strength
 const BEAM_PERIOD = 6; // s per revolution
 const BEAM_TILT = 0.04; // rad, aimed slightly down toward the sea
-const BEAM_OPACITY = 0.16;
+/** Beam strength with the lamps fully on; real beams are invisible by day. */
+const BEAM_OPACITY = 0.28;
 const GLOW_SIZE = 1.3;
 const BAND_RED = new THREE.Color('#c62f2a');
 const BAND_WHITE = new THREE.Color('#f4f4f0');
@@ -29,7 +30,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  * lantern and roof (instanced: one draw call per part for all lighthouses),
  * a soft glow sprite and two opposite light beams sweeping round — additive
  * cones with a fading tip, no real light sources (a SpotLight per tower would
- * be far too expensive). Built once per map; brighter at night.
+ * be far too expensive). Built once per map. Like real lighthouses the beams
+ * only show when the lamps are on (dusk, night, dark storms).
  */
 export class LighthouseLayer {
   private readonly towerGeo: THREE.BufferGeometry;
@@ -92,13 +94,14 @@ export class LighthouseLayer {
 
     // Beam: an open cone with its apex at the lantern pointing along +X,
     // fading out toward the far end (vertex alpha).
-    const beam = new THREE.ConeGeometry(BEAM_RADIUS, BEAM_LENGTH, 18, 1, true);
+    const beam = new THREE.ConeGeometry(BEAM_RADIUS, BEAM_LENGTH, 18, 8, true);
     beam.rotateZ(Math.PI / 2); // apex now at -X
     beam.translate(BEAM_LENGTH / 2, 0, 0); // apex at the origin, base at +X
     const bpos = beam.attributes['position'] as THREE.BufferAttribute;
     const rgba = new Float32Array(bpos.count * 4);
     for (let v = 0; v < bpos.count; v++) {
-      const fade = 1 - Math.min(1, Math.max(0, bpos.getX(v) / BEAM_LENGTH));
+      const x = bpos.getX(v);
+      const fade = Math.pow(1 - Math.min(1, Math.max(0, x / BEAM_LENGTH)), 0.8) * Math.min(1, x / BEAM_FADE_IN);
       rgba[v * 4] = 1;
       rgba[v * 4 + 1] = 1;
       rgba[v * 4 + 2] = 1;
@@ -118,7 +121,7 @@ export class LighthouseLayer {
     });
   }
 
-  build(landmarks: readonly Landmark[], field: TerrainField, relief: TerrainRelief): void {
+  build(landmarks: readonly Landmark[], relief: TerrainRelief): void {
     this.clear();
     const towers = landmarks.filter((l) => l.kind === 'lighthouse');
     if (!towers.length) {
@@ -131,7 +134,7 @@ export class LighthouseLayer {
     const roof = new THREE.InstancedMesh(this.roofGeo, this.roofMat, n);
     this.q.identity();
     towers.forEach((lh, i) => {
-      const base = relief.yAt(field, lh.x, lh.y) - 0.05;
+      const base = relief.yAt(lh.x, lh.y) - 0.05;
       const place = (mesh: THREE.InstancedMesh, y: number) => {
         this.m.compose(this.p.set(lh.x, y, lh.y), this.q, this.s.set(1, 1, 1));
         mesh.setMatrixAt(i, this.m);
@@ -167,9 +170,10 @@ export class LighthouseLayer {
     }
     // Brighter beams, glow and lantern after dusk (and under a dark storm sky).
     const night = frame.env.lampsOn;
-    this.beamMat.opacity = BEAM_OPACITY * (1 + 2.2 * night);
-    this.glowMat.opacity = Math.min(1, 0.75 + 0.25 * night);
-    const glow = GLOW_SIZE * (1 + 1.2 * night);
+    this.beamMat.opacity = BEAM_OPACITY * night;
+    beams.visible = night > 0.03;
+    this.glowMat.opacity = 0.35 + 0.65 * night;
+    const glow = GLOW_SIZE * (0.7 + 1.5 * night);
     for (const s of this.sprites) {
       s.scale.set(glow, glow, 1);
     }

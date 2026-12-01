@@ -293,7 +293,8 @@ export function drawLighthouses(ctx: CanvasRenderingContext2D, landmarks: readon
  */
 export function drawLighthouseLights(ctx: CanvasRenderingContext2D, landmarks: readonly Landmark[], v: WorldView2D, night: number): void {
   const beamLen = Math.min(BEAM_MAX_PX * (1 + 0.5 * night), BEAM_LENGTH * (1 + 0.5 * night) * v.ppu);
-  const beamAlpha = Math.min(0.75, 0.3 * (1 + 1.3 * night));
+  // Faint by day (a real beam is barely visible in sunlight), strong at night.
+  const beamAlpha = 0.1 + 0.55 * Math.max(0, Math.min(1, night));
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const lm of landmarks) {

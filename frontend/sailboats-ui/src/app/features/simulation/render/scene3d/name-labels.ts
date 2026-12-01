@@ -22,6 +22,11 @@ const BAR_MIN_W = 120;
 const STATUS_ROW_H = 30;
 /** World units per canvas CSS pixel (the name row is 0.34 units tall). */
 const WORLD_PER_PX = 0.34 / NAME_ROW_H;
+/** On-screen height range of the name row (CSS px), whatever the distance. */
+const MIN_NAME_PX = 14;
+const MAX_NAME_PX = 28;
+/** Labels closer to the camera than this are hidden (they'd cover the view). */
+const MIN_CAMERA_DISTANCE = 2;
 const NAME_FONT = `600 ${FONT_PX}px "Segoe UI", system-ui, sans-serif`;
 const STATUS_FONT = `700 ${STATUS_FONT_PX}px "Segoe UI", system-ui, sans-serif`;
 
@@ -40,6 +45,11 @@ interface LabelEntry {
   health: number;
   sunk: boolean;
   capsized: boolean;
+  /** Natural world-space size of the sprite (before on-screen clamping). */
+  baseW: number;
+  baseH: number;
+  /** Visible per the boat sync (fog / range), before the camera check. */
+  wanted: boolean;
 }
 
 export class NameLabels {
@@ -57,6 +67,7 @@ export class NameLabels {
     if (!visible) {
       if (entry) {
         entry.sprite.visible = false;
+        entry.wanted = false;
       }
       return;
     }
@@ -81,14 +92,16 @@ export class NameLabels {
         sprite.renderOrder = 6;
         sprite.center.set(0.5, 0); // anchor at the bottom edge
         this.scene.add(sprite);
-        entry = { sprite, text, anchored: info.anchored, health, sunk: info.sunk, capsized: info.capsized };
+        entry = { sprite, text, anchored: info.anchored, health, sunk: info.sunk, capsized: info.capsized, baseW: 1, baseH: 1, wanted: true };
         this.entries.set(boatId, entry);
       }
       const material = entry.sprite.material;
       material.map?.dispose();
       material.map = new THREE.CanvasTexture(drawn.canvas);
       material.needsUpdate = true;
-      entry.sprite.scale.set(drawn.cssW * WORLD_PER_PX, drawn.cssH * WORLD_PER_PX, 1);
+      entry.baseW = drawn.cssW * WORLD_PER_PX;
+      entry.baseH = drawn.cssH * WORLD_PER_PX;
+      entry.sprite.scale.set(entry.baseW, entry.baseH, 1);
       entry.text = text;
       entry.anchored = info.anchored;
       entry.health = health;
@@ -96,8 +109,38 @@ export class NameLabels {
       entry.capsized = info.capsized;
     }
     if (entry) {
+      entry.wanted = true;
       entry.sprite.visible = true;
       entry.sprite.position.set(x, baseY, z);
+    }
+  }
+
+  /**
+   * Keeps every label readable but small on screen: the name row is held
+   * between 14 and 28 px tall whatever the distance (a boat right next to the
+   * camera no longer gets a giant label), and labels closer than 2 units to
+   * the camera are hidden. Call after the camera has moved, before rendering.
+   */
+  fitToCamera(camera: THREE.PerspectiveCamera, viewportHeight: number): void {
+    if (!(viewportHeight > 0)) {
+      return;
+    }
+    const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
+    for (const entry of this.entries.values()) {
+      if (!entry.wanted) {
+        continue;
+      }
+      const d = entry.sprite.position.distanceTo(camera.position);
+      if (d < MIN_CAMERA_DISTANCE) {
+        entry.sprite.visible = false;
+        continue;
+      }
+      entry.sprite.visible = true;
+      // Pixels per world unit at this distance, and the name row's natural size.
+      const pxPerUnit = viewportHeight / (2 * d * tanHalf);
+      const namePx = NAME_ROW_H * WORLD_PER_PX * pxPerUnit;
+      const k = Math.max(MIN_NAME_PX, Math.min(MAX_NAME_PX, namePx)) / namePx;
+      entry.sprite.scale.set(entry.baseW * k, entry.baseH * k, 1);
     }
   }
 
