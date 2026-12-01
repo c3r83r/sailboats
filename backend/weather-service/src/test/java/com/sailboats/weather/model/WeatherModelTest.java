@@ -27,6 +27,19 @@ class WeatherModelTest {
     }
 
     @Test
+    void aModelRebuiltMidLifeStartsWithASettledBarometer() {
+        // weather-service restarted: the lake was created hours ago (real time).
+        for (long seed = 1; seed <= 8; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed));
+            for (int s = 0; s < 120; s++) {
+                model.update(at(600) + s * 1000L); // two real minutes after the restart
+                assertThat(Math.abs(model.latest().state().pressureTrend()))
+                    .as("seed %d after %d s", seed, s).isLessThan(150.0); // the restart sweep was ~450
+            }
+        }
+    }
+
+    @Test
     void timelineIsDeterministicPerSeed() {
         WeatherModel a = new WeatherModel(lake(5));
         WeatherModel b = new WeatherModel(lake(5));

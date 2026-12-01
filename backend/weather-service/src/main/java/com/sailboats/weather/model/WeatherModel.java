@@ -120,6 +120,9 @@ public final class WeatherModel {
         this.lastUpdateMs = lake.createdAtMs();
     }
 
+    /** Game minutes of barometer history needed before a trend is reported. */
+    private static final double TREND_MIN_SPAN = 10;
+
     public LakeWeatherRequest lake() {
         return lake;
     }
@@ -145,6 +148,12 @@ public final class WeatherModel {
 
         // Barometer leads the weather: it already feels the front that is coming.
         double target = timeline.at(gm + PRESSURE_LEAD_MINUTES).pressure();
+        if (firstUpdate) {
+            // A model (re)built mid-life (e.g. after a weather-service restart)
+            // starts settled instead of sweeping from a stale value.
+            pressure = target;
+            waveHeight = equilibriumWave(c);
+        }
         pressure += (target - pressure) * (1 - Math.exp(-dt / 25.0));
         pressureHistory.addLast(new double[] {gm, pressure});
         while (pressureHistory.size() > 2 && pressureHistory.peekFirst()[0] < gm - 60) {
@@ -361,7 +370,7 @@ public final class WeatherModel {
         if (pressureHistory.size() >= 2) {
             double[] first = pressureHistory.peekFirst();
             double span = gm - first[0];
-            if (span > 1) {
+            if (span >= TREND_MIN_SPAN) {
                 trend = (pressure - first[1]) / span * 60;
             }
         }

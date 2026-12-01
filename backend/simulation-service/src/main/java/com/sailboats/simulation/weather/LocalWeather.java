@@ -53,6 +53,8 @@ public final class LocalWeather {
     private double temporal;
     private double advX;
     private double advY;
+    private long lastAdvanceMs = Long.MIN_VALUE;
+    private static final double ADVECTION_WRAP = 100_000;
     private List<CloudCellDto> cells = List.of();
     private long cellsTime;
 
@@ -100,11 +102,14 @@ public final class LocalWeather {
         }
         double t = nowMs / 1000.0;
         temporal = (0.16 * Math.sin(t * 0.37) + 0.11 * Math.sin(t * 0.83 + 1.7) + 0.07 * Math.sin(t * 1.9 + 0.5)) / 0.34;
-        // Squall patches ride the wind: offset the noise lookup downwind over time.
+        // Squall patches ride the wind: the noise lookup is carried downwind by
+        // integrating the current wind (a product with epoch time would jump the
+        // whole pattern whenever the wind changed). Wrapped to stay small.
+        double dt = lastAdvanceMs == Long.MIN_VALUE ? 0 : Math.max(0, Math.min(1.0, (nowMs - lastAdvanceMs) / 1000.0));
+        lastAdvanceMs = nowMs;
         double rad = Math.toRadians(baseDir);
-        double travel = baseKnots * 0.12 * t;
-        advX = Math.cos(rad) * travel;
-        advY = Math.sin(rad) * travel;
+        advX = (advX + Math.cos(rad) * baseKnots * 0.12 * dt) % ADVECTION_WRAP;
+        advY = (advY + Math.sin(rad) * baseKnots * 0.12 * dt) % ADVECTION_WRAP;
         return fresh;
     }
 
