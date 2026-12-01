@@ -175,4 +175,9 @@ Legenda: `[x]` zrobione, `[ ]` do zrobienia, `[~]` częściowo / świadomie odł
 - **Błędy znalezione testem Docker i poprawione:**
   - Caddy nadpisywał `immutable` nagłówkiem `no-cache`, bo `header` bez matchera wykonuje się ostatni; teraz matchery są rozłączne;
   - pierwszy zrzut bazy powstawał przed migracją schematu; teraz pierwsza kopia jest 10 min po starcie.
-- **Nie zweryfikowano:** ręczny test w przeglądarce (wygląd 2D/3D, CSP w realnej przeglądarce, ponowne łączenie widziane przez gracza) oraz certyfikat Let's Encrypt, który da się sprawdzić dopiero na VPS z domeną.
+- **Przeglądarka (headless Edge przez Playwright, przez Caddy):**
+  - rejestracja, gra w 2D i 3D, utworzenie akwenu ze stałą burzą;
+  - zrzuty w `docs/screenshots/`;
+  - znaleziony i naprawiony błąd: 403 na rejestracji i odświeżaniu z przeglądarki, gdy edge nie stoi na porcie 80/443. Spring (`forward-headers-strategy: native`) przyjmował port 80 i uznawał własną domenę za obcą (CORS). Teraz jest `framework`, który uwzględnia `X-Forwarded-Host` z portem. Sprawdzone też, że obca domena dalej dostaje 403, a podrobiony `X-Forwarded-For` nie omija limitu logowań;
+  - panel pogody nie mieścił się w bocznym pasku: poprawione.
+- **Nie zweryfikowano:** test na prawdziwym GPU i telefonie (FPS), ponowne łączenie widziane przez gracza oraz certyfikat Let's Encrypt, który da się sprawdzić dopiero na VPS z domeną.

@@ -3,6 +3,14 @@
 Sailboats to aplikacja fullstack pokazująca symulację żeglugi wieloosobowej w czasie rzeczywistym.
 Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java + Angular).
 
+## Zrzuty ekranu
+
+| Widok 2D: teren, miasteczka, szlaki z bojami IALA, latarnie, prognoza | Widok 3D |
+|---|---|
+| ![Widok 2D](docs/screenshots/game-2d.jpg) | ![Widok 3D](docs/screenshots/game-3d.jpg) |
+| **Nowy akwen: pogoda zmienna lub stała** | **Stała burza: ostrzeżenie, prognoza, refowanie** |
+| ![Tworzenie akwenu](docs/screenshots/create-lake-weather.jpg) | ![Burza 3D](docs/screenshots/storm-3d.jpg) |
+
 ## Stack
 
 - Backend: Java 21, Spring Boot 3.5, Spring WebSocket, Spring Data JPA, Liquibase, Lombok, JJWT
