@@ -47,6 +47,7 @@ import {
 } from './features/simulation/helm/board-helm';
 import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
+import { stepOutboardThrottle } from './features/simulation/helm/outboard-helm';
 import { markCommand, markKeyAction } from './features/simulation/marks/mark-keys';
 import { visibleMarks } from './features/simulation/marks/player-marks';
 import { clamp, deg2rad } from './features/simulation/shared/sim-math';
@@ -156,6 +157,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private playerKiteUp = true;
   private playerCapsized = false;
   playerPlaning = false;
+  // Server: making sternway (outboard or jet ski astern) - the hull moves stern first.
+  playerReversing = false;
   // Board (windsurf / kite) readouts from the latest snapshot, for the deck.
   boardInfo: BoardDeckInfo = { ...EMPTY_BOARD_INFO };
   // A quick Space tap is held this long, so it reaches the server's tick.
@@ -298,12 +301,13 @@ export class AppComponent implements OnInit, OnDestroy {
   /** Wind the helm works with: the local wind at our boat, else the lake wind. */
   /**
    * Direction the apparent wind blows toward: the true wind minus the boat's own
-   * motion (same 0.4 speed scaling as the server's heel model).
+   * motion (same 0.4 speed scaling as the server's heel model; backing up, the
+   * motion is stern first).
    */
   get apparentWindDir(): number {
     const trueDir = this.helmWindDir;
     const w = (this.playerWindKnots ?? this.windStrength) / KNOTS_PER_UNIT;
-    const v = 0.4 * this.playerSpeed;
+    const v = 0.4 * this.playerSpeed * (this.playerReversing ? -1 : 1);
     const ax = w * Math.cos(deg2rad(trueDir)) - v * Math.cos(deg2rad(this.playerHeading));
     const ay = w * Math.sin(deg2rad(trueDir)) - v * Math.sin(deg2rad(this.playerHeading));
     if (Math.hypot(ax, ay) < 1e-3) {
@@ -422,8 +426,14 @@ export class AppComponent implements OnInit, OnDestroy {
         ? 'Flauta — uruchom silnik (P) i dodaj gazu (R).'
         : 'Flauta — opuść silnik (O), uruchom go (P) i dodaj gazu (R).';
     }
-    if (v.engine && this.controls.engineOn && (this.controls.throttle ?? 0) === 0) {
-      return 'Silnik pracuje na luzie — R dodaje gazu.';
+    const lever = this.controls.throttle ?? 0;
+    if (v.engine && this.controls.engineOn && lever < 0 && !this.controls.anchored) {
+      return this.playerReversing
+        ? 'Cofasz: ster działa odwrotnie i słabiej — D kieruje rufę w prawo, A w lewo. R: z powrotem na luz.'
+        : 'Wsteczny: najpierw hamuje, potem łódź powoli się cofa. R: z powrotem na luz.';
+    }
+    if (v.engine && this.controls.engineOn && lever === 0) {
+      return 'Silnik pracuje na luzie — R: naprzód, V: wsteczny.';
     }
     return '';
   }
@@ -539,6 +549,7 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     this.playerCapsized = capsized;
     this.playerPlaning = player.planing ?? false;
+    this.playerReversing = player.reversing === true;
     this.boardInfo = this.boardInfoOf(player);
     this.vesselLockMs = player.vesselLockMs ?? 0;
     const vessel = (player.vessel ?? 'sloop') as VesselClass;
@@ -688,11 +699,10 @@ export class AppComponent implements OnInit, OnDestroy {
             this.recomputeAndDispatch();
           }
           return;
-        case 'r': // throttle up: neutral -> half -> full
-        case 'v': // throttle down
+        case 'r': // lever up: full astern -> half astern -> neutral -> half -> full ahead
+        case 'v': // lever down (from neutral: half astern, then full astern)
           if (!event.repeat) {
-            const step = key === 'r' ? 0.5 : -0.5;
-            this.controls = { ...this.controls, throttle: clamp((this.controls.throttle ?? 0) + step, 0, 1) };
+            this.controls = { ...this.controls, throttle: stepOutboardThrottle(this.controls.throttle, key === 'r') };
             this.recomputeAndDispatch();
           }
           return;

@@ -67,9 +67,12 @@ public record BoatStateDto(
     Double kiteHeading,
     Double kiteSteer,
     Double kiteWindowShift,
-    // Keelboats with an outboard: lowered, running, throttle (0 neutral .. 1 full ahead).
+    // Keelboats with an outboard: lowered, running, throttle (-1 full astern .. 0 neutral .. 1 full ahead).
     Boolean engineDown,
     Boolean engineOn,
-    Double throttle
+    Double throttle,
+    // True only while going astern (outboard, jet ski): the hull moves stern first,
+    // the speed above stays positive (else omitted).
+    Boolean reversing
 ) {
 }

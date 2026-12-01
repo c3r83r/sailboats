@@ -11,7 +11,8 @@ package com.sailboats.simulation.model;
  * {@code kiteSteer} = bar tilt (-1 pull left .. +1 pull right) turning the kite,
  * {@code kiteAuto} = autopilot flies the kite to {@code kitePos} instead.
  * Keelboats with an outboard: {@code engineDown} (lowered into the water),
- * {@code engineOn} (running) and {@code throttle} 0 (neutral) .. 1 (full ahead).
+ * {@code engineOn} (running) and {@code throttle} -1 (full astern) .. 0
+ * (neutral) .. 1 (full ahead).
  * Jet ski: {@code rudder} is the handlebar and {@code throttle} runs from -1
  * (full astern) over 0 (idle) to 1 (full ahead); nothing else applies.
  */

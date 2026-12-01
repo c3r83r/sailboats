@@ -95,7 +95,8 @@ export class OutboardKit {
     tiller.position.set(-0.01 * k, 0.05 * k, 0);
     pivot.add(bracket, cowl, band, leg, plate, gear, prop, tiller);
 
-    // Prop wash on the water astern, exhaust puffs above the cowling.
+    // Prop wash on the water astern (thrown forward under the stern going
+    // astern), exhaust puffs above the cowling.
     const wash = new THREE.Mesh(this.washGeo, this.washMat);
     wash.position.set(m.x - 0.3 * k, 0.012, m.z);
     wash.renderOrder = 3;
@@ -110,6 +111,8 @@ export class OutboardKit {
 export class OutboardMotor {
   private tilt = TILT_UP;
   private wash = 0;
+  /** Where the wash goes: 0 = aft (ahead), 1 = forward under the stern (astern); eased like the wash. */
+  private washForward = 0;
   private spin = 0;
 
   constructor(
@@ -132,25 +135,33 @@ export class OutboardMotor {
     const afloat = !p.sunk && !p.capsized;
     const down = p.engineDown && afloat;
     const running = p.engineOn && down;
-    const throttle = running ? Math.min(1, Math.max(0, p.throttle)) : 0;
+    // The lever: -1 full astern .. 1 full ahead; the throttle is how far it is from neutral.
+    const lever = running && Number.isFinite(p.throttle) ? Math.min(1, Math.max(-1, p.throttle)) : 0;
+    const throttle = Math.abs(lever);
     // Tilt: leg vertical in the water when lowered, swung up aft otherwise.
     const target = down ? 0 : TILT_UP;
     const step = TILT_RATE * p.dt;
     this.tilt = this.tilt < target ? Math.min(target, this.tilt + step) : Math.max(target, this.tilt - step);
     this.pivot.rotation.z = this.tilt;
-    // Prop turns at idle too; wash grows with the throttle.
+    // Prop turns at idle too (the other way astern); wash grows with the throttle.
     if (running) {
-      this.spin = (this.spin + (6 + PROP_SPIN * throttle) * p.dt) % (Math.PI * 2);
+      this.spin = (this.spin + (lever < 0 ? -1 : 1) * (6 + PROP_SPIN * throttle) * p.dt) % (Math.PI * 2);
       this.prop.rotation.x = this.spin;
     }
+    const ease = Math.min(1, WASH_FADE * p.dt);
     const washTarget = running ? 0.25 + 0.75 * throttle : 0;
-    this.wash += (washTarget - this.wash) * Math.min(1, WASH_FADE * p.dt);
+    this.wash += (washTarget - this.wash) * ease;
+    this.washForward += ((lever < 0 ? 1 : 0) - this.washForward) * ease;
     const w = this.wash;
     this.washMesh.visible = w > 0.02;
     if (this.washMesh.visible) {
       const flick = 1 + 0.08 * Math.sin(p.t * 23) + 0.05 * Math.sin(p.t * 37);
-      this.washMesh.scale.set((0.35 + 0.65 * w) * 2.1 * k * flick, 1, (0.35 + 0.65 * w) * 0.9 * k);
-      this.washMesh.position.x = this.mount.x - (0.18 + 0.32 * w) * k;
+      const size = 0.35 + 0.65 * w;
+      // Ahead: a long streak aft of the prop. Astern the prop throws it forward,
+      // under the stern: a rounder boil spreading out along both quarters.
+      const f = this.washForward;
+      this.washMesh.scale.set(size * (2.1 - 0.5 * f) * k * flick, 1, size * (0.9 + 0.5 * f) * k);
+      this.washMesh.position.x = this.mount.x + (-(0.18 + 0.32 * w) * (1 - f) + (0.12 + 0.28 * w) * f) * k;
     }
     // Exhaust: two alternating soft puffs (medium/high only).
     const puffsOn = running && p.richFx;

@@ -593,6 +593,26 @@ describe('keelboat outboard', () => {
     expect(aft(full)).toBeLessThan(aft(idle));
     expect(wash(drawLog('sloop', false, true, 1)).filter((x) => x < -17)).toEqual([]);
   });
+
+  it('going astern throws the prop wash forward along the quarter on the motor side', () => {
+    const ellipses = (log: string[]) => log.filter((c) => c.startsWith('ellipse(')).map((c) => c.slice(8, -1).split(',').map(Number));
+    const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+    for (const vessel of ['sloop', 'schooner', 'omega'] as const) {
+      // The hull draws the same ellipses of its own with the motor stopped: the rest is the wash.
+      const hull = new Set(drawLog(vessel, true, false, 0).filter((c) => c.startsWith('ellipse(')));
+      const wash = (throttle: number) => ellipses(drawLog(vessel, true, true, throttle).filter((c) => !hull.has(c)));
+      const ahead = wash(1);
+      const astern = wash(-1);
+      expect(ahead.length).toBe(6);
+      expect(astern.length).toBe(6);
+      const xs = astern.map((e) => e[0]);
+      // Every bubble forward of where the wash runs ahead, spread up along the hull...
+      expect(Math.min(...xs)).toBeGreaterThan(Math.max(...ahead.map((e) => e[0])));
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(5);
+      // ...and out to the motor's side (starboard, + y).
+      expect(mean(astern.map((e) => e[1]))).toBeGreaterThan(mean(ahead.map((e) => e[1])) + 1);
+    }
+  });
 });
 
 describe('jet ski and windsurf in 2D', () => {
