@@ -45,6 +45,7 @@ import {
   relToDownwind,
   stepBoard,
 } from './features/simulation/helm/board-helm';
+import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
 import { clamp, deg2rad } from './features/simulation/shared/sim-math';
 import { AuthService } from './core/services/auth.service';
@@ -569,7 +570,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.isTextInput(event.target)) {
       return;
     }
-    const key = event.key.toLowerCase();
+    const key = gameKey(event);
     // Arrows/space must never scroll the page during play.
     if (this.started && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
       event.preventDefault();
@@ -668,13 +669,22 @@ export class AppComponent implements OnInit, OnDestroy {
         return;
       case 'k': // toggle the anchor
         event.preventDefault();
-        this.controls = { ...this.controls, anchored: !this.controls.anchored };
-        this.recomputeAndDispatch();
+        // A held key auto-repeats: toggle once per press, not 30 times a second
+        // (that flickered the anchor and flooded the server with messages).
+        if (!event.repeat) {
+          this.controls = { ...this.controls, anchored: !this.controls.anchored };
+          this.recomputeAndDispatch();
+        }
         return;
       case 't': // auto-trim assist
-        this.autoTrim = !this.autoTrim;
+        if (!event.repeat) {
+          this.autoTrim = !this.autoTrim;
+        }
         return;
       case 'm': {
+        if (event.repeat) {
+          return;
+        }
         // Throw the jib across ("na motyla") on a run.
         const wing = toggleJibWing(this.controls, this.playerHeading, this.helmWindDir, this.jibWing);
         if (wing !== null) {
@@ -691,7 +701,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   @HostListener('window:keyup', ['$event'])
   onKeyUp(event: KeyboardEvent): void {
-    const key = event.key.toLowerCase();
+    const key = gameKey(event);
     // Always release held keys (even from a text field) so nothing sticks.
     this.pressed.delete(key);
     if (!this.started) {
@@ -705,6 +715,13 @@ export class AppComponent implements OnInit, OnDestroy {
 
   @HostListener('window:blur')
   onBlur(): void {
+    this.releaseKeys();
+  }
+
+  // Alt-tab, a hidden tab, the window regaining focus: a keyup may never have
+  // arrived, so forget every held key instead of steering on a stuck one.
+  @HostListener('window:focus')
+  releaseKeys(): void {
     this.pressed.clear();
     this.chargingSide = null;
     this.chargeLevel = 0;
@@ -916,6 +933,7 @@ export class AppComponent implements OnInit, OnDestroy {
   // window, so they free their boat/slot; rejoin automatically on return.
   @HostListener('document:visibilitychange')
   onVisibilityChange(): void {
+    this.releaseKeys();
     if (document.hidden) {
       if (this.started && this.awayTimer === null) {
         this.awayTimer = setTimeout(() => this.handleIdleTimeout(), this.AWAY_TIMEOUT_MS);
@@ -1013,6 +1031,11 @@ export class AppComponent implements OnInit, OnDestroy {
     this.started = true;
     this.connectionState = 'connecting';
     this.store.dispatch(SimulationActions.connect({ token }));
+    if (this.ws.isOpen) {
+      // Back from /about or /privacy: the socket stayed open, so no new
+      // "connected" event will come - take it as live now.
+      this.onConnectionStatus('connected');
+    }
     if (resetHelm) {
       // Fresh start: sails down + anchor (on login or return from idle).
       this.resetControls();

@@ -61,7 +61,7 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
     public SimulationWebSocketHandler(ObjectMapper objectMapper,
                                       SimulationEngine simulationEngine,
                                       @Value("${app.ws.max-sessions-per-user:3}") int maxSessionsPerUser,
-                                      @Value("${app.ws.send-stall-timeout-ms:5000}") long sendStallTimeoutMs) {
+                                      @Value("${app.ws.send-stall-timeout-ms:15000}") long sendStallTimeoutMs) {
         this.objectMapper = objectMapper;
         this.simulationEngine = simulationEngine;
         this.maxSessionsPerUser = maxSessionsPerUser;

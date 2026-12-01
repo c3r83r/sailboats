@@ -27,7 +27,12 @@ final class ClientConnection {
     // Lake changes (join/create) rebuild worlds, so they are rate limited hard.
     private static final double LAKE_OP_BURST = 3;
     private static final double LAKE_OPS_PER_SECOND = 1.0 / 3.0;
+    // A client is closed for flooding only when it keeps exceeding the rate:
+    // this many throttled messages within one window. (The count used to run
+    // for the whole session, so a long game with the odd burst - a held key
+    // auto-repeating - eventually got an honest player kicked.)
     private static final int MAX_DROPPED_MESSAGES = 200;
+    private static final long DROP_WINDOW_NANOS = 10_000_000_000L;
 
     final WebSocketSession session;
     final String boatId;
@@ -43,6 +48,7 @@ final class ClientConnection {
     private final jakarta.websocket.RemoteEndpoint.Async async;
     private volatile long sendStartedAt;
     private int droppedMessages;
+    private long dropWindowStart = System.nanoTime();
 
     /** Lake whose (static) islands this client already received; tick thread only. */
     String islandsSentFor;
@@ -100,6 +106,14 @@ final class ClientConnection {
 
     /** Counts a throttled inbound message; closes the session if the client keeps flooding. */
     void recordDroppedMessage() {
+        recordDroppedMessage(System.nanoTime());
+    }
+
+    void recordDroppedMessage(long now) {
+        if (now - dropWindowStart > DROP_WINDOW_NANOS) {
+            dropWindowStart = now;
+            droppedMessages = 0;
+        }
         droppedMessages++;
         if (droppedMessages > MAX_DROPPED_MESSAGES) {
             close(CloseStatus.POLICY_VIOLATION.withReason("Too many messages"));

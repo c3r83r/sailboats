@@ -23,8 +23,9 @@ app:
   ws:
     # Max simultaneous WebSocket connections per account (tabs/devices).
     max-sessions-per-user: ${APP_WS_MAX_SESSIONS_PER_USER:3}
-    # A client whose previous frame is still unsent after this long is dropped.
-    send-stall-timeout-ms: ${APP_WS_SEND_STALL_MS:5000}
+    # A client whose previous frame is still unsent after this long is dropped
+    # (a few seconds of Wi-Fi roaming or a mobile handover must survive).
+    send-stall-timeout-ms: ${APP_WS_SEND_STALL_MS:15000}
     # Server closes sessions that sent nothing for this long (client heartbeats every 1 s).
     idle-timeout-ms: ${APP_WS_IDLE_TIMEOUT_MS:120000}
     max-text-message-bytes: 8192
