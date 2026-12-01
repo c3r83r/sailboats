@@ -99,6 +99,8 @@ export interface RigParams {
   throttle: number;
   /** Night: navigation lights on (0..1, from the environment). */
   lamps: number;
+  /** Where the camera stands seen from the boat: bearing off the bow (rad, + toward starboard / +Z), for the light sectors. */
+  viewBearing: number;
 }
 
 export function createRigParams(): RigParams {
@@ -145,6 +147,7 @@ export function createRigParams(): RigParams {
     engineOn: false,
     throttle: 0,
     lamps: 0,
+    viewBearing: 0,
   };
 }
 
@@ -176,6 +179,8 @@ export class BoatVisual {
   lift = 0;
   jumpPitch = 0;
   driver: VesselDriver | null = null;
+  /** Navigation lights and the anchor ball (boards have none). */
+  lights: VesselDriver | null = null;
   /** Masthead burgee streaming downwind (boards have none). */
   flag: THREE.Object3D | null = null;
   /** A second point the chase camera keeps in frame (the kite), in the boat frame; active while it flies. */
@@ -203,6 +208,8 @@ export class BoatVisual {
   dispose(): void {
     this.driver?.dispose();
     this.driver = null;
+    this.lights?.dispose();
+    this.lights = null;
   }
 }
 

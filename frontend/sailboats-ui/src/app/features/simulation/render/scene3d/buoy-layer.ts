@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Buoy } from '../../../../store/simulation/simulation.models';
+import { HEALTH_BUOY_ORANGE } from '../sim-render-utils';
 import { WaveField } from './wave-field';
 
 /** Matches the 2D buoy footprint (~0.23 world-unit radius) at true boat scale. */
@@ -8,7 +9,8 @@ const BUOY_DRAFT = 0.07; // how deep the buoy floats
 const SPIN_RATE = 0.5; // rad/s — slow spin keeps the "+" readable
 
 /**
- * Green health buoys carrying a white "+" topmark (matching the 2D pickup).
+ * Orange health buoys carrying a white "+" (matching the 2D pickup and the
+ * compass strip). Never green: a green buoy reads as a lateral mark.
  * The model is built once; every buoy is a clone sharing its geometry and
  * materials, so buoys that come and go (a new id each spawn) cost nothing on
  * the GPU and need no per-buoy disposal.
@@ -62,8 +64,14 @@ export class BuoyLayer {
 
   private buildTemplate(): THREE.Group {
     const grp = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1f9d52, roughness: 0.45, metalness: 0.1, emissive: 0x0c5228, emissiveIntensity: 0.5 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, emissive: 0x2a4a38, emissiveIntensity: 0.25 });
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(HEALTH_BUOY_ORANGE),
+      roughness: 0.45,
+      metalness: 0.1,
+      emissive: 0x6a2c06,
+      emissiveIntensity: 0.5,
+    });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, emissive: 0x4a3a2c, emissiveIntensity: 0.25 });
     this.materials.push(bodyMat, whiteMat);
 
     const body = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(0.34, 0.44, 0.78, 14)), bodyMat);

@@ -2,11 +2,28 @@
 // Nothing in here may import three.js: the 2D view uses it too and the 3D view
 // is lazy-loaded.
 
-import { SailControl } from '../../../store/simulation/simulation.models';
+import { SailControl, WaterwayMark } from '../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../helm/helm-model';
 import { clamp, deg2rad, pointOfSailBeta } from '../shared/sim-math';
 
 export type { SailVisualState };
+
+/**
+ * Health buoys (pickups) in 2D, 3D and on the compass strip: orange with a
+ * white cross. Never green, which would read as a lateral mark (handbook p. 65).
+ */
+export const HEALTH_BUOY_ORANGE = '#f07316';
+export const HEALTH_BUOY_LIGHT = '#ffb36b';
+
+/**
+ * Lateral marks follow the Polish inland system (the lakes are inland
+ * waters, handbook pp. 53, 65): seen in the waterway's buoyage direction
+ * (south to north, or east to west), the right-hand boundary — `side`
+ * 'starboard' — carries red cans, the left-hand one ('port') green cones.
+ */
+export function isRedCan(mark: WaterwayMark): boolean {
+  return mark.side === 'starboard';
+}
 
 /** Nominal (un-gusted) wind strength sent by the server. */
 export const NOMINAL_WIND_STRENGTH = 5;

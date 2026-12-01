@@ -44,9 +44,9 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [x] **Dobowy cykl termiki** (s. 130).
 - [x] **Cień wiatrowy skalowany wysokością przeszkody** (kite s. 50: 8–20×H); mierzeja nie zasłania laguny.
 - [x] **Venturi tylko między wysokimi przeszkodami** (kite s. 49).
-- [ ] **Oznakowanie szlaków** (s. 53, 65–68): jeden system i jeden kierunek na szlak; dziś kolory
+- [x] **Oznakowanie szlaków** (s. 53, 65–68): jeden system i jeden kierunek na szlak; dziś kolory
   zamieniają się w połowie trasy.
-- [ ] **Światła jednostek** (s. 81–85): burtowe, rufowe, masztowe, kotwiczne; w dzień kula kotwiczna.
+- [x] **Światła jednostek** (s. 81–85): burtowe, rufowe, masztowe, kotwiczne; w dzień kula kotwiczna.
 
 ## P1: kod (wydajność i rozgrywka)
 
@@ -66,8 +66,10 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
 - [ ] **Dryf boczny** zależny od kursu (s. 34, 101).
 - [ ] **Zwrot przez rufę z luźnym grotem** (s. 47–48).
 - [ ] **Fale hamują zależnie od kursu** (s. 139).
-- [ ] **Boje zdrowia nie mogą być zielone**, bo mylą się ze znakiem bocznym (s. 65); pomarańczowe z krzyżem.
-- [ ] **Charakterystyki latarń** i światła znaków nocą (s. 65–66).
+- [x] **Boje zdrowia nie mogą być zielone**, bo mylą się ze znakiem bocznym (s. 65); pomarańczowe z krzyżem.
+- [x] **Charakterystyki latarń** (s. 66): Fl/Fl(3)/Oc/Fl(4), w dzień nie świecą. Zostaje: rytmiczne światła
+  znaków bocznych nocą, stożek przy żaglach i silniku naraz, światła jednostek w 2D, stare komentarze
+  „+Z = lewa burta” w modelach 3D (w rzeczywistości +Z to prawa burta).
 - [ ] **Drobne:** ~~próg „WYWROTKA!” w HUD dla każdej jednostki osobno~~ (zrobione), ~~martwe stałe w
   `LakeWorld`~~ (zrobione), niemonotoniczne `evaluateSail` (zostaje).
 - [ ] **Testy:** ~~NaN/Inf w nowych polach sterowania dla każdej jednostki~~ i ~~reset stanu przy

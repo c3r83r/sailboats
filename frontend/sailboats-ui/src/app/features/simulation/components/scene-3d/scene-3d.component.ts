@@ -842,6 +842,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.engineOn = !!boat.engineOn;
     p.throttle = clamp01(finiteOr(boat.throttle, 0));
     p.lamps = this.frame.env.lampsOn;
+    // Light sectors: where the camera stands, as a bearing off this boat's bow
+    // (+ toward starboard; last frame's camera, a frame of lag is invisible).
+    const cam = this.chase?.camera.position;
+    const at = visual.group.position;
+    p.viewBearing = cam ? Math.atan2(cam.z - at.z, cam.x - at.x) - headingRad : 0;
     this.boatFactory?.updateRig(visual, p);
   }
 }

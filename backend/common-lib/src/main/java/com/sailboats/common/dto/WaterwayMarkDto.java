@@ -1,8 +1,9 @@
 package com.sailboats.common.dto;
 
 /**
- * IALA region A lateral mark: {@code side} "port" (red, left when heading
- * toward the nearer harbour) or "starboard" (green, right).
+ * Lateral mark of a waterway, Polish inland system: {@code side} is the side of the fairway
+ * seen in the buoyage direction (south to north, or east to west): "starboard" = right-hand
+ * boundary (red can), "port" = left-hand boundary (green cone).
  */
 public record WaterwayMarkDto(double x, double y, String side) {
 }

@@ -225,7 +225,10 @@ export interface Port {
 export interface WaterwayMark {
   x: number;
   y: number;
-  /** IALA region A: 'port' = red (left toward the nearer harbour), 'starboard' = green. */
+  /**
+   * Side of the fairway seen in the buoyage direction (south to north, or east to west), Polish
+   * inland system: 'starboard' = right-hand boundary, red can; 'port' = left-hand, green cone.
+   */
   side: 'port' | 'starboard';
 }
 

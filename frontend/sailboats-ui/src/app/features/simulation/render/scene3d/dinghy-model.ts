@@ -130,7 +130,7 @@ export class OmegaKit implements VesselKit {
     this.hullGlow = res.glowHull(this.hull);
     this.rigTemplate = this.buildStandingRig();
     // A small outboard on the transom bracket, beside the rudder.
-    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.21, z: 0.17, scale: 0.75, light: new THREE.Vector3(MAST_X + 0.03, 1.9, 0) });
+    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.21, z: 0.17, scale: 0.75 });
   }
 
   create(boatId: string, highlighted: boolean): BoatVisual {

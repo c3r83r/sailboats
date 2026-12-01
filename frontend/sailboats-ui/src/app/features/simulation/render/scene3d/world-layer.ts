@@ -59,7 +59,7 @@ export class WorldLayer implements SceneModule {
       this.relief = new TerrainRelief(field);
       this.terrainMesh.build(field, this.relief, map.lagoons ?? []);
       this.towns.build(buildTownLayouts(map, field), field, this.relief);
-      this.lighthouses.build(map.landmarks ?? [], this.relief);
+      this.lighthouses.build(map.landmarks ?? [], this.relief, map.seed);
       this.marks.build(map.waterways ?? []);
     } else {
       this.relief = null;

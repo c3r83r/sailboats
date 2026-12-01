@@ -5,7 +5,7 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 
 ## Zrzuty ekranu
 
-| Widok 2D: teren, miasteczka, szlaki z bojami IALA, latarnie, prognoza | Widok 3D |
+| Widok 2D: teren, miasteczka, oznakowane szlaki, latarnie, prognoza | Widok 3D |
 |---|---|
 | ![Widok 2D](docs/screenshots/game-2d.jpg) | ![Widok 3D](docs/screenshots/game-3d.jpg) |
 | **Nowy akwen: pogoda zmienna lub stała** | **Stała burza: ostrzeżenie, prognoza, refowanie** |
@@ -82,6 +82,7 @@ jedna duża **laguna**: płytka, płaska zatoka za piaszczystą mierzeją z szer
 dużych lagunach z dwoma), z której zawsze da się wypłynąć. Woda sięga tam
 do kolan, więc deski startują w lagunie, a zawodnik zawsze może stanąć. Jachty, szkunery i omegi
 osiadają na mierzei; szlaki wodne i porty omijają laguny.
+Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 ## Stack
 

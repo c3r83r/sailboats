@@ -36,6 +36,7 @@ import {
   drawChannelMarks,
   drawLagoonNames,
   drawLagoonRims,
+  drawLighthouseCharacters,
   drawLighthouseLights,
   drawLighthouses,
   drawPortNames,
@@ -57,6 +58,8 @@ import {
   vesselLayout2D,
 } from '../../render/world2d/vessels-2d';
 import {
+  HEALTH_BUOY_LIGHT,
+  HEALTH_BUOY_ORANGE,
   SailVisualState,
   TELEPORT_SNAP_DIST,
   ThrottledErrorLog,
@@ -903,7 +906,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     //    so night and storms never hide them.
     this.weather2d.drawWindows(ctx, view, this.towns, env);
     if (map) {
-      drawLighthouseLights(ctx, map.landmarks ?? [], view, env.lampsOn);
+      drawLighthouseLights(ctx, map.landmarks ?? [], view, env.lampsOn, map.seed);
     }
     if (map) {
       drawChannelMarks(ctx, map.waterways ?? [], view);
@@ -913,6 +916,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     drawPortNames(ctx, this.towns, view);
     if (map) {
       drawLagoonNames(ctx, map.lagoons ?? NO_LAGOONS, view);
+      drawLighthouseCharacters(ctx, map.landmarks ?? [], view, map.seed);
     }
     for (const boat of this.boats) {
       this.drawBoatOverlay(ctx, boat, lake, scale);
@@ -1243,21 +1247,22 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       const r = Math.max(4, 7 * scale);
       const pulse = 0.55 + 0.25 * (0.5 + 0.5 * Math.sin(this.phase * 2));
 
-      // Glow halo to flag the health pickup.
+      // Glow halo to flag the health pickup. Orange, never green: a green buoy
+      // would read as a lateral (left-hand boundary) mark.
       ctx.beginPath();
       ctx.arc(x, y, r * 2.4, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(64, 224, 132, ${0.16 * pulse})`;
+      ctx.fillStyle = `rgba(255, 150, 50, ${0.16 * pulse})`;
       ctx.fill();
 
       // Buoy body.
       const body = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.2, x, y, r);
-      body.addColorStop(0, '#7bf7a8');
-      body.addColorStop(1, '#1f9d52');
+      body.addColorStop(0, HEALTH_BUOY_LIGHT);
+      body.addColorStop(1, HEALTH_BUOY_ORANGE);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = body;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(8, 40, 22, 0.85)';
+      ctx.strokeStyle = 'rgba(70, 28, 4, 0.85)';
       ctx.lineWidth = Math.max(1, 1.2 * scale);
       ctx.stroke();
 

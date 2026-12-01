@@ -9,7 +9,8 @@ import java.util.PriorityQueue;
 /**
  * Places harbours on sheltered, reachable stretches of coast, links them with
  * waterways (A* through open water, kept clear of the shore), marks narrow
- * passages with IALA lateral buoys and puts lighthouses on nearby capes.
+ * passages with lateral buoys (Polish inland system, see {@link #placeMarks})
+ * and puts lighthouses on nearby capes.
  *
  * <p>Boats are the same size on every lake, so clearances are in absolute world
  * units; spacing and counts scale with the lake size.
@@ -369,7 +370,29 @@ final class HarborPlanner {
         return cur;
     }
 
-    // IALA A lateral marks where the channel is narrow or near a harbour mouth.
+    /**
+     * Buoyage direction of a waterway: +1 if it runs the way its points are listed, -1 if
+     * against them. The lakes are inland waters, so marks follow the Polish inland rules
+     * (handbook pp. 53, 65): the fairway is marked from south to north, or from east to west
+     * when it runs mostly east-west. One direction for the whole waterway, so the colours never
+     * swap sides along the way. Map y grows southward, so north is -y and west is -x.
+     */
+    static int buoyageSign(List<double[]> path) {
+        double[] a = path.get(0);
+        double[] b = path.get(path.size() - 1);
+        double dx = b[0] - a[0];
+        double dy = b[1] - a[1];
+        if (Math.abs(dy) >= Math.abs(dx)) {
+            return dy <= 0 ? 1 : -1;
+        }
+        return dx <= 0 ? 1 : -1;
+    }
+
+    /**
+     * Lateral marks where the channel is narrow or near a harbour mouth, Polish inland system:
+     * seen in the buoyage direction, the right-hand ("starboard") boundary carries red cans and
+     * the left-hand ("port") boundary green cones. (IALA A, used at sea, is the other way round.)
+     */
     private static List<Mark> placeMarks(TerrainGrid grid, List<double[]> path, double scale, int budget) {
         List<Mark> out = new ArrayList<>();
         double spacing = 4 * scale;
@@ -379,6 +402,7 @@ final class HarborPlanner {
         if (total < 1e-6) {
             return out;
         }
+        int sign = buoyageSign(path);
         for (double dist = spacing * 0.5; dist < total && out.size() + 2 <= budget; dist += spacing) {
             double[] pt = pointAt(path, dist);
             double toEnd = Math.min(dist, total - dist);
@@ -386,21 +410,17 @@ final class HarborPlanner {
             if (sdf >= narrow && toEnd >= approach) {
                 continue; // open water: no buoys needed
             }
-            // Direction of buoyage: toward the nearer harbour.
-            double tx = pt[2];
-            double ty = pt[3];
-            if (dist < total / 2) {
-                tx = -tx;
-                ty = -ty;
-            }
+            double tx = pt[2] * sign;
+            double ty = pt[3] * sign;
+            // Right-hand normal of the buoyage direction (y points south): (-ty, tx).
             double half = Math.max(0.5, Math.min(sdf * 0.6, 1.2 * scale));
-            double[] red = {pt[0] + ty * half, pt[1] - tx * half};
-            double[] green = {pt[0] - ty * half, pt[1] + tx * half};
-            if (grid.sdfAt(red[0], red[1]) > 0.3) {
-                out.add(new Mark(round2(red[0]), round2(red[1]), "port"));
+            double[] right = {pt[0] - ty * half, pt[1] + tx * half};
+            double[] left = {pt[0] + ty * half, pt[1] - tx * half};
+            if (grid.sdfAt(right[0], right[1]) > 0.3) {
+                out.add(new Mark(round2(right[0]), round2(right[1]), "starboard"));
             }
-            if (grid.sdfAt(green[0], green[1]) > 0.3) {
-                out.add(new Mark(round2(green[0]), round2(green[1]), "starboard"));
+            if (grid.sdfAt(left[0], left[1]) > 0.3) {
+                out.add(new Mark(round2(left[0]), round2(left[1]), "port"));
             }
         }
         return out;

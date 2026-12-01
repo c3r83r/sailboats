@@ -142,8 +142,8 @@ export class SchoonerKit implements VesselKit {
     this.hull = this.buildHull();
     this.hullGlow = res.glowHull(this.hull);
     this.rigTemplate = this.buildStandingRig();
-    // Outboard on the transom beside the barn-door rudder; steaming light on the foremast.
-    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.5, z: 0.32, scale: 1.25, light: new THREE.Vector3(FORE_X + 0.07, 3.3, 0) });
+    // Outboard on the transom beside the barn-door rudder (the steaming light is in nav-lights.ts).
+    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.5, z: 0.32, scale: 1.25 });
   }
 
   create(boatId: string, highlighted: boolean): BoatVisual {

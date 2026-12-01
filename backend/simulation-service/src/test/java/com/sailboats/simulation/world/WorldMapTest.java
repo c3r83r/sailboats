@@ -9,6 +9,7 @@ import com.sailboats.common.dto.WaterwayDto;
 import com.sailboats.common.dto.WaterwayMarkDto;
 import com.sailboats.simulation.model.LakeSize;
 import java.util.Base64;
+import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,77 @@ class WorldMapTest {
             byte[] heights = Base64.getDecoder().decode(map.dto().grid().heights());
             assertThat(heights).hasSize(map.dto().grid().cols() * map.dto().grid().rows());
         }
+    }
+
+    /**
+     * Polish inland buoyage: one direction per waterway (south to north, or east to west when it
+     * runs mostly east-west), red cans ("starboard") on the right of it, green cones ("port") on
+     * the left - along the whole channel, so the colours never swap sides halfway.
+     */
+    @Test
+    void buoyageRunsOneWayPerWaterwayWithRedToStarboard() {
+        int checked = 0;
+        for (LakeSize size : LakeSize.values()) {
+            for (long seed = 1; seed <= 6; seed++) {
+                WorldMap map = WorldMap.generate(seed * 7919L, size);
+                for (WaterwayDto way : map.dto().waterways()) {
+                    List<PointDto> pts = way.points();
+                    PointDto a = pts.get(0);
+                    PointDto b = pts.get(pts.size() - 1);
+                    double dx = b.x() - a.x();
+                    double dy = b.y() - a.y();
+                    // The rule itself: north is -y, west is -x.
+                    int sign = Math.abs(dy) >= Math.abs(dx) ? (dy <= 0 ? 1 : -1) : (dx <= 0 ? 1 : -1);
+                    double runX = dx * sign;
+                    double runY = dy * sign;
+                    if (Math.abs(runY) >= Math.abs(runX)) {
+                        assertThat(runY).as("%s runs south to north", way.id()).isLessThanOrEqualTo(0);
+                    } else {
+                        assertThat(runX).as("%s runs east to west", way.id()).isLessThanOrEqualTo(0);
+                    }
+                    for (WaterwayMarkDto mark : way.marks()) {
+                        double side = sideOfChannel(pts, mark.x(), mark.y()) * sign;
+                        if (mark.side().equals("starboard")) {
+                            assertThat(side).as("%s red can at (%s, %s) on the right", way.id(), mark.x(), mark.y())
+                                .isPositive();
+                        } else {
+                            assertThat(side).as("%s green cone at (%s, %s) on the left", way.id(), mark.x(), mark.y())
+                                .isNegative();
+                        }
+                        checked++;
+                    }
+                }
+            }
+        }
+        assertThat(checked).as("marks checked").isGreaterThan(20);
+    }
+
+    /**
+     * Which side of the polyline (in its listed order) a point lies on: + right, - left (y points
+     * south, so "right" of a heading (tx, ty) is (-ty, tx)). Uses the nearest segment.
+     */
+    private static double sideOfChannel(List<PointDto> pts, double x, double y) {
+        double best = Double.MAX_VALUE;
+        double side = 0;
+        for (int k = 1; k < pts.size(); k++) {
+            PointDto p = pts.get(k - 1);
+            PointDto q = pts.get(k);
+            double sx = q.x() - p.x();
+            double sy = q.y() - p.y();
+            double len2 = sx * sx + sy * sy;
+            if (len2 < 1e-12) {
+                continue;
+            }
+            double f = Math.max(0, Math.min(1, ((x - p.x()) * sx + (y - p.y()) * sy) / len2));
+            double nx = p.x() + sx * f;
+            double ny = p.y() + sy * f;
+            double d = Math.hypot(x - nx, y - ny);
+            if (d < best) {
+                best = d;
+                side = (x - nx) * -sy + (y - ny) * sx;
+            }
+        }
+        return side;
     }
 
     @Test

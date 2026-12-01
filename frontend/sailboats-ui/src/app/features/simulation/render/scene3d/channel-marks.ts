@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Waterway } from '../../../../store/simulation/simulation.models';
+import { isRedCan } from '../sim-render-utils';
 import { FrameContext } from './scene-types';
 
 const CAN_RADIUS = 0.13;
@@ -14,9 +15,10 @@ const GREEN = '#2a9a4c';
 const EULER = new THREE.Euler();
 
 /**
- * IALA region A lateral marks along the waterways: red cans (port side) and
- * green cones (starboard side), riding and rocking on the waves. Two
- * InstancedMeshes for the whole lake; matrices refreshed every frame.
+ * Lateral marks along the waterways, Polish inland system (see
+ * {@link isRedCan}): red cans on the right-hand boundary, green cones on the
+ * left, riding and rocking on the waves. Two InstancedMeshes for the whole
+ * lake; matrices refreshed every frame.
  */
 export class ChannelMarks {
   private readonly canGeo: THREE.CylinderGeometry;
@@ -54,7 +56,7 @@ export class ChannelMarks {
     this.clear();
     for (const w of waterways) {
       for (const mark of w.marks ?? []) {
-        (mark.side === 'port' ? this.canSpots : this.coneSpots).push(mark.x, mark.y);
+        (isRedCan(mark) ? this.canSpots : this.coneSpots).push(mark.x, mark.y);
       }
     }
     if (this.canSpots.length) {

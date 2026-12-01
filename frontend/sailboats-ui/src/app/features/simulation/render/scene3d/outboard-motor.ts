@@ -11,8 +11,6 @@ export interface OutboardMount {
   z: number;
   /** Motor size relative to the yacht's. */
   scale: number;
-  /** White masthead (steaming) light for when the engine runs at night. */
-  light: THREE.Vector3;
 }
 
 const TILT_UP = -1.2; // rad: leg swung aft and up out of the water
@@ -25,7 +23,8 @@ const LEG = 0.46;
 
 /**
  * Shared parts of a class's outboard: geometry, materials and the small canvas
- * textures for the prop wash, exhaust puff and the masthead light's glow.
+ * textures for the prop wash and the exhaust puff. (The masthead light shown
+ * under engine at night is one of the boat's navigation lights: `nav-lights.ts`.)
  */
 export class OutboardKit {
   private readonly cowlGeo: THREE.BufferGeometry;
@@ -37,14 +36,11 @@ export class OutboardKit {
   private readonly bracketGeo: THREE.BufferGeometry;
   private readonly tillerGeo: THREE.BufferGeometry;
   private readonly washGeo: THREE.BufferGeometry;
-  private readonly lampGeo: THREE.BufferGeometry;
   private readonly cowlMat: THREE.Material;
   private readonly bandMat: THREE.Material;
   private readonly legMat: THREE.Material;
   private readonly washMat: THREE.MeshBasicMaterial;
   private readonly puffMat: THREE.SpriteMaterial;
-  private readonly lampMat: THREE.MeshBasicMaterial;
-  private readonly glowMat: THREE.SpriteMaterial;
 
   constructor(
     res: ModelResources,
@@ -60,7 +56,6 @@ export class OutboardKit {
     this.bracketGeo = res.geo(new THREE.BoxGeometry(0.045 * k, 0.09 * k, 0.07 * k));
     this.tillerGeo = res.geo(new THREE.BoxGeometry(0.15 * k, 0.016 * k, 0.016 * k).translate(0.075 * k, 0, 0));
     this.washGeo = res.geo(new THREE.CircleGeometry(0.5, 20).rotateX(-Math.PI / 2));
-    this.lampGeo = res.geo(new THREE.SphereGeometry(0.028, 8, 6));
     this.cowlMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#2a2f36'), roughness: 0.35, metalness: 0.1 }), 0.9);
     this.bandMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#d94a2b'), roughness: 0.4 }), 0.6);
     this.legMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#9aa3ab'), roughness: 0.4, metalness: 0.4 }), 0.9);
@@ -68,10 +63,6 @@ export class OutboardKit {
       new THREE.MeshBasicMaterial({ color: 0xf4fbff, alphaMap: res.tex(makeWashTexture()), transparent: true, opacity: 0.85, depthWrite: false }),
     );
     this.puffMat = res.mat(new THREE.SpriteMaterial({ map: res.tex(makeSoftDot('rgba(120, 124, 130, 1)')), transparent: true, opacity: 0.28, depthWrite: false }));
-    this.lampMat = res.mat(new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    this.glowMat = res.mat(
-      new THREE.SpriteMaterial({ map: res.tex(makeSoftDot('rgba(255, 250, 235, 1)')), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }),
-    );
   }
 
   /** A boat's motor (add its group to the boat's body). */
@@ -110,18 +101,12 @@ export class OutboardKit {
     wash.renderOrder = 3;
     wash.userData['noShadow'] = true;
     const puffs = [new THREE.Sprite(this.puffMat), new THREE.Sprite(this.puffMat)];
-    // White masthead light, with a soft glow.
-    const lamp = new THREE.Mesh(this.lampGeo, this.lampMat);
-    lamp.position.copy(m.light);
-    lamp.userData['noShadow'] = true;
-    const glow = new THREE.Sprite(this.glowMat);
-    glow.position.copy(m.light);
-    group.add(pivot, wash, ...puffs, lamp, glow);
-    return new OutboardMotor(group, pivot, prop, wash, puffs, lamp, glow, m);
+    group.add(pivot, wash, ...puffs);
+    return new OutboardMotor(group, pivot, prop, wash, puffs, m);
   }
 }
 
-/** One boat's outboard: tilt, prop, wash, exhaust and the masthead light. */
+/** One boat's outboard: tilt, prop, wash and exhaust. */
 export class OutboardMotor {
   private tilt = TILT_UP;
   private wash = 0;
@@ -133,14 +118,10 @@ export class OutboardMotor {
     private readonly prop: THREE.Group,
     private readonly washMesh: THREE.Mesh,
     private readonly puffs: THREE.Sprite[],
-    private readonly lamp: THREE.Mesh,
-    private readonly glow: THREE.Sprite,
     private readonly mount: OutboardMount,
   ) {
     pivot.rotation.z = TILT_UP;
     washMesh.visible = false;
-    lamp.visible = false;
-    glow.visible = false;
     for (const p of puffs) {
       p.visible = false;
     }
@@ -182,13 +163,6 @@ export class OutboardMotor {
         puff.scale.setScalar((0.06 + 0.16 * f) * k * Math.sin(Math.PI * f) * (0.7 + 0.5 * throttle));
       }
     }
-    // Power-driven at night: white masthead light.
-    const lit = p.engineOn && afloat && p.lamps > 0.15;
-    this.lamp.visible = lit;
-    this.glow.visible = lit;
-    if (lit) {
-      this.glow.scale.setScalar(0.55 * Math.min(1, p.lamps * 1.4));
-    }
   }
 }
 
@@ -224,7 +198,7 @@ function makeWashTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-// A soft round dot of one colour (exhaust puff, light glow).
+// A soft round dot of one colour (the exhaust puff).
 function makeSoftDot(color: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;

@@ -6,6 +6,7 @@ import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
 import { OmegaKit } from './dinghy-model';
 import { ModelResources } from './model-resources';
+import { NAV_LIGHT_MOUNTS, NavLightKit } from './nav-lights';
 import { OutboardKit, OutboardMotor } from './outboard-motor';
 import { SprayKit } from './planing-spray';
 import { QualityProfile } from './quality';
@@ -56,6 +57,7 @@ export class BoatModelFactory {
   private readonly shaper = new SailShaper();
   private readonly kits = new Map<VesselClass, VesselKit>();
   private spray: SprayKit | null = null;
+  private navLights: NavLightKit | null = null;
 
   constructor() {
     this.kits.set('sloop', new SloopKit(this.res, this.shaper));
@@ -63,6 +65,16 @@ export class BoatModelFactory {
 
   createBoat(boatId: string, highlighted: boolean, vessel: VesselClass = 'sloop'): BoatVisual {
     const visual = this.kit(vessel).create(boatId, highlighted);
+    // Navigation lights (and the anchor ball) ride in the body, heeling with the hull.
+    const mount = NAV_LIGHT_MOUNTS[vessel];
+    if (mount) {
+      if (!this.navLights) {
+        this.navLights = new NavLightKit(this.res);
+      }
+      const lights = this.navLights.create(mount);
+      visual.body.add(lights.group);
+      visual.lights = lights;
+    }
     // Hull, rig, sails, riders and kites cast shadows (only drawn on medium/high).
     castShadows(visual.group);
     return visual;
@@ -90,9 +102,10 @@ export class BoatModelFactory {
     visual.highlighted = highlighted;
   }
 
-  /** Reshapes the sails / rig / rider / kite of one boat for this frame. */
+  /** Reshapes the sails / rig / rider / kite of one boat and sets its lights for this frame. */
   updateRig(visual: BoatVisual, p: RigParams): void {
     visual.driver?.update(p);
+    visual.lights?.update(p);
   }
 
   /** Per-quality material tuning (environment reflections on medium/high). */
@@ -105,6 +118,7 @@ export class BoatModelFactory {
     this.res.dispose();
     this.spray?.dispose();
     this.spray = null;
+    this.navLights = null; // its materials and textures were registered with `res`
     this.kits.clear();
   }
 
@@ -266,7 +280,7 @@ class SloopKit implements VesselKit {
 
     this.sheetMat = res.mat(new THREE.LineBasicMaterial({ color: 0x2b2317 }));
     // Small outboard on the transom, to port of the centreline.
-    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.3, z: 0.2, scale: 1, light: new THREE.Vector3(MAST_X + 0.05, 3.05, 0) });
+    this.outboard = new OutboardKit(res, { x: X_STERN - 0.02, y: 0.3, z: 0.2, scale: 1 });
   }
 
   create(boatId: string, highlighted: boolean): BoatVisual {

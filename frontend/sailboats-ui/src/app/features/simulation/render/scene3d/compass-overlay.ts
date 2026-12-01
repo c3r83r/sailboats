@@ -1,12 +1,11 @@
 import { BoatState, Buoy } from '../../../../store/simulation/simulation.models';
 import { RAD2DEG } from '../../shared/sim-math';
-import { roundRectPath } from '../sim-render-utils';
+import { HEALTH_BUOY_ORANGE, roundRectPath } from '../sim-render-utils';
 
 const STRIP_HEIGHT = 46; // CSS px
 const BAR_Y = 8;
 const BAR_H = 24;
 const SPAN_DEG = 360; // full circle mapped across the strip (game-style compass)
-const BUOY_COLOR = '#3ee07f';
 const BOAT_COLOR = '#ff5a4d';
 
 export interface CompassViewer {
@@ -16,8 +15,9 @@ export interface CompassViewer {
 }
 
 /**
- * Top compass strip: a 2D overlay canvas marking bearings to other boats (red)
- * and buoys (green) relative to the player's heading (dead ahead = centre).
+ * Top compass strip: a 2D overlay canvas marking bearings to other boats (red
+ * dots) and health buoys (orange with a white cross, as on the water) relative
+ * to the player's heading (dead ahead = centre).
  * Plain 2D canvas, no three.js — it just sits over the WebGL canvas.
  */
 export class CompassOverlay {
@@ -82,7 +82,7 @@ export class CompassOverlay {
       ctx.stroke();
     }
 
-    const plot = (tx: number, ty: number, color: string, r: number) => {
+    const plot = (tx: number, ty: number, color: string, r: number, cross = false) => {
       const dx = tx - viewer.x;
       const dy = ty - viewer.y;
       if (dx === 0 && dy === 0) {
@@ -99,10 +99,20 @@ export class CompassOverlay {
       ctx.arc(x, midY, r, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
+      if (cross) {
+        ctx.beginPath();
+        ctx.moveTo(x, midY - r * 0.6);
+        ctx.lineTo(x, midY + r * 0.6);
+        ctx.moveTo(x - r * 0.6, midY);
+        ctx.lineTo(x + r * 0.6, midY);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     };
 
     for (const buoy of buoys) {
-      plot(buoy.x, buoy.y, BUOY_COLOR, 4);
+      plot(buoy.x, buoy.y, HEALTH_BUOY_ORANGE, 4.5, true);
     }
     for (const boat of boats) {
       if (boat.boatId !== playerBoatId) {

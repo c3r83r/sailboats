@@ -5,6 +5,7 @@ import { VESSEL_ORDER } from '../../vessels/vessel-catalog';
 import { KITE_LINE_LENGTH, kiteOffset } from '../sim-render-utils';
 import { BoatModelFactory, createRigParams } from './boat-model-factory';
 import { BoatVisual, RigParams, vesselWorldLength } from './boat-visual';
+import { NavLights } from './nav-lights';
 import { qualityProfile } from './quality';
 
 function sailing(p: RigParams): RigParams {
@@ -204,7 +205,8 @@ describe('vessel models', () => {
       const colour = (m: THREE.Mesh) => (m.material as THREE.MeshBasicMaterial).color?.getHexString?.();
       const cowl = meshes.find((m) => m.geometry.type === 'SphereGeometry' && colour(m) === '2a2f36')!;
       const wash = meshes.find((m) => colour(m) === 'f4fbff')!;
-      const lamp = meshes.find((m) => m.geometry.type === 'SphereGeometry' && colour(m) === 'ffffff')!;
+      // The steaming light is one of the navigation lights (seen here from ahead: viewBearing 0).
+      const lamp = (visual.lights as NavLights).masthead;
       expect(cowl && wash && lamp).toBeTruthy();
       expect(wash.castShadow).toBe(false);
       const pivot = cowl.parent!;
