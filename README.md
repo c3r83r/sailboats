@@ -54,6 +54,11 @@ z pędnikiem w rękach i może po prostu obrócić deskę i odpłynąć. Żeby w
 (**G**) i idź. Na wzgórza za plażą wejść się nie da. Deski niosą rozpęd: po odpuszczeniu mocy jeszcze
 chwilę suną.
 
+Żagle i latawce są różnorodne: każdy zawodnik (gracz czy miejscowy) ma na stałe własny wzór w palecie
+zbudowanej wokół swojego koloru, np. gradient, dwa kolory, ukośne pasy, chevrony, duży panel, promienie,
+kontrastowy lik przedni (na latawcu krawędź natarcia), kropki albo falę. Wygląda tak samo w 2D i w 3D,
+u każdego gracza.
+
 | Klawisz | Windsurfing | Kitesurfing |
 |---|---|---|
 | **A/D** | pochylenie deski (skręt, w ślizgu dużo mocniejszy) | krawędź deski (skręt) |

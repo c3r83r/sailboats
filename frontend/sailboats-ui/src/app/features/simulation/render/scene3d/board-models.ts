@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { clamp, hashId, smoothingFactor } from '../../shared/sim-math';
+import { BoardDesign, DESIGN_CANVAS, boardDesign, paintDesign, sailCanvasPoint } from '../board-designs';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
 import { loftBoard } from './hull-loft';
 import { ModelResources } from './model-resources';
 import { JumpFx, PlaningSpray, SprayKit, SprayLayout } from './planing-spray';
 import { SailShaper, createSailShape, profile } from './sail-shaper';
 import { BOAT_SCALE } from './scene-types';
-import { VesselKit, identityMaterial } from './vessel-parts';
+import { VesselKit, designMaterial, designTexture, identityMaterial } from './vessel-parts';
 
 export const DEG = Math.PI / 180;
 
@@ -216,6 +217,8 @@ class WindsurfDriver implements VesselDriver {
     readonly jump: JumpFx,
     /** Board + deck decal (carried under the arm when the rider walks). */
     readonly board: THREE.Group,
+    /** The sail's design (its texture is shared with every rider flying the same one). */
+    readonly design: BoardDesign,
   ) {}
 
   update(p: RigParams): void {
@@ -227,16 +230,17 @@ class WindsurfDriver implements VesselDriver {
     this.sailMat.dispose();
     this.decalMat.dispose();
     this.jump.dispose();
+    this.kit.releaseDesign(this.design);
   }
 }
 
 /**
  * Windsurf: a white board with an identity-coloured nose, a free-sail rig on a
- * mast foot (identity-coloured film sail with a clear window, wishbone boom)
- * and a rider hanging under it. A drawing sail is pulled over to WINDWARD (the
- * rider's weight on the boom balances it), further the harder it pulls and
- * furthest on the plane, as in 2D; luffing it flags to leeward, and it lies
- * flat on the water when dropped or capsized.
+ * mast foot (film sail printed with the rider's design, a clear window,
+ * wishbone boom) and a rider hanging under it. A drawing sail is pulled over
+ * to WINDWARD (the rider's weight on the boom balances it), further the harder
+ * it pulls and furthest on the plane, as in 2D; luffing it flags to leeward,
+ * and it lies flat on the water when dropped or capsized.
  */
 export class WindsurfKit implements VesselKit {
   readonly hull: THREE.Group;
@@ -246,7 +250,6 @@ export class WindsurfKit implements VesselKit {
   private readonly tubeGeo: THREE.BufferGeometry[] = [];
   private readonly decalGeo: THREE.BufferGeometry;
   private readonly sparMat: THREE.Material;
-  private readonly sailTex: THREE.Texture;
   private readonly shape = createSailShape();
   private readonly sailUv: Float32Array;
   private readonly qYaw = new THREE.Quaternion();
@@ -284,7 +287,6 @@ export class WindsurfKit implements VesselKit {
       );
       this.tubeGeo.push(res.geo(new THREE.TubeGeometry(curve, 14, 0.014, 5, false)));
     }
-    this.sailTex = res.tex(makeBoardSailTexture());
     this.sailUv = shaper.sailUv(...WS_SAIL_SEGMENTS);
     const hw = (t: number) => profile([[0, 0.1], [0.12, 0.15], [0.42, 0.168], [0.68, 0.152], [0.86, 0.105], [0.96, 0.05], [1, 0.012]], t);
     const rocker = (t: number) => 0.07 * Math.pow(smooth(0.72, 1, t), 2);
@@ -304,10 +306,12 @@ export class WindsurfKit implements VesselKit {
     board.add(hull, new THREE.Mesh(this.decalGeo, decalMat));
     visual.body.add(board);
 
-    const sailMat = this.res.styleOwned(identityMaterial(boatId), 0.45);
-    sailMat.map = this.sailTex;
-    sailMat.roughness = 0.45;
+    // The rider's design: one texture per design, shared by every rider flying it.
+    const design = boardDesign(boatId, 'sail');
+    const sailTex = this.res.sharedTexture(design.key, () => makeSailDesignTexture(design));
+    const sailMat = this.res.styleOwned(designMaterial(sailTex, 0.45), 0.45);
     const sail = this.shaper.makeSailMesh(sailMat, ...WS_SAIL_SEGMENTS);
+    affineSailUv(sail.geometry);
     const rigPivot = new THREE.Group();
     rigPivot.position.set(WS_FOOT_X, WS_DECK, 0);
     rigPivot.add(new THREE.Mesh(this.mastGeo, this.sparMat), sail);
@@ -319,8 +323,13 @@ export class WindsurfKit implements VesselKit {
     const spray = new PlaningSpray(this.sprayKit, WS_SPRAY, (hashId(boatId) % 100) * 0.37);
     const jump = new JumpFx(this.sprayKit, WS_LENGTH * BOAT_SCALE * 1.1);
     visual.group.add(spray.group, jump.group);
-    visual.driver = new WindsurfDriver(this, rigPivot, sail, sailMat, decalMat, rider, spray, jump, board);
+    visual.driver = new WindsurfDriver(this, rigPivot, sail, sailMat, decalMat, rider, spray, jump, board, design);
     return visual;
+  }
+
+  /** A boat no longer flies `design` (its shared texture is freed once nobody does). */
+  releaseDesign(design: BoardDesign): void {
+    this.res.releaseShared(design.key);
   }
 
   update(d: WindsurfDriver, p: RigParams): void {
@@ -551,31 +560,65 @@ export function mergeDecals(a: THREE.BufferGeometry, b: THREE.BufferGeometry): T
   return geo;
 }
 
-// Board sail film (multiplied by the identity colour): luff sleeve, battens,
-// a clear window low in the sail. u = 0 luff .. 1 leech, v = 0 foot .. 1 head.
-function makeBoardSailTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 128, 256);
-    ctx.fillStyle = '#c9d0d6';
-    ctx.fillRect(0, 0, 9, 256); // luff sleeve
-    ctx.fillStyle = '#8ea3b3';
-    ctx.fillRect(18, 256 * 0.62, 56, 256 * 0.24); // clear window
-    ctx.strokeStyle = 'rgba(30, 36, 44, 0.55)';
+/** Clear film window low by the mast, in the sail's shape (X aft along the boom, Y up the mast, luff = 1). */
+const SAIL_WINDOW: readonly (readonly [number, number])[] = [
+  [0.05, 0.17],
+  [0.2, 0.29],
+  [0.15, 0.49],
+  [0.04, 0.41],
+];
+/** Batten heights up the mast (level, as the boom). */
+const SAIL_BATTENS: readonly number[] = [0.38, 0.51, 0.64, 0.77, 0.89];
+
+/**
+ * Board sail film: the rider's design (board-designs) in the sail's own frame
+ * (see affineSailUv), then the film's details over it: the luff sleeve, a
+ * clear window low by the mast and battens running level to the leech. Shared
+ * by every rider flying the design.
+ */
+function makeSailDesignTexture(design: BoardDesign): THREE.CanvasTexture {
+  const { width, height } = DESIGN_CANVAS.sail;
+  return designTexture(width, height, (ctx) => {
+    paintDesign(ctx, design);
+    ctx.fillStyle = 'rgba(22, 28, 36, 0.3)';
+    ctx.fillRect(0, 0, 9, height); // luff sleeve
+    ctx.fillStyle = 'rgba(150, 172, 190, 0.82)';
+    ctx.beginPath();
+    SAIL_WINDOW.forEach(([x, y], i) => {
+      const [px, py] = sailCanvasPoint(x, y);
+      if (i === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(30, 36, 44, 0.5)';
     ctx.lineWidth = 2;
-    for (const v of [0.3, 0.45, 0.6, 0.74, 0.87]) {
-      const y = (1 - v) * 256;
+    for (const y of SAIL_BATTENS) {
+      // Past the leech the texture is never seen.
+      const [x0, y0] = sailCanvasPoint(0.025, y);
+      const [x1, y1] = sailCanvasPoint(0.5, y);
       ctx.beginPath();
-      ctx.moveTo(10, y);
-      ctx.lineTo(128, y - 8);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
     }
+  });
+}
+
+/**
+ * Texture coordinates of a sail plane in the sail's own (affine) frame: the
+ * shaper puts a vertex at tack + v (head - tack) + u (1 - v) (clew - tack),
+ * so (u (1 - v), v) is where it lies along the foot and up the luff. Straight
+ * lines of the design stay straight on the triangle, as in 2D.
+ */
+function affineSailUv(geo: THREE.BufferGeometry): void {
+  const uv = geo.attributes['uv'] as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    const v = uv.getY(i);
+    uv.setXY(i, uv.getX(i) * (1 - v), v);
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.anisotropy = 4;
-  return tex;
+  uv.needsUpdate = true;
 }
