@@ -18,6 +18,7 @@ const selectLakeTotal = createSelector(selectSimulationState, (state) => state.l
 
 export const selectConnected = createSelector(selectSimulationState, (state) => state.connected);
 export const selectBoats = createSelector(selectSimulationState, (state) => state.boats);
+export const selectServerTime = createSelector(selectSimulationState, (state) => state.serverTime);
 export const selectProjectiles = createSelector(selectSimulationState, (state) => state.projectiles);
 export const selectBuoys = createSelector(selectSimulationState, (state) => state.buoys);
 export const selectIslands = createSelector(selectSimulationState, (state) => state.islands);

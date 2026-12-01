@@ -152,6 +152,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 })
 export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() boats: BoatState[] = [];
+  /** Server clock (ms) of the snapshot `boats` came from: drives jitter-free interpolation. */
+  @Input() serverTime = 0;
   @Input() projectiles: Projectile[] = [];
   @Input() buoys: Buoy[] = [];
   @Input() islands: Island[] = [];
@@ -537,7 +539,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.waves.setWind(this.windDirection, this.windStrength);
     this.waves.setSea(this.weather?.waveHeight, this.weather?.wavePeriod);
 
-    this.interp.update(this.boats, dt);
+    this.interp.update(this.boats, dt, this.serverTime);
     const playerPose = this.playerBoatId ? this.interp.get(this.playerBoatId) : undefined;
     frame.focusX = playerPose ? playerPose.x : this.worldWidth / 2;
     frame.focusY = playerPose ? playerPose.y : this.worldHeight / 2;

@@ -13,6 +13,11 @@
 # Usage (see README "Wdrożenie produkcyjne"):
 #   cp .env.example .env   # then edit secrets + domain
 #   ./scripts/deploy.sh
+#
+# App images are named after their ghcr.io packages. CI builds and pushes them
+# on every push to main (tags: commit sha + latest) and the VPS only pulls them;
+# `build:` stays for CI checks and for building on the VPS as a fallback.
+# IMAGE_TAG is set by scripts/deploy.sh; IMAGE_REPO only matters for a fork.
 
 x-logging: &default-logging
   driver: json-file
@@ -46,7 +51,7 @@ services:
       context: ./backend
       args:
         SERVICE: auth-service
-    image: sailboats/auth-service
+    image: ${IMAGE_REPO:-ghcr.io/c3r83r}/sailboats-auth-service:${IMAGE_TAG:-latest}
     container_name: sailboats-auth
     restart: unless-stopped
     environment:
@@ -69,7 +74,7 @@ services:
       context: ./backend
       args:
         SERVICE: simulation-service
-    image: sailboats/simulation-service
+    image: ${IMAGE_REPO:-ghcr.io/c3r83r}/sailboats-simulation-service:${IMAGE_TAG:-latest}
     container_name: sailboats-simulation
     restart: unless-stopped
     environment:
@@ -88,7 +93,7 @@ services:
       context: ./backend
       args:
         SERVICE: weather-service
-    image: sailboats/weather-service
+    image: ${IMAGE_REPO:-ghcr.io/c3r83r}/sailboats-weather-service:${IMAGE_TAG:-latest}
     container_name: sailboats-weather
     restart: unless-stopped
     mem_limit: 384m
@@ -98,7 +103,7 @@ services:
   edge:
     build:
       context: ./frontend/sailboats-ui
-    image: sailboats/edge
+    image: ${IMAGE_REPO:-ghcr.io/c3r83r}/sailboats-edge:${IMAGE_TAG:-latest}
     container_name: sailboats-edge
     restart: unless-stopped
     environment:
