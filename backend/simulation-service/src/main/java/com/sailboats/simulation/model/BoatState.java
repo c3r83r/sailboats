@@ -95,6 +95,8 @@ public class BoatState {
     private boolean walking;
     private boolean ashore;
     private boolean swimming;
+    // Keelboats: which side the wind was on last tick (+1 / -1), to catch a gybe.
+    private int windSide;
     // Kite: since when the wind has been too light to keep it flying (0 = fine).
     private long lowWindSince;
     private double walkInput;

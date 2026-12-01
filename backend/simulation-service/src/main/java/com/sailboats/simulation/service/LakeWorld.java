@@ -121,6 +121,11 @@ public class LakeWorld {
     private static final double BOT_MAX_RUDDER = RUDDER_OPTIMUM_DEG / 60.0;
     // Slowing down happens at this fraction of the speed-up response (momentum).
     private static final double COAST_RESPONSE = 0.35;
+    // Leeway per unit of wind x sail load (units/s), and the crash gybe thresholds
+    // (wind units, sheet/load below which the main counts as let out).
+    private static final double LEEWAY = 0.035;
+    private static final double CRASH_GYBE_WIND = 1.5;
+    private static final double CRASH_GYBE_SHEET = 0.3;
     // Heel: free up to this angle, then the drive falls off as cos^2 of the excess.
     private static final double HEEL_FREE_DEG = 12;
     // Ballasted keelboats: heel saturates toward this limit; past BROACH_HEEL_DEG
@@ -637,7 +642,10 @@ public class LakeWorld {
             double beta = Math.abs(signedDelta(windFrom, boat.getHeading()));
 
             VesselClass vessel = boat.getVessel();
-            double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * waveDrag * vessel.speedScale();
+            // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
+            double into = Math.max(0, Math.cos(Math.toRadians(beta)));
+            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(3.0, weather.waveHeight()) * (0.3 + 1.7 * into);
+            double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * courseDrag * vessel.speedScale();
             // Kites need enough wind to fly; below it the kite drops into the water.
             boolean kiteUp = !vessel.needsKiteWind() || localKnots >= vessel.minWindKnots();
             boat.setKiteUp(vessel.needsKiteWind() && kiteUp);
@@ -719,9 +727,25 @@ public class LakeWorld {
             double nextX = boat.getX() + Math.cos(headingRad) * nextSpeed * DELTA_SECONDS;
             double nextY = boat.getY() + Math.sin(headingRad) * nextSpeed * DELTA_SECONDS;
 
-            double driftFactor = BASE_DRIFT * (1.0 + 2.5 * blow);
-            nextX += Math.cos(windRad) * driftFactor * DELTA_SECONDS;
-            nextY += Math.sin(windRad) * driftFactor * DELTA_SECONDS;
+            // Drift: a boat with drawing sails makes leeway sideways (the heeling
+            // force, podręcznik s. 34, 101); an idle one is blown downwind.
+            double hx = Math.cos(headingRad);
+            double hy = Math.sin(headingRad);
+            double wx = Math.cos(windRad);
+            double wy = Math.sin(windRad);
+            double along = wx * hx + wy * hy;
+            double lx = wx - along * hx;
+            double ly = wy - along * hy;
+            double crossWind = Math.hypot(lx, ly);
+            double load = boat.isBot() ? boat.getSailTrim() : boat.getHeelLoad();
+            double leeway = LEEWAY * windUnits * load * crossWind;
+            double downwind = BASE_DRIFT * (0.3 + 2.5 * blow);
+            if (crossWind > 1e-6) {
+                nextX += lx / crossWind * leeway * DELTA_SECONDS;
+                nextY += ly / crossWind * leeway * DELTA_SECONDS;
+            }
+            nextX += wx * downwind * DELTA_SECONDS;
+            nextY += wy * downwind * DELTA_SECONDS;
 
             if (nextX < 0) {
                 nextX = 0;
@@ -737,6 +761,19 @@ public class LakeWorld {
                 nextY = worldHeight;
                 nextSpeed *= 0.4;
             }
+
+            // Gybing: the boom swings across. With the main let out in a breeze it
+            // slams over (crash gybe) - speed lost and a lurch onto the new side;
+            // the handbook has the main sheeted to the centreline first (s. 47-48).
+            int side = signedDelta(windFrom, nextHeading) >= 0 ? 1 : -1;
+            double offWind = Math.abs(signedDelta(windFrom, nextHeading));
+            if (boat.getWindSide() != 0 && side != boat.getWindSide() && offWind > 140
+                && windUnits > CRASH_GYBE_WIND && boat.getHeelLoad() < CRASH_GYBE_SHEET && !boat.isBot()) {
+                nextSpeed *= 0.6;
+                // Thrown onto the new leeward side (heel sign: wind from the new side).
+                boat.setHeel(-side * Math.min(45, 10 * windUnits));
+            }
+            boat.setWindSide(side);
 
             boat.setHeading(nextHeading);
             boat.setSpeed(nextSpeed);
@@ -1237,6 +1274,7 @@ public class LakeWorld {
         boat.setWalking(false);
         boat.setAshore(false);
         boat.setSwimming(false);
+        boat.setWindSide(0);
         boat.setWalkInput(0);
         boat.setKiteHeading(0);
         boat.setKiteSteer(0);

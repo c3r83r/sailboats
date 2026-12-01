@@ -75,4 +75,29 @@ class StabilityTest {
         assertThat(boat.isCapsized()).isFalse();
         assertThat(boat.getHeelLoad()).isZero();
     }
+
+    @Test
+    void aGybeWithTheMainLetOutInABreezeSlamsTheBoat() {
+        LakeWorld world = new LakeWorld("lake", "Test", LakeSize.LARGE, 7L, 90.0, false);
+        world.addBoat("user-1", "Ala");
+        BoatState boat = world.boatForTest("user-1");
+        boat.setVessel(VesselClass.SLOOP);
+        boat.setAnchored(false);
+        long now = 1_000_000;
+        // Running nearly dead downwind (wind blows toward +y, from 270) with the main eased.
+        boat.setHeading(85);
+        for (int t = 0; t < 120; t++) {
+            boat.setX(3);
+            boat.setY(3);
+            world.updateControls(new ControlInput("user-1", 0, 0.8, 0.1, false));
+            world.tick(now, gale(now));
+            now += 50;
+        }
+        double before = boat.getSpeed();
+        boat.setHeading(95); // across the wind: the boom swings over
+        world.updateControls(new ControlInput("user-1", 0, 0.8, 0.1, false));
+        world.tick(now, gale(now));
+        assertThat(boat.getSpeed()).isLessThan(before * 0.7);
+        assertThat(Math.abs(boat.getHeel())).isGreaterThan(20);
+    }
 }

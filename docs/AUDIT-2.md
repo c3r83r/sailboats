@@ -64,9 +64,9 @@ drukowane. Priorytety: **P0** to błąd psujący grę, **P1** realizm lub rozgry
   Q/E dalej sterują.
 - [x] **Zmiana jednostki:** osobny limiter, bo dziś zużywa limit zmian jeziora; procent kadłuba
   przechodzi na nową jednostkę, bo dziś to darmowe leczenie.
-- [ ] **Dryf boczny** zależny od kursu (s. 34, 101).
-- [ ] **Zwrot przez rufę z luźnym grotem** (s. 47–48).
-- [ ] **Fale hamują zależnie od kursu** (s. 139).
+- [x] **Dryf boczny** zależny od kursu (s. 34, 101).
+- [x] **Zwrot przez rufę z luźnym grotem** (s. 47–48).
+- [x] **Fale hamują zależnie od kursu** (s. 139).
 - [x] **Boje zdrowia nie mogą być zielone**, bo mylą się ze znakiem bocznym (s. 65); pomarańczowe z krzyżem.
 - [x] **Charakterystyki latarń** (s. 66): Fl/Fl(3)/Oc/Fl(4), w dzień nie świecą. Zostaje: rytmiczne światła
   znaków bocznych nocą, stożek przy żaglach i silniku naraz, światła jednostek w 2D, stare komentarze
