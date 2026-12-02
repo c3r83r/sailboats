@@ -100,11 +100,11 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
             }
             connections.put(session.getId(), new ClientConnection(
                 session, boatId, userId, objectMapper.writeValueAsString(boatId), sendStallTimeoutMs));
-            // A reconnect within the grace window resumes the same boat instead of spawning a new one.
+            // A reconnect within the grace window resumes the same boat. Otherwise the
+            // player waits in the lobby: they pick a lake, then a craft, and only
+            // then is their boat launched (joinLake / createLake after chooseVessel).
             cancelPendingRemoval(boatId);
-            if (!simulationEngine.isAssigned(boatId)) {
-                simulationEngine.assignBoat(boatId, name);
-            }
+            simulationEngine.registerPlayer(boatId, name);
         }
     }
 
@@ -181,7 +181,7 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
                     payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
                     payload.kiteSteer(), payload.kiteAuto(), payload.engineDown(), payload.engineOn(),
-                    payload.throttle(), payload.lift(), payload.foresail(), payload.winged()));
+                    payload.throttle(), payload.lift(), payload.foresail(), payload.winged(), payload.switchStance()));
             default -> connection.recordDroppedMessage();
         }
     }
@@ -253,7 +253,17 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 // Always route by the engine's current assignment so every tab of a
                 // player follows a lake change made in any of them.
                 String lakeId = simulationEngine.lakeOf(connection.boatId);
-                SimulationSnapshotDto snapshot = lakeId == null ? null : tick.snapshots().get(lakeId);
+                if (lakeId == null) {
+                    // In the lobby: the lake list (at once, then on every refresh) for the browser.
+                    if (lakes != null || !connection.lobbySent) {
+                        if (connection.offer(lobbyFrame(connection, lakes != null ? lakes : simulationEngine.listLakeSummaries()))) {
+                            connection.lobbySent = true;
+                        }
+                    }
+                    continue;
+                }
+                connection.lobbySent = false;
+                SimulationSnapshotDto snapshot = tick.snapshots().get(lakeId);
                 if (snapshot == null) {
                     continue;
                 }
@@ -294,6 +304,20 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 log.debug("Broadcast to {} failed: {}", connection.session.getId(), ex.toString());
             }
         }
+    }
+
+    /** A player with no boat yet: `lobby` and the lake list, to pick a lake and then a craft. */
+    private String lobbyFrame(ClientConnection connection, List<LakeSummary> lakes) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("lobby", true);
+        envelope.put("yourBoatId", connection.boatId);
+        envelope.put("serverTime", System.currentTimeMillis());
+        envelope.put("windDirection", 0);
+        envelope.put("windStrength", 0);
+        envelope.put("boats", List.of());
+        envelope.put("lakeTotal", lakes.size());
+        envelope.put("lakes", lakes);
+        return toJson(envelope);
     }
 
     // `lakes` is non-null only on the ~1 Hz ticks that refreshed the lake list;
@@ -391,6 +415,6 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
                           boolean shared, Double x, Double y, String id, String season, boolean accept,
-                          double lift, String foresail, boolean winged) {
+                          double lift, String foresail, boolean winged, boolean switchStance) {
     }
 }

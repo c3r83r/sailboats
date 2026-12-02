@@ -90,6 +90,7 @@ import {
   selectWorldMap,
   selectWeather,
   selectSea,
+  selectLobby,
   selectForecast,
   selectLightning,
   selectWeatherReceivedAt,
@@ -188,6 +189,11 @@ export class AppComponent implements OnInit, OnDestroy {
   preferredVessel: VesselClass = loadVessel(VESSEL_KEY, false) ?? 'sloop';
   preferredIceVessel: VesselClass | null = loadVessel(ICE_VESSEL_KEY, true);
   showVesselPicker = false;
+  /** Just in: 'lake' = pick the lake, 'vessel' = then the craft; null once the boat is launched. */
+  onboarding: 'lake' | 'vessel' | null = null;
+  /** The lake chosen in step 1 (joined or created only after step 2) and its season. */
+  private pendingLake: PendingLake | null = null;
+  private pendingSeason: Season = 'summer';
   /** Season of the lake we are on (from the snapshots; summer until one says otherwise). */
   season: Season = 'summer';
   /** The lake whose season we last brought our craft in line with. */
@@ -438,13 +444,20 @@ export class AppComponent implements OnInit, OnDestroy {
     return seasonLabel(lake.season);
   }
 
-  /** The picker offers only the craft of this lake's season (the aircraft in a group of their own). */
+  /**
+   * The picker offers only the craft of this lake's season (the aircraft in a
+   * group of their own); just in, the season of the lake being chosen.
+   */
   get vesselOptions(): VesselSpec[] {
-    return this.vesselsBySeason[this.season].filter((v) => !v.air);
+    return this.vesselsBySeason[this.pickerSeason].filter((v) => !v.air);
   }
 
   get aircraftOptions(): VesselSpec[] {
-    return this.vesselsBySeason[this.season].filter((v) => !!v.air);
+    return this.vesselsBySeason[this.pickerSeason].filter((v) => !!v.air);
+  }
+
+  get pickerSeason(): Season {
+    return this.onboarding === 'vessel' ? this.pendingSeason : this.season;
   }
 
   /** Fixed weathers for a new lake of the chosen season. */
@@ -702,6 +715,19 @@ export class AppComponent implements OnInit, OnDestroy {
       .select(selectSeason)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((season) => (this.season = season));
+
+    // Just in (no boat yet): first the lake, then the craft, and only then is the boat launched.
+    this.store
+      .select(selectLobby)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((lobby) => {
+        if (lobby && this.onboarding === null) {
+          this.onboarding = 'lake';
+          this.pendingLake = null;
+          this.showVesselPicker = false;
+          this.openLakeBrowser();
+        }
+      });
 
     this.wind$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((wind) => {
       this.windDirection = wind.direction;
@@ -995,8 +1021,13 @@ export class AppComponent implements OnInit, OnDestroy {
               : { ...this.controls, main: { ...this.controls.main, sheet: 0 } };
           this.recomputeAndDispatch();
           return;
+        case 'm': // kite: ride switch (toeside, back to the kite) or heelside again; a windsurf has no jib
+          if (board === 'kite' && !event.repeat) {
+            this.controls = { ...this.controls, switchStance: !this.controls.switchStance };
+            this.recomputeAndDispatch();
+          }
+          return;
         case 'k': // no anchor on a board
-        case 'm': // no jib
           return;
       }
     }
@@ -1255,8 +1286,25 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   closeLakeBrowser(): void {
+    if (this.onboarding === 'lake') {
+      return; // just in: a lake has to be chosen first
+    }
     this.showLakeBrowser = false;
     this.showCreatePanel = false;
+  }
+
+  /**
+   * Onboarding step 1 done: the lake is chosen (to join or to create) and its
+   * season decides the craft on offer; step 2 is the picker. Nothing is sent
+   * until a craft is picked.
+   */
+  private pickCraftFor(lake: PendingLake, season: Season): void {
+    this.pendingLake = lake;
+    this.pendingSeason = season;
+    this.onboarding = 'vessel';
+    this.showLakeBrowser = false;
+    this.showCreatePanel = false;
+    this.openVesselPicker();
   }
 
   lakesOf(size: LakeSize): LakeSummary[] {
@@ -1270,6 +1318,10 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   joinLake(lakeId: string): void {
+    if (this.onboarding === 'lake') {
+      this.pickCraftFor({ join: lakeId }, this.lakes.find((l) => l.id === lakeId)?.season ?? 'summer');
+      return;
+    }
     if (lakeId !== this.currentLakeId) {
       this.store.dispatch(SimulationActions.joinLake({ lakeId }));
       this.resetControls();
@@ -1303,16 +1355,19 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   createLake(): void {
-    this.store.dispatch(
-      SimulationActions.createLake({
-        size: this.createSize,
-        bots: this.createBots,
-        windDirection: this.createWind,
-        name: this.createName.trim(),
-        weather: this.createWeatherSettings(),
-        season: this.createSeason,
-      }),
-    );
+    const create = {
+      size: this.createSize,
+      bots: this.createBots,
+      windDirection: this.createWind,
+      name: this.createName.trim(),
+      weather: this.createWeatherSettings(),
+      season: this.createSeason,
+    };
+    if (this.onboarding === 'lake') {
+      this.pickCraftFor({ create }, this.createSeason);
+      return;
+    }
+    this.store.dispatch(SimulationActions.createLake(create));
     this.resetControls();
     this.closeLakeBrowser();
   }
@@ -1384,10 +1439,37 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   closeVesselPicker(): void {
+    if (this.onboarding === 'vessel') {
+      // Back to step 1: a different lake.
+      this.showVesselPicker = false;
+      this.onboarding = 'lake';
+      this.pendingLake = null;
+      this.openLakeBrowser();
+      return;
+    }
     this.showVesselPicker = false;
   }
 
   chooseVessel(vessel: VesselClass): void {
+    if (this.onboarding === 'vessel' && this.pendingLake) {
+      // Step 2 done: the craft first (the server only remembers it), then the
+      // lake - the boat is launched there with that craft.
+      if (VESSELS[vessel]?.ice) {
+        this.preferredIceVessel = vessel;
+        saveVessel(ICE_VESSEL_KEY, vessel);
+      } else {
+        this.preferredVessel = vessel;
+        saveVessel(VESSEL_KEY, vessel);
+      }
+      const lake = this.pendingLake;
+      this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
+      this.store.dispatch('join' in lake ? SimulationActions.joinLake({ lakeId: lake.join }) : SimulationActions.createLake(lake.create));
+      this.resetControls();
+      this.onboarding = null;
+      this.pendingLake = null;
+      this.showVesselPicker = false;
+      return;
+    }
     // One choice per season: an ice craft is remembered for frozen lakes only.
     if (VESSELS[vessel]?.ice) {
       this.preferredIceVessel = vessel;
@@ -1800,8 +1882,12 @@ function boardKey(c: HelmControlState): string {
     // The big headsail set and the wing: the server and the other players see them.
     c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : '-',
     c.winged ? 1 : 0,
+    c.switchStance ? 1 : 0,
   ].join('|');
 }
+
+/** A lake chosen in the lobby: to join, or to create with these settings. */
+type PendingLake = { join: string } | { create: Parameters<typeof SimulationActions.createLake>[0] };
 
 const QUALITY_KEY = 'sailboats.graphicsQuality';
 

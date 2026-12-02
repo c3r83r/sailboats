@@ -403,6 +403,22 @@ describe('vessel models', () => {
     const kiteOf = (visual: BoatVisual) =>
       visual.group.children.find((c) => c !== visual.body && (c as THREE.Group).isGroup && c.children.some((k) => (k as THREE.LineSegments).isLineSegments)) as THREE.Group;
 
+    it('rides heelside on both tacks with uncrossed legs, and switch (toeside) on M', () => {
+      const factory = new BoatModelFactory();
+      const leadsLeft = (windLocal: number, sw: boolean): boolean => {
+        const visual = factory.createBoat(`ks${windLocal}${sw}`, false, 'kite');
+        const p = sailing(createRigParams());
+        Object.assign(p, { windLocal, heelRad: 0, kiteAngle: 40, kiteElevation: 30, switchStance: sw });
+        run(factory, visual, p, 2);
+        return (visual.driver as unknown as { legsSwapped: boolean }).legsSwapped;
+      };
+      const port = leadsLeft(Math.PI / 2, false);
+      // The other tack leads with the other foot, still facing the kite (no crossed legs).
+      expect(leadsLeft(-Math.PI / 2, false)).toBe(!port);
+      // Riding switch the rider turns his back to the kite: the other foot leads on the same tack.
+      expect(leadsLeft(Math.PI / 2, true)).toBe(!port);
+    });
+
     it('puts the kite on the wind-window sphere at the server azimuth / elevation', () => {
       const factory = new BoatModelFactory();
       const visual = factory.createBoat('k1', false, 'kite');

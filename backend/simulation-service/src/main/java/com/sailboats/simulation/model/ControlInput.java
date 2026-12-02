@@ -42,8 +42,18 @@ public record ControlInput(
     double throttle,
     double lift,
     String foresail,
-    boolean winged
+    boolean winged,
+    boolean switchStance
 ) {
+    /** Everything but the kite's switch stance (ridden heelside). */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
+                        double lift, String foresail, boolean winged) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, lift, foresail, winged, false);
+    }
+
     /** Input with the outboard, without the aircraft control or a headsail choice. */
     public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
                         double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,

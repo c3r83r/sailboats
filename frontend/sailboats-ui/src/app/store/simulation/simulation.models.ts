@@ -104,6 +104,8 @@ export interface BoatState {
   foresail?: ForesailKind;
   /** Wing on wing: the jib poled out opposite the main. */
   winged?: boolean;
+  /** Kite: riding switch (toeside). */
+  switchStance?: boolean;
   /**
    * Aircraft only: height above the ground or water below (m), vertical speed
    * (m/s, + = climbing), airspeed along the nose (units/s; x10 = HUD knots, the
@@ -452,6 +454,8 @@ export interface HelmControlState {
   anchored: boolean; // K key: anchor down -> boat held bow-into-wind (keelboats only)
   /** Wing on wing ("na motyla"): the jib poled out on the side opposite the main. */
   winged?: boolean;
+  /** Kite: riding switch (toeside, back to the kite) instead of heelside (M). */
+  switchStance?: boolean;
   /** Windsurf: rig rake -1..1 (+ aft = luff up, - forward = bear away). */
   rake?: number;
   /** Kite: target position across the wind window -1..1 (- = left edge, + = right edge, seen downwind). */
@@ -511,6 +515,8 @@ export interface SimulationSnapshot {
   season?: Season;
   /** The lake's wave systems, about once a second (keep the last ones otherwise; [] = flat water or ice). */
   sea?: WaveSystem[];
+  /** In the lobby: connected, no boat yet - pick a lake, then a craft (only `lakes` comes with it). */
+  lobby?: boolean;
 }
 
 /**
@@ -546,6 +552,8 @@ export interface SimulationState {
   weatherReceivedAt: number;
   /** The lake's waves from the server (null until the first snapshot that carried them). */
   sea: WaveSystem[] | null;
+  /** In the lobby (no boat yet): the latest frame was a lobby frame. */
+  lobby: boolean;
   forecast: Forecast | null;
   /** Strikes from the latest snapshot that carried any (renderers flash new ids). */
   lightning: LightningStrike[];

@@ -208,7 +208,16 @@ public class SimulationEngine {
         }
     }
 
-    /** Place a freshly connected boat on the fullest SMALL lake with room (or a new one). */
+    /**
+     * A player connected: remember their name for when they launch a boat. They
+     * wait in the lobby until they join or create a lake (a resumed boat stays
+     * where it is).
+     */
+    public void registerPlayer(String boatId, String name) {
+        boatNames.put(boatId, sanitizeName(name));
+    }
+
+    /** Place a boat on the fullest SMALL lake with room (or a new one): bots and tests. */
     public String assignBoat(String boatId, String name) {
         synchronized (lock) {
             boatNames.put(boatId, sanitizeName(name));
