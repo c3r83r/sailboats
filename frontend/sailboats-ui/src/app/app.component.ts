@@ -1325,14 +1325,28 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * False while the page has no keyboard focus: the keys go elsewhere (another
+   * window, the address bar, a system prompt such as Windows' sticky keys after
+   * five Shift presses) and the deck says to click the game, instead of the
+   * player thinking the game stopped listening and reloading.
+   */
+  pageFocused = typeof document === 'undefined' || document.hasFocus();
+
   @HostListener('window:blur')
   onBlur(): void {
+    this.pageFocused = false;
+    this.releaseKeys();
+  }
+
+  @HostListener('window:focus')
+  onFocus(): void {
+    this.pageFocused = true;
     this.releaseKeys();
   }
 
   // Alt-tab, a hidden tab, the window regaining focus: a keyup may never have
   // arrived, so forget every held key instead of steering on a stuck one.
-  @HostListener('window:focus')
   releaseKeys(): void {
     this.pressed.clear();
     this.chargingSide = null;
