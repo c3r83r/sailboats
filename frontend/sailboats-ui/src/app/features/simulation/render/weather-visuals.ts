@@ -18,7 +18,7 @@ export const CLEAR_VISIBILITY = 40;
 /** Cloud drift is extrapolated at most this long past the last weather update. */
 const MAX_EXTRAPOLATION_S = 5;
 
-/** Mild default weather (late morning, fair) used before the first update. */
+/** Mild default weather (late morning, fair, no cloud decks) used before the first update. */
 const DEFAULT_WEATHER = {
   timeOfDay: 11,
   cloudCover: 0.3,
@@ -26,7 +26,7 @@ const DEFAULT_WEATHER = {
   fog: 0,
   visibility: CLEAR_VISIBILITY,
   stratus: 0,
-  altostratus: 0.05,
+  altostratus: 0,
 };
 
 // ---- sun -------------------------------------------------------------------------

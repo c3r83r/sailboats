@@ -986,7 +986,7 @@ p {
   border: 1px solid rgba(143, 227, 255, 0.18);
   background: rgba(8, 18, 30, 0.55);
   color: #eaf6ff;
-  cursor: pointer;
+  cursor: default;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
@@ -999,8 +999,40 @@ p {
   border-color: #ffd166;
 }
 
-.vessel-option:disabled {
+.vessel-option.locked {
   opacity: 0.45;
+}
+
+/* A card's launch buttons: in place ("Tutaj") or from the harbour / landing site. */
+.vo-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.vo-go {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(143, 227, 255, 0.35);
+  background: rgba(143, 227, 255, 0.12);
+  color: #eaf6ff;
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.vo-go.primary {
+  border-color: rgba(255, 209, 102, 0.6);
+  background: rgba(255, 209, 102, 0.18);
+}
+
+.vo-go:hover:not(:disabled) {
+  background: rgba(143, 227, 255, 0.24);
+}
+
+.vo-go:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
@@ -1087,7 +1119,7 @@ p {
   border: 1px solid rgba(143, 227, 255, 0.18);
   background: rgba(8, 18, 30, 0.55);
   color: #eaf6ff;
-  cursor: pointer;
+  cursor: default;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
@@ -1102,8 +1134,7 @@ p {
   border-color: #ffd166;
 }
 
-.air-option:disabled,
-.foil-option:disabled {
+.air-option.locked,
+.foil-option.locked {
   opacity: 0.45;
-  cursor: not-allowed;
 }

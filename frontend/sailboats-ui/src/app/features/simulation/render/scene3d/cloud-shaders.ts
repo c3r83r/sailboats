@@ -21,6 +21,8 @@ export interface DeckUniforms {
   /** Share of the sky the deck covers 0..1 and its opacity. */
   uCover: THREE.IUniform<number>;
   uOpacity: THREE.IUniform<number>;
+  /** Share 0..1 of the deck broken into cells: stratocumulus (low) or cirrocumulus (high). */
+  uCells: THREE.IUniform<number>;
   /** Sunlit (thin) and shaded (thick, seen from below) cloud colours. */
   uTopColor: THREE.IUniform<THREE.Color>;
   uBaseColor: THREE.IUniform<THREE.Color>;
@@ -48,7 +50,9 @@ export interface PuffUniforms {
  * A cloud deck (stratus / overcast, altostratus, or cirrus with `cirrus`): a
  * flat layer at its height, cut out of the tiling noise by its cover
  * (thresholded fbm), thick parts dark from below and thin parts bright, a
- * silver lining toward the sun, fading into the horizon haze far away.
+ * silver lining toward the sun, fading into the horizon haze far away. With
+ * `uCells` the pattern turns into billowy cells: stratocumulus rolls low,
+ * fine cirrocumulus ripples high.
  */
 export function createDeckMaterial(noise: THREE.Texture, cirrus: boolean): THREE.ShaderMaterial {
   const uniforms: DeckUniforms = {
@@ -60,6 +64,7 @@ export function createDeckMaterial(noise: THREE.Texture, cirrus: boolean): THREE
     uScud: { value: 0 },
     uCover: { value: 0 },
     uOpacity: { value: 0 },
+    uCells: { value: 0 },
     uTopColor: { value: new THREE.Color(1, 1, 1) },
     uBaseColor: { value: new THREE.Color(0.7, 0.7, 0.7) },
     uHaze: { value: new THREE.Color() },
@@ -155,6 +160,7 @@ const DECK_FRAGMENT = /* glsl */ `
   uniform float uScud;
   uniform float uCover;
   uniform float uOpacity;
+  uniform float uCells;
   uniform vec3 uTopColor;
   uniform vec3 uBaseColor;
   uniform vec3 uHaze;
@@ -173,11 +179,19 @@ const DECK_FRAGMENT = /* glsl */ `
     #ifdef DETAIL
     n = mix(n, texture2D(uNoise, q * vec2(2.3, 3.1) + vec2(0.31, 0.17)).b, 0.3);
     #endif
+    if (uCells > 0.0) {
+      // Cirrocumulus: rows of tiny cells ("baranki").
+      n = mix(n, texture2D(uNoise, q * 3.0 + vec2(0.13, 0.71)).a, uCells);
+    }
     #else
     float n = texture2D(uNoise, q).r;
     #ifdef DETAIL
     n = mix(n, texture2D(uNoise, q * 3.1 + vec2(0.43, 0.29)).g, 0.3);
     #endif
+    if (uCells > 0.0) {
+      // Stratocumulus: the layer breaks into lumpy rolls with gaps between them.
+      n = mix(n, texture2D(uNoise, q * 1.3 + vec2(0.57, 0.11)).a, uCells);
+    }
     if (uScud > 0.0) {
       // A gale: ragged scud racing under the deck.
       n = mix(n, max(n, texture2D(uNoise, local * 1.9 + uScudOffset).g), uScud);

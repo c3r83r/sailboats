@@ -1,5 +1,5 @@
 // Presentation helpers for weather: labels, icons, units. No Angular, no three.js.
-import { Season, WeatherPace, WeatherRegime, WeatherSettings, WeatherState } from '../../../store/simulation/simulation.models';
+import { CloudGenus, Season, WeatherPace, WeatherRegime, WeatherSettings, WeatherState } from '../../../store/simulation/simulation.models';
 import { daysToFullMoon, moonPhaseLabel } from '../render/moon';
 
 /**
@@ -55,6 +55,42 @@ export const WARNING_LABELS: Record<string, string> = {
   hurricane: 'Ostrzeżenie: huragan — zejdź z wody albo zrefuj do minimum',
   fog: 'Mgła — ograniczona widoczność',
 };
+
+/**
+ * What the clouds the server names in the sky tell a sailor (podręcznik
+ * s. 132-139, ABC kite s. 39 and 46).
+ */
+export const CLOUD_LABELS: Record<CloudGenus, string> = {
+  cumulonimbus: 'Cumulonimbus — burza, szkwały',
+  nimbostratus: 'Nimbostratus — ciągłe opady',
+  congestus: 'Cumulusy wypiętrzone — przelotne opady',
+  cirrocumulus: 'Cirrocumulusy — może zbliżać się chłodny front',
+  altostratus: 'Altostratus — ciepły front blisko, wkrótce opady',
+  cirrostratus: 'Cirrostratus (halo) — ciepły front coraz bliżej',
+  cirrus: 'Cirrusy — może zbliżać się ciepły front',
+  stratocumulus: 'Stratocumulusy — bez opadów',
+  stratus: 'Stratus — wilgotne, stabilne powietrze',
+  cumulus: 'Cumulusy — chmury dobrej pogody',
+};
+
+export const CLEAR_SKY_LABEL = 'Bezchmurnie';
+/** The panel names this many clouds at most: the most telling ones, as the server orders them. */
+export const SKY_LABELS_MAX = 2;
+
+/**
+ * The clouds in the sky, named as the server lists them (a clear sky is
+ * {@link CLEAR_SKY_LABEL}); nothing when an older server does not say.
+ */
+export function skyLabels(weather: Pick<WeatherState, 'sky'> | null | undefined, max = SKY_LABELS_MAX): string[] {
+  const sky = weather?.sky;
+  if (!sky) {
+    return [];
+  }
+  if (!sky.length) {
+    return [CLEAR_SKY_LABEL];
+  }
+  return sky.slice(0, max).map((genus) => CLOUD_LABELS[genus] ?? genus);
+}
 
 /**
  * Barometer tendency thresholds in hPa per game hour. The model's fronts sweep

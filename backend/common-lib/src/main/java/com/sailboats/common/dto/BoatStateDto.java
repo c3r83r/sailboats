@@ -131,6 +131,9 @@ public record BoatStateDto(
     // Surfers only: where the swell travels, relative to the board's nose (deg,
     // -180..180, + = to the right; 0 = the wave comes from behind, as it should
     // when paddling for it). Omitted without a swell.
-    Double surfDir
+    Double surfDir,
+    // For a few seconds after a craft change asked for in place: "here" (launched
+    // where the player was) or "harbour" (it did not fit there: launched from port).
+    String vesselNote
 ) {
 }

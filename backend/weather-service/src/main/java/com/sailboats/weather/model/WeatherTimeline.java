@@ -17,9 +17,10 @@ import java.util.Random;
  * (short regimes, more squalls and storms).
  *
  * <p>On top of the regimes: a warm front announces itself with thickening
- * cirrus and then altostratus well before the rain, and in fair weather the
- * thermal part of the wind follows the sun (dynamic weather only; a fixed
- * lake keeps a steady wind).
+ * cirrus and then altostratus well before the rain, a cold front with
+ * cirrocumulus and stratocumulus; fog lifts into a low deck that breaks up; in
+ * fair weather the cumulus and the thermal part of the wind follow the sun
+ * (the wind on dynamic weather only; a fixed lake keeps a steady wind).
  */
 final class WeatherTimeline {
 
@@ -38,25 +39,71 @@ final class WeatherTimeline {
     private static final double HERALD_CIRRUS = 0.8;
     private static final double HERALD_ALTOSTRATUS = 0.6;
 
+    /**
+     * Cold-front precursors (s. 136-137): high cirrocumulus "baranki" from this
+     * many game minutes before a cold front or the showers of unstable air ...
+     */
+    static final double HERALD_CIRROCUMULUS_MINUTES = 60;
+    /** ... and a broken stratocumulus deck, still dry, during the last 30. */
+    static final double HERALD_STRATOCUMULUS_MINUTES = 30;
+    private static final double HERALD_CIRROCUMULUS = 0.35;
+    private static final double HERALD_STRATOCUMULUS = 0.3;
+
+    /** Fog lifts into a low stratus deck this thick that breaks up and is gone in this many game minutes. */
+    static final double FOG_LIFT_DECK = 0.8;
+    static final double FOG_LIFT_MINUTES = 45;
+
+    /** Share of the daytime cloud cover of settled weather left at night, when its cumulus are gone. */
+    static final double NIGHT_CLOUD = 0.15;
+
     /** Diurnal thermal cycle (s. 130): wind relative to the regime's nominal value at the 13-14 h peak. */
     static final double THERMAL_PEAK = 1.15;
 
     record Segment(double start, double end, Regime regime, double windOffset, double strength) {
     }
 
-    /** Blended conditions at one moment of the plan. */
+    /**
+     * Blended conditions at one moment of the plan. The sky: {@code stratus},
+     * {@code altostratus} and {@code cirrus} cover the low, mid and high decks;
+     * {@code stratocumulus} and {@code cirrocumulus} are the parts of the low
+     * and the high deck broken into cells (never more than the deck);
+     * {@code cumulus} is the fair-weather cumulus, a share of the most the
+     * lake holds.
+     */
     record Conditions(Regime regime, double windOffset, double windKnots, double gustiness, double cloudCover,
                       double rain, double storm, double fog, double pressure, double stratus, double altostratus,
-                      double cirrus, double convectiveRain) {
+                      double cirrus, double convectiveRain, double stratocumulus, double cirrocumulus,
+                      double cumulus) {
+
+        /** The same moment under another sky. */
+        Conditions withSky(double cloudCover, double stratus, double altostratus, double cirrus,
+                           double stratocumulus, double cirrocumulus, double cumulus) {
+            return new Conditions(regime, windOffset, windKnots, gustiness, cloudCover, rain, storm, fog, pressure,
+                stratus, altostratus, cirrus, convectiveRain, stratocumulus, cirrocumulus, cumulus);
+        }
+
+        /** A broken deck of stratocumulus (at least {@code cover}) at the low level. */
+        Conditions withStratocumulus(double cover) {
+            return withSky(cloudCover, Math.max(stratus, cover), altostratus, cirrus,
+                Math.max(stratocumulus, cover), cirrocumulus, cumulus);
+        }
     }
 
     /**
      * Winter: cold, stable air - no thunderstorms (a cumulonimbus is a rare
      * guest, so cells keep this share of their storm), and a weak sun barely
-     * stirs a thermal breeze (this share of the summer swing).
+     * stirs a thermal breeze (this share of the summer swing) and grows only a
+     * few flat cumulus (this share of the summer's) ...
      */
     static final double WINTER_STORM_SHARE = 0.03;
     static final double WINTER_THERMAL_SHARE = 0.3;
+    static final double WINTER_CUMULUS_SHARE = 0.3;
+    /**
+     * ... while fair or breezy weather often keeps a grey stratocumulus deck
+     * under the inversion of the cold, humid air. A calm high stays clear and
+     * frosty.
+     */
+    static final double WINTER_STRATOCUMULUS = 0.35;
 
     private final Random rng;
     private final double startHour;
@@ -143,31 +190,45 @@ final class WeatherTimeline {
         return blend >= 1 ? now : lerp(local(segments.get(idx - 1), idx - 1, minutes), now, blend);
     }
 
-    /** A segment's own conditions at {@code minutes}: precursors of the next front and the time of day. */
+    /**
+     * A segment's own conditions at {@code minutes}: the season, the time of
+     * day, fog lifting from before and the precursors of the next front.
+     */
     private Conditions local(Segment s, int idx, double minutes) {
         Conditions c = of(s);
         if (winter) {
             c = wintry(c);
         }
+        double hour = hourAt(minutes);
+        c = sunlit(c, hour);
+        if (idx > 0) {
+            c = lifting(c, segments.get(idx - 1), s, minutes);
+        }
         if (idx + 1 < segments.size()) {
             c = heralded(c, segments.get(idx + 1), minutes);
         }
+        c = covered(c);
         if ("fixed".equals(pace)) {
             return c;
         }
         double cloud = Math.max(c.cloudCover(), c.altostratus());
-        double thermal = diurnal(c.regime(), hourAt(minutes), cloud);
+        double thermal = diurnal(c.regime(), hour, cloud);
         if (winter) {
             thermal = 1 + (thermal - 1) * WINTER_THERMAL_SHARE;
         }
         return withWind(c, c.windKnots() * thermal);
     }
 
-    /** Winter air: practically no cumulonimbus (snow showers come from smaller convective cells). */
+    /**
+     * Winter air: practically no cumulonimbus (snow showers come from smaller
+     * convective cells), few cumulus, and stratocumulus in fair weather.
+     */
     private static Conditions wintry(Conditions c) {
-        return new Conditions(c.regime(), c.windOffset(), c.windKnots(), c.gustiness(), c.cloudCover(), c.rain(),
-            c.storm() * WINTER_STORM_SHARE, c.fog(), c.pressure(), c.stratus(), c.altostratus(), c.cirrus(),
-            c.convectiveRain());
+        Conditions w = new Conditions(c.regime(), c.windOffset(), c.windKnots(), c.gustiness(), c.cloudCover(),
+            c.rain(), c.storm() * WINTER_STORM_SHARE, c.fog(), c.pressure(), c.stratus(), c.altostratus(),
+            c.cirrus(), c.convectiveRain(), c.stratocumulus(), c.cirrocumulus(), c.cumulus() * WINTER_CUMULUS_SHARE);
+        boolean grey = c.regime() == Regime.FAIR || c.regime() == Regime.BREEZY;
+        return grey ? w.withStratocumulus(WINTER_STRATOCUMULUS) : w;
     }
 
     boolean winter() {
@@ -175,24 +236,95 @@ final class WeatherTimeline {
     }
 
     /**
+     * Fair-weather cumulus are the sun's work (podręcznik s. 132-133): they
+     * grow out of the warm air rising from the ground by day only, so settled
+     * weather has none at night and its cloud cover is nearly gone with them.
+     * Showers and storms keep their clouds day and night.
+     */
+    private static Conditions sunlit(Conditions c, double hour) {
+        if (!c.regime().settled()) {
+            return c;
+        }
+        double day = convection(hour);
+        return c.withSky(c.cloudCover() * (NIGHT_CLOUD + (1 - NIGHT_CLOUD) * day), c.stratus(), c.altostratus(),
+            c.cirrus(), c.stratocumulus(), c.cirrocumulus(), c.cumulus() * day);
+    }
+
+    /**
+     * Strength 0..1 of the fair-weather convection at {@code hour}: none at
+     * night, cumulus from about 9 h, a peak at 14-15 h, gone by 20 h.
+     */
+    static double convection(double hour) {
+        return Math.max(0, Math.sin(Math.PI * (hour - 9) / 11));
+    }
+
+    /**
+     * Fog does not just vanish: when it clears, a low stratus deck of
+     * {@link #FOG_LIFT_DECK} hangs on, lifts and breaks up into stratocumulus,
+     * and is gone {@link #FOG_LIFT_MINUTES} into the next regime.
+     */
+    private static Conditions lifting(Conditions c, Segment prev, Segment s, double minutes) {
+        if (prev.regime() != Regime.FOG || s.regime() == Regime.FOG) {
+            return c;
+        }
+        double t = (minutes - s.start()) / FOG_LIFT_MINUTES;
+        if (t >= 1) {
+            return c;
+        }
+        double deck = FOG_LIFT_DECK * (1 - smooth(t));
+        double cells = deck * smooth(t * 1.6);
+        return c.withSky(c.cloudCover(), Math.max(c.stratus(), deck), c.altostratus(), c.cirrus(),
+            Math.max(c.stratocumulus(), cells), c.cirrocumulus(), c.cumulus());
+    }
+
+    /**
      * Ahead of a warm front the sky thickens long before the rain: cirrus into
      * cirrostratus from {@link #HERALD_CIRRUS_MINUTES}, then altostratus from
-     * {@link #HERALD_ALTOSTRATUS_MINUTES}. A sailor who reads the sky sees it coming.
+     * {@link #HERALD_ALTOSTRATUS_MINUTES}. A cold front, and the showers of
+     * unstable air, send cirrocumulus ahead from
+     * {@link #HERALD_CIRROCUMULUS_MINUTES} and stratocumulus from
+     * {@link #HERALD_STRATOCUMULUS_MINUTES} (podręcznik s. 135-137). A sailor
+     * who reads the sky sees it coming.
      */
     private static Conditions heralded(Conditions c, Segment next, double minutes) {
-        if (!next.regime().warmFront() || c.regime().warmFront()) {
-            return c;
-        }
         double lead = next.start() - minutes; // goes negative while the front blends in
-        if (lead >= HERALD_CIRRUS_MINUTES) {
+        Regime coming = next.regime();
+        if (coming.warmFront() && !c.regime().warmFront()) {
+            if (lead >= HERALD_CIRRUS_MINUTES) {
+                return c;
+            }
+            double ci = smooth((HERALD_CIRRUS_MINUTES - lead) / (HERALD_CIRRUS_MINUTES - HERALD_ALTOSTRATUS_MINUTES));
+            double as = smooth((HERALD_ALTOSTRATUS_MINUTES - lead) / HERALD_ALTOSTRATUS_MINUTES);
+            double cirrus = Math.max(c.cirrus(), mix(c.cirrus(), HERALD_CIRRUS, ci));
+            double altostratus = Math.max(c.altostratus(), mix(c.altostratus(), HERALD_ALTOSTRATUS, as));
+            return c.withSky(c.cloudCover(), c.stratus(), altostratus, cirrus, c.stratocumulus(), c.cirrocumulus(),
+                c.cumulus());
+        }
+        if ((coming.coldFront() || coming.showery()) && c.regime().settled()) {
+            if (lead >= HERALD_CIRROCUMULUS_MINUTES) {
+                return c;
+            }
+            double cc = HERALD_CIRROCUMULUS * smooth((HERALD_CIRROCUMULUS_MINUTES - lead)
+                / (HERALD_CIRROCUMULUS_MINUTES - HERALD_STRATOCUMULUS_MINUTES));
+            double sc = HERALD_STRATOCUMULUS * smooth((HERALD_STRATOCUMULUS_MINUTES - lead)
+                / HERALD_STRATOCUMULUS_MINUTES);
+            return c.withSky(c.cloudCover(), c.stratus(), c.altostratus(), Math.max(c.cirrus(), cc),
+                c.stratocumulus(), Math.max(c.cirrocumulus(), cc), c.cumulus()).withStratocumulus(sc);
+        }
+        return c;
+    }
+
+    /**
+     * The total cloud cover is at least what the decks cover (a veil of
+     * cirrus counts for half: the sun still shines through it).
+     */
+    private static Conditions covered(Conditions c) {
+        double decks = Math.max(c.stratus(), Math.max(0.9 * c.altostratus(), 0.5 * c.cirrus()));
+        if (decks <= c.cloudCover()) {
             return c;
         }
-        double ci = smooth((HERALD_CIRRUS_MINUTES - lead) / (HERALD_CIRRUS_MINUTES - HERALD_ALTOSTRATUS_MINUTES));
-        double as = smooth((HERALD_ALTOSTRATUS_MINUTES - lead) / HERALD_ALTOSTRATUS_MINUTES);
-        double cirrus = Math.max(c.cirrus(), mix(c.cirrus(), HERALD_CIRRUS, ci));
-        double altostratus = Math.max(c.altostratus(), mix(c.altostratus(), HERALD_ALTOSTRATUS, as));
-        return new Conditions(c.regime(), c.windOffset(), c.windKnots(), c.gustiness(), c.cloudCover(), c.rain(),
-            c.storm(), c.fog(), c.pressure(), c.stratus(), altostratus, cirrus, c.convectiveRain());
+        return c.withSky(decks, c.stratus(), c.altostratus(), c.cirrus(), c.stratocumulus(), c.cirrocumulus(),
+            c.cumulus());
     }
 
     /**
@@ -283,12 +415,13 @@ final class WeatherTimeline {
     private static Conditions of(Segment s) {
         Regime r = s.regime();
         return new Conditions(r, s.windOffset(), r.windKnots * s.strength(), r.gustiness, r.cloudCover, r.rain,
-            r.storm, r.fog, r.pressure, r.stratus, r.altostratus, r.cirrus, r.rain * r.convective);
+            r.storm, r.fog, r.pressure, r.stratus, r.altostratus, r.cirrus, r.rain * r.convective, 0, 0, r.cumulus);
     }
 
     private static Conditions withWind(Conditions c, double knots) {
         return new Conditions(c.regime(), c.windOffset(), knots, c.gustiness(), c.cloudCover(), c.rain(), c.storm(),
-            c.fog(), c.pressure(), c.stratus(), c.altostratus(), c.cirrus(), c.convectiveRain());
+            c.fog(), c.pressure(), c.stratus(), c.altostratus(), c.cirrus(), c.convectiveRain(), c.stratocumulus(),
+            c.cirrocumulus(), c.cumulus());
     }
 
     private static Conditions lerp(Conditions a, Conditions b, double t) {
@@ -298,7 +431,8 @@ final class WeatherTimeline {
             mix(a.cloudCover(), b.cloudCover(), t), mix(a.rain(), b.rain(), t), mix(a.storm(), b.storm(), t),
             mix(a.fog(), b.fog(), t), mix(a.pressure(), b.pressure(), t), mix(a.stratus(), b.stratus(), t),
             mix(a.altostratus(), b.altostratus(), t), mix(a.cirrus(), b.cirrus(), t),
-            mix(a.convectiveRain(), b.convectiveRain(), t));
+            mix(a.convectiveRain(), b.convectiveRain(), t), mix(a.stratocumulus(), b.stratocumulus(), t),
+            mix(a.cirrocumulus(), b.cirrocumulus(), t), mix(a.cumulus(), b.cumulus(), t));
     }
 
     private static double mix(double a, double b, double t) {

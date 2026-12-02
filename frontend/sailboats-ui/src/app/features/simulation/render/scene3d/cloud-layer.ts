@@ -105,7 +105,10 @@ interface Deck {
  *   out of a tiling noise texture by the layer cover, shaded from below and
  *   lit by the sun, fading into the horizon haze, fixed in the world and
  *   drifting with the wind aloft (cirrus is skipped on low quality). They look
- *   right overhead, so the camera can look up.
+ *   right overhead, so the camera can look up. The share of the low / high
+ *   deck the server reports as stratocumulus / cirrocumulus breaks into cells.
+ *   A deck the server does not send is not drawn: settled weather has a
+ *   clear sky.
  */
 export class CloudLayer implements SceneModule {
   private readonly puffGeo = new THREE.PlaneGeometry(1, 1);
@@ -231,11 +234,15 @@ export class CloudLayer implements SceneModule {
     this.scudY += Math.sin(surface) * speed * (1 + SCUD_SPEED * scud) * dt;
     const fogAmount = smoothstep(0.1, 0.8, env.fog);
     const storm = this.mood.storm;
+    // Exactly the decks the server sends (none when it sends none), plus a gale's scud.
+    const layers = w?.layers;
     const covers = [
-      Math.max(w?.layers?.stratus ?? 0, SCUD_COVER * scud * (w ? 1 : 0)),
-      w?.layers?.altostratus ?? 0,
-      frame.quality === 'low' ? 0 : (w?.layers?.cirrus ?? 0),
+      Math.max(layers?.stratus ?? 0, SCUD_COVER * scud * (w ? 1 : 0)),
+      layers?.altostratus ?? 0,
+      frame.quality === 'low' ? 0 : (layers?.cirrus ?? 0),
     ];
+    // The parts of the low and the high deck broken into cells: stratocumulus, cirrocumulus.
+    const cellular = [layers?.stratocumulus ?? 0, 0, layers?.cirrocumulus ?? 0];
     const cam = frame.camera.position;
     this.decks.forEach((deck, i) => {
       const { spec, mesh, u } = deck;
@@ -249,6 +256,7 @@ export class CloudLayer implements SceneModule {
       const low = i === 0;
       mesh.position.set(cam.x, spec.height * scale * (low ? 1 - SCUD_DROP * scud : 1), cam.z);
       u.uCover.value = cover;
+      u.uCells.value = Math.max(0, Math.min(1, cellular[i] / cover));
       u.uOpacity.value = opacity;
       u.uScud.value = low ? scud : 0;
       u.uTopColor.value.copy(this.shade).lerp(this.light, spec.top);

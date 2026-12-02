@@ -142,6 +142,8 @@ export interface BoatState {
   surfPump?: number;
   /** Surfers: where the swell travels relative to the board's nose (deg, + = right; 0 = from behind). */
   surfDir?: number;
+  /** A few seconds after a craft change asked for in place: 'here' (done) or 'harbour' (did not fit: from port). */
+  vesselNote?: 'here' | 'harbour';
   /**
    * Foiling craft only: up on the foil (omitted when not), the hull's / board's
    * height above the water (m, omitted at 0), the splash-down that just ended a
@@ -286,6 +288,33 @@ export interface CloudCell {
   life: number;
 }
 
+/** Clouds the server names in the sky (`WeatherState.sky`): genera, and congestus (towering cumulus). */
+export type CloudGenus =
+  | 'cumulonimbus'
+  | 'nimbostratus'
+  | 'congestus'
+  | 'cirrocumulus'
+  | 'altostratus'
+  | 'cirrostratus'
+  | 'cirrus'
+  | 'stratocumulus'
+  | 'stratus'
+  | 'cumulus';
+
+/**
+ * Cover 0..1 of the layered decks: low (`stratus`: stratus, stratocumulus or
+ * nimbostratus), mid (`altostratus`), high (`cirrus`, a thick veil of it is
+ * cirrostratus). `stratocumulus` / `cirrocumulus` are the parts of the low /
+ * high deck broken into cells (missing from an older server: smooth decks).
+ */
+export interface CloudLayers {
+  stratus: number;
+  altostratus: number;
+  cirrus: number;
+  stratocumulus?: number;
+  cirrocumulus?: number;
+}
+
 export interface WeatherState {
   gameMinutes: number;
   timeOfDay: number;
@@ -303,11 +332,13 @@ export interface WeatherState {
   visibility: number;
   waveHeight: number;
   wavePeriod: number;
-  layers: { stratus: number; altostratus: number; cirrus: number };
+  layers: CloudLayers;
   clouds: CloudCell[];
   warnings: ('thunderstorm' | 'gale' | 'hurricane' | 'fog')[];
   /** What `rain` (precipitation 0..1) falls as: rain, or snow on a winter lake. Missing = rain. */
   precipitation?: 'rain' | 'snow';
+  /** The clouds seen from the lake, the most telling first; empty = a clear sky. Missing from an older server. */
+  sky?: CloudGenus[];
 }
 
 export interface ForecastEntry {
