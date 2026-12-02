@@ -140,6 +140,9 @@ export class SimulationWsService {
       engineDown: c.engineDown ?? false,
       engineOn: c.engineOn ?? false,
       throttle: c.throttle ?? 0,
+      // The headsail set (null = the working jib) and wing on wing, for the drive cap and the others' view.
+      foresail: c.jib?.kind && c.jib.kind !== 'jib' ? c.jib.kind : null,
+      winged: c.winged ?? false,
     });
   }
 

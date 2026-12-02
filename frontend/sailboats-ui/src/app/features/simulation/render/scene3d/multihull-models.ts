@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { ForesailKind } from '../../../../store/simulation/simulation.models';
 import { RAD2DEG, clamp01, hashId } from '../../shared/sim-math';
 import { VESSELS, hullFlying } from '../../vessels/vessel-catalog';
 import { LEG, Rider, RiderKit } from './board-models';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
+import { foresailMaterial, nylonMaterials, shapeForesail } from './foresail-shape';
 import { LoftedHull, deckGeometry, gunwaleCurve, loftHull, makeHullPaintTexture } from './hull-loft';
 import { ModelResources } from './model-resources';
 import { makeLampTexture } from './nav-lights';
@@ -158,6 +160,8 @@ class MultihullRig {
   private readonly bagMat: THREE.Material;
   private readonly mainMat: THREE.Material;
   private readonly jibMat: THREE.Material;
+  /** Nylon of the code zero and the gennaker. */
+  private readonly nylon: Partial<Record<ForesailKind, THREE.Material>>;
   private readonly sheetMat: THREE.Material;
   private readonly standing: THREE.Group;
   private readonly mainUv: Float32Array;
@@ -189,6 +193,7 @@ class MultihullRig {
     this.bagMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#1d2a44'), roughness: 0.85 }), 0.3);
     this.mainMat = res.mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, map: res.tex(makeSailTexture(mainStyle)) }), 0.35);
     this.jibMat = res.mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, map: res.tex(makeSailTexture(jibStyle)) }), 0.35);
+    this.nylon = nylonMaterials((m) => res.mat(m, 0.35));
     this.sheetMat = res.mat(new THREE.LineBasicMaterial({ color: 0x23272d }));
     const wireMat = res.mat(new THREE.LineBasicMaterial({ color: 0x1a1d22, transparent: true, opacity: 0.55 }));
     this.standing = new THREE.Group();
@@ -268,14 +273,18 @@ class MultihullRig {
       const set = 0.1 + 0.9 * rolled;
       const head = this.vHead.copy(t).lerp(plan.jibHead, set);
       const clew = this.vClew.copy(t).lerp(full, set);
+      // A bigger headsail: cut from the jib's triangle, hoisted to the masthead.
+      const tack = this.vTack.copy(t);
+      const cut = shapeForesail(p.foresail, tack, head, clew, plan.mastFoot + (plan.mastTop - plan.mastFoot) * set, p.jibSide);
+      r.jib.material = foresailMaterial(p.foresail, this.nylon, this.jibMat);
       const power = rolled * (0.4 + 0.6 * p.jibSheet);
       shape.leewardSign = p.jibSide;
-      shape.belly = p.jibLuff ? 0.05 * plan.jibBelly / 0.3 : plan.jibBelly * power * p.camberScale;
+      shape.belly = p.jibLuff ? 0.05 * plan.jibBelly / 0.3 : plan.jibBelly * power * p.camberScale * cut;
       shape.flutter = p.jibLuff ? 0.12 * p.gust * plan.jibBelly / 0.3 : 0.02;
       shape.phase = p.t + 1.7;
       shape.twist = 0.2;
       shape.roach = 0;
-      this.shaper.shapeTriangle(r.jib, this.jibUv, t, head, clew, shape);
+      this.shaper.shapeTriangle(r.jib, this.jibUv, tack, head, clew, shape);
       setLine(r.jibSheet, clew, this.vLead.set(plan.fairlead.x, plan.fairlead.y, p.jibSide * plan.fairlead.z));
     }
   }

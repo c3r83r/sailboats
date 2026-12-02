@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { ForesailKind } from '../../../../store/simulation/simulation.models';
 import { clamp01 } from '../../shared/sim-math';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
+import { foresailMaterial, nylonMaterials, shapeForesail } from './foresail-shape';
 import { deckGeometry, gunwaleCurve, loftHull, makeHullPaintTexture } from './hull-loft';
 import { ModelResources } from './model-resources';
 import { OutboardKit, OutboardMotor } from './outboard-motor';
@@ -28,6 +30,8 @@ const GAFF_RISE = 0.62; // rad above horizontal with the sail set
 const GAFF_TWIST = 0.12; // rad the gaff sags off further than the boom
 const BOWSPRIT_END = new THREE.Vector3(3.02, 0.8, 0);
 const JIB_HEAD = new THREE.Vector3(FORE_X + 0.02, 3.62, 0);
+/** The code zero and the spinnaker go up to the fore topmast, this far above the jib's head. */
+const FORE_TOPMAST_RISE = 0.55;
 const JIB_FOOT = 1.05;
 const JIB_CLEW_Y = 1.02;
 const MAIN_TOP_Y = 4.92;
@@ -94,6 +98,8 @@ export class SchoonerKit implements VesselKit {
   private readonly sparGeo: THREE.BufferGeometry;
   private readonly sparMat: THREE.Material;
   private readonly sailMat: THREE.Material;
+  /** Nylon of the code zero and the spinnaker. */
+  private readonly nylon: Partial<Record<ForesailKind, THREE.Material>>;
   private readonly wireMat: THREE.Material;
   private readonly sheetMat: THREE.Material;
   private readonly flagGeo: THREE.BufferGeometry;
@@ -126,6 +132,7 @@ export class SchoonerKit implements VesselKit {
       new THREE.MeshStandardMaterial({ color: new THREE.Color('#ffffff'), roughness: 0.95, side: THREE.DoubleSide, map: res.tex(makeSailTexture(CANVAS)) }),
       0.3,
     );
+    this.nylon = nylonMaterials((m) => res.mat(m));
     this.wireMat = res.mat(new THREE.LineBasicMaterial({ color: 0x1a140a, transparent: true, opacity: 0.55 }));
     this.sheetMat = res.mat(new THREE.LineBasicMaterial({ color: 0x3b2f1e }));
     const sparGeo = new THREE.CylinderGeometry(0.036, 0.036, 1, 6);
@@ -200,13 +207,17 @@ export class SchoonerKit implements VesselKit {
       const set = 0.1 + 0.9 * rolled;
       const head = this.vHead.copy(BOWSPRIT_END).lerp(JIB_HEAD, set);
       const clew = this.vClew.copy(BOWSPRIT_END).lerp(fullClew, set);
+      // A bigger headsail: cut from the jib's triangle, hoisted to the fore topmast.
+      const tack = this.vTack.copy(BOWSPRIT_END);
+      const cut = shapeForesail(p.foresail, tack, head, clew, (JIB_HEAD.y + FORE_TOPMAST_RISE) * set, p.jibSide);
+      d.jib.material = foresailMaterial(p.foresail, this.nylon, this.sailMat);
       const jibPower = rolled * (0.4 + 0.6 * p.jibSheet);
       shape.leewardSign = p.jibSide;
-      shape.belly = p.jibLuff ? 0.07 : 0.55 * jibPower * p.camberScale;
+      shape.belly = p.jibLuff ? 0.07 : 0.55 * jibPower * p.camberScale * cut;
       shape.flutter = p.jibLuff ? 0.2 * p.gust : 0.03;
       shape.phase = p.t + 1.7;
       shape.twist = 0.26;
-      this.shaper.shapeTriangle(d.jib, this.jibUv, BOWSPRIT_END, head, clew, shape);
+      this.shaper.shapeTriangle(d.jib, this.jibUv, tack, head, clew, shape);
       setLine(d.jibSheet, clew, this.vFairlead.set(JIB_FAIRLEAD.x, JIB_FAIRLEAD.y, p.jibSide * JIB_FAIRLEAD.z));
     }
     d.furl.visible = !p.sparsHidden;

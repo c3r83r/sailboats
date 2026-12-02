@@ -15,6 +15,8 @@ package com.sailboats.simulation.model;
  * (neutral) .. 1 (full ahead).
  * Jet ski: {@code rudder} is the handlebar and {@code throttle} runs from -1
  * (full astern) over 0 (idle) to 1 (full ahead); nothing else applies.
+ * Keelboats and big multihulls: {@code foresail} = the headsail set (Foresail
+ * id, null = the working jib), {@code winged} = the jib poled out wing on wing.
  */
 public record ControlInput(
     String boatId,
@@ -32,8 +34,18 @@ public record ControlInput(
     boolean kiteAuto,
     boolean engineDown,
     boolean engineOn,
-    double throttle
+    double throttle,
+    String foresail,
+    boolean winged
 ) {
+    /** Input with the outboard, without a headsail choice (the working jib). */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, null, false);
+    }
+
     /** Keelboat-only input (tests, bots). */
     public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored) {
         this(boatId, rudder, sailTrim, heelLoad, anchored, 0, 0, false, false, false, 0, 0, false);

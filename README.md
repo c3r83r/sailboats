@@ -45,6 +45,30 @@ obrażeń zmiana jest zablokowana. Nowa jednostka startuje przy porcie z pełnym
 Parametry fizyki (polary, ślizg, okno wiatru latawca, wytrzymałość, działa) są w
 `backend/simulation-service/.../model/VesselClass.java`.
 
+**Na motyla.** Na fordewindzie grot zasłania fok, który wtedy łopocze. Na motyla fok idzie na tangonie
+na burtę przeciwną do grota i znów pracuje. Zawsze jest po przeciwnej burcie niż grot, także po zwrocie
+przez rufę (tangon przechodzi na drugą burtę razem z bomem). Bom zostaje na swojej burcie jeszcze kilka
+stopni „na żagiel”, zamiast przeskakiwać przy każdym ruchu steru. W trybie auto-trymu (**T**) motyl
+stawia się sam, gdy grot zaczyna zasłaniać fok (ok. 162° od wiatru), a znika po zejściu z fordewindu.
+Bez auto-trymu robisz to klawiszem **M**. Inni gracze widzą motyla tak samo.
+
+**Żagle na pełne kursy** mają większe jednostki: jacht, dwumasztowiec, katamaran luksusowy i trimaran.
+**Z** zmienia żagiel przedni. Postawiony żagiel schodzi, nowy idzie w górę, a przez te ok. 2 s łódź płynie
+bez żagla przedniego. Auto-trym sam dobiera żagiel do kursu i wiatru pozornego.
+
+| Żagiel | Kursy (od wiatru pozornego) | Napęd | Do wiatru (auto-trym) | Kto ma |
+|---|---|---|---|---|
+| Fok | wszystkie | — | bez limitu | wszystkie |
+| Genua | ok. 38–150° | +6% | 16 kn | jacht, dwumasztowiec, katamaran luksusowy |
+| Code zero | ok. 55–125° | +12% | 14 kn | dwumasztowiec, katamaran luksusowy, trimaran |
+| Gennaker | ok. 95–168° | +18% | 20 kn | jacht, katamaran luksusowy, trimaran |
+| Spinaker | ok. 120–180° | +24% | 18 kn | jacht, dwumasztowiec |
+
+Duże żagle mocniej przechylają łódź. W silnym wietrze jacht z nimi się kładzie i ostrzy, a trimaran
+podnosi pływak i może się wywrócić. Poza swoim zakresem kursów żagiel się nie wypełnia, a serwer liczy
+dodatkowy napęd tylko tam, gdzie żagiel naprawdę pracuje. Code zero jest grafitowy, gennaker czerwony,
+a spinaker niebieski (stoi na tangonie po nawietrznej).
+
 **Silnik zaburtowy** (jacht, szkuner, omega) służy do wejścia do portu albo do płynięcia w flaucie:
 **O** opuszcza silnik do wody albo go podnosi (podniesienie go też gasi), **P** uruchamia albo gasi
 opuszczony silnik, **R/V** przestawia manetkę o jedną pozycję w górę / w dół: cała wstecz – pół wstecz –
