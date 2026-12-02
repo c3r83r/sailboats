@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { ForesailKind } from '../../../../store/simulation/simulation.models';
 import { RAD2DEG, clamp01, hashId } from '../../shared/sim-math';
 import { VESSELS, hullFlying } from '../../vessels/vessel-catalog';
+import { BigSail, BigSailAnchors, BigSailKit } from './big-sail';
 import { LEG, Rider, RiderKit } from './board-models';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
-import { foresailMaterial, nylonMaterials, shapeForesail } from './foresail-shape';
 import { LoftedHull, deckGeometry, gunwaleCurve, loftHull, makeHullPaintTexture } from './hull-loft';
 import { ModelResources } from './model-resources';
 import { makeLampTexture } from './nav-lights';
@@ -128,6 +127,8 @@ interface SailPlan {
   flagScale: number;
   /** A lazy bag on the boom holds the lowered main (cruising cat). */
   lazyBag: boolean;
+  /** Where its big headsails are made fast (classes that carry them). */
+  bigSails?: BigSailAnchors;
 }
 
 class RigParts {
@@ -140,12 +141,14 @@ class RigParts {
     readonly jibSheet: THREE.Line,
     readonly bag: THREE.Mesh | null,
     readonly flagMat: THREE.Material,
+    readonly big: BigSail | null,
   ) {}
 
   dispose(): void {
     for (const o of [this.main, this.jib, this.mainSheet, this.jibSheet]) {
       o.geometry.dispose();
     }
+    this.big?.dispose();
     this.flagMat.dispose();
   }
 }
@@ -160,8 +163,8 @@ class MultihullRig {
   private readonly bagMat: THREE.Material;
   private readonly mainMat: THREE.Material;
   private readonly jibMat: THREE.Material;
-  /** Nylon of the code zero and the gennaker. */
-  private readonly nylon: Partial<Record<ForesailKind, THREE.Material>>;
+  /** The class's big headsails (genoa, code zero, gennaker), if it carries any. */
+  private readonly bigSails: BigSailKit | null;
   private readonly sheetMat: THREE.Material;
   private readonly standing: THREE.Group;
   private readonly mainUv: Float32Array;
@@ -193,7 +196,7 @@ class MultihullRig {
     this.bagMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#1d2a44'), roughness: 0.85 }), 0.3);
     this.mainMat = res.mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, map: res.tex(makeSailTexture(mainStyle)) }), 0.35);
     this.jibMat = res.mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, map: res.tex(makeSailTexture(jibStyle)) }), 0.35);
-    this.nylon = nylonMaterials((m) => res.mat(m, 0.35));
+    this.bigSails = plan.bigSails ? new BigSailKit(res, shaper, plan.bigSails, this.jibMat, plan.boomRadius * 0.6) : null;
     this.sheetMat = res.mat(new THREE.LineBasicMaterial({ color: 0x23272d }));
     const wireMat = res.mat(new THREE.LineBasicMaterial({ color: 0x1a1d22, transparent: true, opacity: 0.55 }));
     this.standing = new THREE.Group();
@@ -223,12 +226,13 @@ class MultihullRig {
       visual.rig.add(bag);
     }
     visual.flag = flag;
-    return new RigParts(mast, boom, main, jib, mainSheet, jibSheet, bag, flagMat);
+    return new RigParts(mast, boom, main, jib, mainSheet, jibSheet, bag, flagMat, this.bigSails?.create(visual.rig) ?? null);
   }
 
   update(r: RigParts, p: RigParams): void {
     const plan = this.plan;
     const shape = this.shape;
+    r.big?.update(p);
     const showMain = !p.sailsHidden && p.mainDeploy > 0.05;
     const boomAngle = showMain ? 0.12 + (1 - p.mainSheet) * 0.95 : 0.04;
     const tack = this.vTack.set(plan.mastX, plan.boomY, 0);
@@ -273,18 +277,14 @@ class MultihullRig {
       const set = 0.1 + 0.9 * rolled;
       const head = this.vHead.copy(t).lerp(plan.jibHead, set);
       const clew = this.vClew.copy(t).lerp(full, set);
-      // A bigger headsail: cut from the jib's triangle, hoisted to the masthead.
-      const tack = this.vTack.copy(t);
-      const cut = shapeForesail(p.foresail, tack, head, clew, plan.mastFoot + (plan.mastTop - plan.mastFoot) * set, p.jibSide);
-      r.jib.material = foresailMaterial(p.foresail, this.nylon, this.jibMat);
       const power = rolled * (0.4 + 0.6 * p.jibSheet);
       shape.leewardSign = p.jibSide;
-      shape.belly = p.jibLuff ? 0.05 * plan.jibBelly / 0.3 : plan.jibBelly * power * p.camberScale * cut;
+      shape.belly = p.jibLuff ? 0.05 * plan.jibBelly / 0.3 : plan.jibBelly * power * p.camberScale;
       shape.flutter = p.jibLuff ? 0.12 * p.gust * plan.jibBelly / 0.3 : 0.02;
       shape.phase = p.t + 1.7;
       shape.twist = 0.2;
       shape.roach = 0;
-      this.shaper.shapeTriangle(r.jib, this.jibUv, tack, head, clew, shape);
+      this.shaper.shapeTriangle(r.jib, this.jibUv, t, head, clew, shape);
       setLine(r.jibSheet, clew, this.vLead.set(plan.fairlead.x, plan.fairlead.y, p.jibSide * plan.fairlead.z));
     }
   }
@@ -698,6 +698,17 @@ const LUX_PLAN: SailPlan = {
   jibSegments: [6, 12],
   flagScale: 1.6,
   lazyBag: true,
+  // Genoa on the forestay to the front beam; code zero and gennaker from the
+  // masthead to a short sprit between the bows; sheets to the stern quarters.
+  bigSails: {
+    mastHead: new THREE.Vector3(LUX_L * 0.08, 7.85, 0),
+    stayFoot: new THREE.Vector3(LUX_BOW - 0.1, LUX_DECK + 0.15, 0),
+    stayHead: new THREE.Vector3(LUX_L * 0.08 + 0.03, 7.0, 0),
+    sprit: new THREE.Vector3(LUX_BOW + 0.4, LUX_DECK + 0.1, 0),
+    mastFoot: new THREE.Vector3(LUX_L * 0.08, SALOON_TOP, 0),
+    quarter: new THREE.Vector3(LUX_STERN + 0.3, LUX_DECK + 0.12, LUX_Z + 0.2),
+    genoaLead: new THREE.Vector3(LUX_L * 0.08 - 1.3, LUX_DECK + 0.12, LUX_Z),
+  },
 };
 const LUX_LABEL_Y = LUX_PLAN.mastTop * BOAT_SCALE + 0.3;
 
@@ -969,6 +980,17 @@ const TRI_PLAN: SailPlan = {
   jibSegments: [6, 14],
   flagScale: 2.4,
   lazyBag: false,
+  // Code zero and gennaker from the masthead to the end of the long bowsprit,
+  // sheeted to the floats' sterns.
+  bigSails: {
+    mastHead: new THREE.Vector3(TRI_MAST_X, 12.8, 0),
+    stayFoot: new THREE.Vector3(TRI_BOW + 0.3, 0.95, 0),
+    stayHead: new THREE.Vector3(TRI_MAST_X + 0.05, 11.0, 0),
+    sprit: new THREE.Vector3(TRI_BOW + 1.65, 1.0, 0),
+    mastFoot: new THREE.Vector3(TRI_MAST_X, TRI_DECK + 0.12, 0),
+    quarter: new THREE.Vector3(TRI_STERN + 0.8, TRI_DECK + 0.35, FLOAT_Z * 0.92),
+    genoaLead: new THREE.Vector3(TRI_MAST_X - 2.2, TRI_DECK + 0.3, FLOAT_Z * 0.55),
+  },
 };
 /** Racing sails: dark grey laminate. */
 const TRI_SAIL: SailTextureStyle = { cloth: '#3a3f47', seams: 'rgba(200, 210, 220, 0.18)', battens: true, verticalSeams: false, footBand: '#20242a', leechBand: false };

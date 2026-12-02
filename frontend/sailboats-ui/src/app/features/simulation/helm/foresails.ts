@@ -17,7 +17,7 @@ export interface ForesailSpec {
   /** Window of courses (deg off the wind) where it draws; it fades out over EDGE_DEG beyond. */
   from: number;
   to: number;
-  /** Auto-trim sets it only up to this wind (HUD knots): above it, it overpowers the boat. */
+  /** Above this wind (HUD knots) it overpowers the boat: the deck warns. */
   maxWindKnots: number;
   /** A jib or a genoa goes on the whisker pole, wing on wing; the others never. */
   poled: boolean;
@@ -69,26 +69,14 @@ export function nextForesail(sails: readonly ForesailKind[], current: ForesailKi
   return sails[(i + 1) % sails.length] ?? 'jib';
 }
 
-/**
- * The headsail auto-trim sets for a course (deg off the wind) and a wind
- * (HUD knots): the one that draws hardest there, among those that do not
- * overpower the boat in that wind. Dead downwind the jib (wing on wing) is
- * as good as anything but a spinnaker.
- */
-export function bestForesail(sails: readonly ForesailKind[], beta: number, windKnots: number): ForesailKind {
-  let best: ForesailKind = 'jib';
-  let bestDrive = 1;
-  for (const k of sails) {
-    const s = FORESAILS[k];
-    if (!s || windKnots > s.maxWindKnots) {
-      continue;
-    }
-    // Fully inside the window only: a sail on the edge of its window is not worth the change.
-    const drive = foresailWindow(k, beta) >= 1 ? s.drive : 0;
-    if (drive > bestDrive + 1e-9) {
-      best = k;
-      bestDrive = drive;
-    }
-  }
-  return best;
+/** The big headsail on each F+digit combination (F+1 genoa .. F+4 spinnaker). */
+export const HEADSAIL_KEYS: Readonly<Record<string, ForesailKind>> = { '1': 'genoa', '2': 'code0', '3': 'gennaker', '4': 'spinnaker' };
+
+/** The F+digit combinations a class can use, e.g. "F+1 genua · F+3 gennaker". */
+export function headsailKeysHint(vessel: VesselClass | string | null | undefined): string {
+  const sails = wardrobe(vessel);
+  return Object.entries(HEADSAIL_KEYS)
+    .filter(([, k]) => sails.includes(k))
+    .map(([d, k]) => `F+${d} ${FORESAILS[k].name.toLowerCase()}`)
+    .join(' · ');
 }

@@ -968,8 +968,12 @@ public class LakeWorld {
             // Sail balance (podręcznik s. 37-38): more main than jib luffs the boat
             // up, more jib bears it away - with way on ahead. Keelboat clients send
             // main-minus-jib drive in the otherwise unused rake field.
+            // The imbalance turns her through the sideways share of the rig's
+            // pull, so it fades away on a run: dead downwind there is nothing
+            // to luff her up, and nothing that holds her off a gybe.
             double headway = Math.min(1.0, Math.max(0, nextSpeed) / TURN_SPEED_REF);
             turn += SAIL_BALANCE_TURN * clampFinite(boat.getRake(), -1, 1) * headway
+                * Math.abs(Math.sin(Math.toRadians(beta)))
                 * Math.signum(signedDelta(windFrom, boat.getHeading()));
             double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 

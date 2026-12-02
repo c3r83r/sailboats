@@ -174,6 +174,41 @@ class MultihullTest {
     }
 
     @Test
+    void theTrimaranGybesThroughDeadDownwindEvenWithTheJibBlanketed() {
+        LakeWorld world = lake();
+        BoatState tri = boat(world, VesselClass.TRIMARAN);
+        tri.setY(20); // room to turn, well inside the lake
+        // Running 10 deg off dead downwind, up to speed.
+        long now = T0;
+        for (int t = 0; t < 400; t++) {
+            tri.setX(X);
+            tri.setY(20);
+            tri.setHeading(80);
+            world.updateControls(new ControlInput(ID, 0, 1.0, 0.5, false, 1.0, 0, false, false, false, 0, 0, false));
+            world.tick(now, wind(now, FAIR));
+            now += 50;
+        }
+        // Which way the helm turns her toward dead downwind (heading 90).
+        double before = tri.getHeading();
+        world.updateControls(new ControlInput(ID, 1, 1.0, 0.5, false, 1.0, 0, false, false, false, 0, 0, false));
+        world.tick(now, wind(now, FAIR));
+        now += 50;
+        double helm = tri.getHeading() > before ? 1 : -1;
+        // Full helm across the run with the main overpowering a flogging jib (rake = main - jib = 1):
+        // nothing holds her off the gybe any more.
+        int ticks = 0;
+        while (ticks < 120 && Math.abs(tri.getHeading() - 80) < 20) {
+            tri.setX(X);
+            tri.setY(20);
+            world.updateControls(new ControlInput(ID, helm, 1.0, 0.5, false, 1.0, 0, false, false, false, 0, 0, false));
+            world.tick(now, wind(now, FAIR));
+            now += 50;
+            ticks++;
+        }
+        assertThat(Math.abs(tri.getHeading() - 80)).as("through dead downwind and onto the other gybe within 6 s").isGreaterThanOrEqualTo(20);
+    }
+
+    @Test
     void aCrashGybeOnARunLurchesAMultihullButNeverCapsizesIt() {
         for (VesselClass vessel : new VesselClass[] {VesselClass.CATAMARAN, VesselClass.LUXCAT, VesselClass.TRIMARAN}) {
             LakeWorld world = lake();

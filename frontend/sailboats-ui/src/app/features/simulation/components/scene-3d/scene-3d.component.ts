@@ -179,6 +179,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() controls: HelmControlState | null = null;
   @Input() mainState: SailVisualState = 'down';
   @Input() jibState: SailVisualState = 'down';
+  /** Our big headsail's state ('down' when none is set). */
+  @Input() extraState: SailVisualState = 'down';
   @Input() worldWidth = 28;
   @Input() worldHeight = 15.75;
   @Input() windDirection = 90;
@@ -1024,7 +1026,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     // Wing on wing the jib is poled out on the side opposite the main, never with it.
     const winged = c ? !!c.winged : !!boat.winged;
     p.jibSide = c && c.jib.side ? c.jib.side : winged ? -p.lee : p.lee;
-    p.foresail = (c ? c.jib.kind : boat.foresail) ?? 'jib';
+    // The big headsail beside the jib: ours from the helm, the others' from the server (set = full).
+    const extra = c?.extra;
+    p.extraKind = c ? (extra?.kind && extra.deploy > 0.02 ? extra.kind : null) : boat.foresail && hoisted ? boat.foresail : null;
+    p.extraDeploy = c ? clamp01(extra?.deploy ?? 0) : p.extraKind ? 1 : 0;
+    p.extraSheet = c ? clamp01(extra?.sheet ?? 0) : remote?.control.sheet ?? 0;
+    p.extraLuff = c ? this.extraState === 'luff' : p.extraKind !== null && remote?.state === 'luff';
     p.gust = gust;
     // Sails are fuller the deeper the course and flatter close to the wind.
     p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, windDir) / 180);
