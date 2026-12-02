@@ -4,7 +4,7 @@ export interface BoatState {
   x: number;
   y: number;
   heading: number;
-  /** World units per second (the jet ski reaches about 6.5). */
+  /** World units per second (the jet ski reaches about 6.5, the trimaran 11, the motor yacht 13.5). */
   speed: number;
   /** Helm -1 (port) .. +1 (starboard): the rudder, or the jet ski's handlebars and nozzle. */
   rudder: number;
@@ -97,7 +97,17 @@ export interface BoatState {
 
 export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
 
-export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite' | 'jetski';
+export type VesselClass =
+  | 'sloop'
+  | 'schooner'
+  | 'omega'
+  | 'windsurf'
+  | 'kite'
+  | 'jetski'
+  | 'catamaran'
+  | 'luxcat'
+  | 'trimaran'
+  | 'motoryacht';
 
 export type FireSide = 'port' | 'starboard';
 

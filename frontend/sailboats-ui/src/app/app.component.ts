@@ -11,7 +11,7 @@ import { MarkPlacement, WaterCanvasComponent } from './features/simulation/compo
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
 import { LoginComponent } from './features/auth/login.component';
-import { VESSELS, VESSEL_ORDER, VesselSpec, vesselOf } from './features/simulation/vessels/vessel-catalog';
+import { VESSELS, VESSEL_ORDER, VesselSpec, hullFlying, isMultihull, vesselOf } from './features/simulation/vessels/vessel-catalog';
 import {
   PACE_LABELS,
   PACE_ORDER,
@@ -47,6 +47,7 @@ import {
 } from './features/simulation/helm/board-helm';
 import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
+import { stepMotorYacht } from './features/simulation/helm/motoryacht-helm';
 import { stepOutboardThrottle } from './features/simulation/helm/outboard-helm';
 import { markCommand, markKeyAction } from './features/simulation/marks/mark-keys';
 import { visibleMarks } from './features/simulation/marks/player-marks';
@@ -340,6 +341,9 @@ export class AppComponent implements OnInit, OnDestroy {
     const b = this.boardInfo;
     if (v.motor) {
       const throttle = this.controls.throttle ?? 0;
+      if (v.id === 'motoryacht') {
+        return this.motorYachtHint(throttle);
+      }
       if (this.controls.anchored) {
         return 'Skuter stoi na kotwicy — W (gaz) podnosi ją i rusza. Przy nabrzeżu na kotwicy naprawiasz kadłub.';
       }
@@ -421,8 +425,13 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!kind && this.playerCapsized) {
       return 'Wywrotka! Szoty poluzowane — po postawieniu łodzi wybieraj je stopniowo, a w szkwale zrefuj grota (Shift+G).';
     }
+    if (isMultihull(v) && v.capsizeDeg !== undefined && Math.abs(this.playerHeelDeg) >= v.capsizeDeg * 0.7) {
+      return v.hulls === 3
+        ? 'Pływak wysoko w powietrzu — luzuj szoty (S) albo odpadnij, bo trimaran się wywróci!'
+        : 'Kadłub wysoko w powietrzu — luzuj grota (S) albo odpadnij, bo się wywrócisz!';
+    }
     if (v.engine && !this.controls.engineOn && this.deckWindKnots < 5 && !this.controls.anchored) {
-      return this.controls.engineDown
+      return this.controls.engineDown || v.inboard
         ? 'Flauta — uruchom silnik (P) i dodaj gazu (R).'
         : 'Flauta — opuść silnik (O), uruchom go (P) i dodaj gazu (R).';
     }
@@ -436,6 +445,34 @@ export class AppComponent implements OnInit, OnDestroy {
       return 'Silnik pracuje na luzie — R: naprzód, V: wsteczny.';
     }
     return '';
+  }
+
+  private motorYachtHint(throttle: number): string {
+    if (this.controls.anchored) {
+      return 'Motorówka stoi na kotwicy — W (manetka naprzód) podnosi ją i rusza. Przy nabrzeżu na kotwicy naprawiasz kadłub.';
+    }
+    if (this.playerReversing) {
+      return 'Cofasz: ster działa odwrotnie i słabiej — D kieruje rufę w prawo, A w lewo. X: luz.';
+    }
+    if (throttle < 0 && this.playerSpeed > 0.5) {
+      return 'Wsteczny: śruby najpierw mocno hamują, potem jacht powoli się cofa. X: luz.';
+    }
+    if (Math.abs(this.controls.rudder) > 0.5 && this.playerSpeed > 9) {
+      return 'Przy tej prędkości motorówka skręca szerokim łukiem — zwolnij (S), żeby zawrócić ciaśniej.';
+    }
+    if (throttle === 0 && this.playerSpeed < 0.3) {
+      return 'W/S: manetka naprzód / wstecz (zostaje, gdzie ją ustawisz) · X: luz · A/D: ster · K: kotwica.';
+    }
+    return '';
+  }
+
+  /** The deck's chip while a multihull flies a hull (null otherwise). */
+  get playerFlying(): string | null {
+    const v = this.vessel;
+    if (this.playerCapsized || !hullFlying(v, this.playerHeelDeg)) {
+      return null;
+    }
+    return v.hulls === 3 ? 'PŁYWAK W GÓRZE' : 'KADŁUB W GÓRZE';
   }
 
   /** Windsurf / kite: board controls instead of rudder, jib and anchor. */
@@ -677,8 +714,13 @@ export class AppComponent implements OnInit, OnDestroy {
 
     if (this.vessel.motor) {
       switch (key) {
+        case 'x': // the motor yacht's lever to neutral (the jet ski's springs back by itself)
+          if (this.vessel.id === 'motoryacht' && !event.repeat) {
+            this.controls = { ...this.controls, throttle: 0 };
+            this.recomputeAndDispatch();
+          }
+          return;
         case 't': // nothing to trim
-        case 'x':
         case 'm':
           return;
       }
@@ -686,15 +728,15 @@ export class AppComponent implements OnInit, OnDestroy {
 
     if (this.vessel.engine) {
       switch (key) {
-        case 'o': // lower / raise the outboard (raising it stops it)
-          if (!event.repeat) {
+        case 'o': // lower / raise the outboard (raising it stops it); an inboard has nothing to lower
+          if (!event.repeat && !this.vessel.inboard) {
             const down = !this.controls.engineDown;
             this.controls = { ...this.controls, engineDown: down, engineOn: down && !!this.controls.engineOn };
             this.recomputeAndDispatch();
           }
           return;
-        case 'p': // start / stop (only when lowered into the water)
-          if (!event.repeat && this.controls.engineDown) {
+        case 'p': // start / stop (an outboard only when lowered into the water)
+          if (!event.repeat && (this.controls.engineDown || this.vessel.inboard)) {
             this.controls = { ...this.controls, engineOn: !this.controls.engineOn };
             this.recomputeAndDispatch();
           }
@@ -1118,16 +1160,12 @@ export class AppComponent implements OnInit, OnDestroy {
       this.pressed.clear();
     }
     if (this.vessel.motor) {
-      this.controls = stepJetSki(
-        this.controls,
-        {
-          left: this.pressed.has('a'),
-          right: this.pressed.has('d'),
-          gas: this.pressed.has('w'),
-          brake: this.pressed.has('s'),
-        },
-        dt,
-      );
+      const left = this.pressed.has('a');
+      const right = this.pressed.has('d');
+      this.controls =
+        this.vessel.id === 'motoryacht'
+          ? stepMotorYacht(this.controls, { left, right, ahead: this.pressed.has('w'), astern: this.pressed.has('s') }, dt)
+          : stepJetSki(this.controls, { left, right, gas: this.pressed.has('w'), brake: this.pressed.has('s') }, dt);
       this.recomputeAndDispatch();
       return;
     }

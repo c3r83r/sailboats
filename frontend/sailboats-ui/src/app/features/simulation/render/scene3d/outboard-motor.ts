@@ -178,7 +178,7 @@ export class OutboardMotor {
 }
 
 // Churned water: a dense white core breaking into blotches toward the rim (alpha, green channel).
-function makeWashTexture(): THREE.CanvasTexture {
+export function makeWashTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;
@@ -210,7 +210,7 @@ function makeWashTexture(): THREE.CanvasTexture {
 }
 
 // A soft round dot of one colour (the exhaust puff).
-function makeSoftDot(color: string): THREE.CanvasTexture {
+export function makeSoftDot(color: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;

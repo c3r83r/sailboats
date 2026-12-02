@@ -281,6 +281,8 @@ public class LakeWorld {
     private static final double SHORE_MARGIN = 0.08;
     private static final double GROUND_DAMAGE = 6.0;
     private static final long GROUND_INTERVAL_MS = 900;
+    // Driven ashore faster than this (units/s; the jet ski's top speed is below it) grinds harder in proportion.
+    private static final double GROUND_FAST_SPEED = 7.0;
     // Spawns and pickups keep this much open water around them.
     private static final double SPAWN_CLEARANCE = 1.0;
     // Bots on patrol follow the marked waterways between harbours this often.
@@ -352,6 +354,8 @@ public class LakeWorld {
     private List<LightningDto> strikesThisTick = List.of();
     // Strikes since the last snapshot (a catch-up step makes no snapshot of its own).
     private final List<LightningDto> strikesToSend = new ArrayList<>();
+    // How far a big hull's outline reaches toward each lake edge (tick thread scratch, see HullFootprint).
+    private final double[] edgeMargins = new double[4];
 
     public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed,
                      double windDirection, boolean botsEnabled) {
@@ -572,8 +576,10 @@ public class LakeWorld {
             boat.setKiteSteer(board ? clampFinite(input.kiteSteer(), -1, 1) : 0);
             boat.setKiteAuto(board && input.kiteAuto());
             boolean engine = boat.getVessel().hasEngine();
-            boat.setEngineDown(engine && input.engineDown());
-            boat.setEngineOn(engine && input.engineDown() && input.engineOn()); // only runs lowered
+            // Inboard engines have nothing to lower: their props are in the water while they run.
+            boolean down = boat.getVessel().inboard() ? input.engineOn() : input.engineDown();
+            boat.setEngineDown(engine && down);
+            boat.setEngineOn(engine && down && input.engineOn()); // only runs lowered
             // Astern .. ahead, the outboards and the jet ski alike; a broken value is neutral.
             boolean throttled = engine || boat.getVessel().motorOnly();
             boat.setThrottle(throttled && Double.isFinite(input.throttle()) ? clampFinite(input.throttle(), -1, 1) : 0);
@@ -782,7 +788,11 @@ public class LakeWorld {
                 continue;
             }
             if (boat.getVessel().motorOnly()) {
-                driveJetSki(boat, localDir);
+                if (boat.getVessel() == VesselClass.MOTORYACHT) {
+                    driveMotorYacht(boat, localDir);
+                } else {
+                    driveJetSki(boat, localDir);
+                }
                 continue;
             }
 
@@ -818,6 +828,8 @@ public class LakeWorld {
             if (planing) {
                 targetSpeed *= vessel.planingBoost();
             }
+            // A multihull is fastest with its windward hull just clear of the water.
+            targetSpeed *= Multihulls.driveFactor(vessel, boat.getHeel());
             // Outboard: a small engine to motor home or through a calm. A lowered,
             // idle propeller drags a little; running ahead, its push adds to the
             // sails'. Astern it pulls the other way, far more weakly; the sails
@@ -858,7 +870,8 @@ public class LakeWorld {
             } else if (enginePush * velocity < 0) {
                 response = vessel.speedResponse() * ENGINE_BRAKE_RESPONSE;
             } else {
-                response = vessel.speedResponse() * COAST_RESPONSE;
+                // A light multihull stops sooner head to wind: it tacks slower than a monohull.
+                response = vessel.speedResponse() * COAST_RESPONSE * Multihulls.coastFactor(vessel, beta);
             }
             double nextSpeed = velocity + (targetSpeed - velocity) * response;
             nextSpeed = Math.max(-vessel.motorAsternSpeed(), Math.min(vessel.maxSpeed(), nextSpeed));
@@ -926,9 +939,11 @@ public class LakeWorld {
             nextY += wy * downwind * DELTA_SECONDS;
 
             // Backing up she meets the edge stern first: brake along her real direction of travel.
-            nextSpeed *= lakeEdgeBrake(nextX, nextY, nextSpeed < 0 ? headingRad + Math.PI : headingRad);
-            nextX = clampAxis(nextX, worldWidth);
-            nextY = clampAxis(nextY, worldHeight);
+            // A big hull meets it with its outline, not its centre.
+            HullFootprint.edgeMargins(vessel, headingRad, edgeMargins);
+            nextSpeed *= lakeEdgeBrake(nextX, nextY, nextSpeed < 0 ? headingRad + Math.PI : headingRad, edgeMargins);
+            nextX = clampAxis(nextX, edgeMargins[0], worldWidth - edgeMargins[1]);
+            nextY = clampAxis(nextY, edgeMargins[2], worldHeight - edgeMargins[3]);
 
             // Gybing: the boom swings across. With the main let out in a breeze it
             // slams over (crash gybe) - speed lost and a lurch onto the new side;
@@ -965,8 +980,10 @@ public class LakeWorld {
             double rawHeel = vessel.heelGain() * heelPressure;
             // A ballasted hull stiffens as it heels (righting moment grows): the
             // heel saturates well short of a knock-down.
+            // A multihull hardly heels until a hull lifts, then quickly (Multihulls).
             double heelMagnitude = vessel.ballasted()
                 ? BALLAST_HEEL_LIMIT * Math.tanh(rawHeel / BALLAST_HEEL_LIMIT)
+                : vessel.multihull() ? Math.min(MAX_HEEL_DEG, Multihulls.heel(vessel, heelPressure))
                 : Math.min(MAX_HEEL_DEG, rawHeel);
             double heelTarget = -Math.signum(lateral) * heelMagnitude;
             double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
@@ -993,6 +1010,7 @@ public class LakeWorld {
         repairInHarbours();
         detectCollisions(now);
         resolveGrounding(now);
+        keepHullsInLake();
         handleBuoys(now);
         updateProjectiles(now);
     }
@@ -1063,6 +1081,39 @@ public class LakeWorld {
         // Leans into the turn like a motorbike (+ = to starboard = a turn to starboard).
         double heelTarget = JET_LEAN_DEG * steer * authority * Math.min(1.0, Math.abs(speed) / 3.0);
         boat.setHeel(boat.getHeel() + (heelTarget - boat.getHeel()) * 0.15);
+    }
+
+    /**
+     * The luxury motor yacht (drive in {@link MotorYacht}): a lever that stays
+     * where it is put, rudders, a heavy planing hull; an anchor holds it at a quay.
+     */
+    private void driveMotorYacht(BoatState boat, double localDir) {
+        boat.setKiteUp(false);
+        if (boat.isAnchored()) {
+            boat.setSpeed(0);
+            boat.setReversing(false);
+            boat.setPlaning(false);
+            boat.setHeel(boat.getHeel() * 0.85);
+            return;
+        }
+        double waves = weather.waveHeight() * (terrain.inShoal(boat.getX(), boat.getY()) ? LAGOON_WAVES : 1.0);
+        double speed = MotorYacht.step(boat, clampFinite(boat.getThrottle(), -1, 1), clampFinite(boat.getRudder(), -1, 1),
+            Math.min(WAVE_DRAG_MAX_HEIGHT, waves), DELTA_SECONDS);
+        double headingRad = Math.toRadians(boat.getHeading());
+        double nextX = boat.getX() + Math.cos(headingRad) * speed * DELTA_SECONDS;
+        double nextY = boat.getY() + Math.sin(headingRad) * speed * DELTA_SECONDS;
+        if (Math.abs(speed) < MotorYacht.IDLE_SPEED) {
+            // Idling, the wind drifts the high superstructure.
+            double windRad = Math.toRadians(localDir);
+            nextX += Math.cos(windRad) * BASE_DRIFT * MotorYacht.WINDAGE * DELTA_SECONDS;
+            nextY += Math.sin(windRad) * BASE_DRIFT * MotorYacht.WINDAGE * DELTA_SECONDS;
+        }
+        HullFootprint.edgeMargins(boat.getVessel(), headingRad, edgeMargins);
+        speed *= lakeEdgeBrake(nextX, nextY, speed >= 0 ? headingRad : headingRad + Math.PI, edgeMargins);
+        boat.setSpeed(Math.abs(speed));
+        boat.setReversing(speed < 0);
+        boat.setX(clampAxis(nextX, edgeMargins[0], worldWidth - edgeMargins[1]));
+        boat.setY(clampAxis(nextY, edgeMargins[2], worldHeight - edgeMargins[3]));
     }
 
     /**
@@ -1884,6 +1935,14 @@ public class LakeWorld {
         return value < 0 ? 0 : (value > max ? max : value);
     }
 
+    // Clamp a world coordinate to [lo, hi] (a big hull's centre: its outline stays inside the lake).
+    private static double clampAxis(double value, double lo, double hi) {
+        if (lo > hi) {
+            return (lo + hi) / 2; // narrower than the hull: keep it in the middle
+        }
+        return value < lo ? lo : (value > hi ? hi : value);
+    }
+
     /**
      * The edge of the lake: a craft heading out through it loses the way it
      * carried into the edge and slides along it; one that is only pushed against
@@ -1895,17 +1954,24 @@ public class LakeWorld {
      * @return factor for the speed this tick (1 = unaffected)
      */
     private double lakeEdgeBrake(double nextX, double nextY, double travelRad) {
+        return lakeEdgeBrake(nextX, nextY, travelRad, NO_MARGINS);
+    }
+
+    /** The same for a hull whose outline reaches {@code m} = {-x, +x, -y, +y} from its centre. */
+    private double lakeEdgeBrake(double nextX, double nextY, double travelRad, double[] m) {
         double cos = Math.cos(travelRad);
         double sin = Math.sin(travelRad);
         double keep = 1.0;
-        if ((nextX < 0 && cos < 0) || (nextX > worldWidth && cos > 0)) {
+        if ((nextX < m[0] && cos < 0) || (nextX > worldWidth - m[1] && cos > 0)) {
             keep = Math.min(keep, Math.max(LAKE_EDGE_BRAKE, Math.abs(sin)));
         }
-        if ((nextY < 0 && sin < 0) || (nextY > worldHeight && sin > 0)) {
+        if ((nextY < m[2] && sin < 0) || (nextY > worldHeight - m[3] && sin > 0)) {
             keep = Math.min(keep, Math.max(LAKE_EDGE_BRAKE, Math.abs(cos)));
         }
         return keep;
     }
+
+    private static final double[] NO_MARGINS = {0, 0, 0, 0};
 
     // ---- AI bots ----------------------------------------------------------
 
@@ -2230,8 +2296,10 @@ public class LakeWorld {
         for (BoatState boat : boats.values()) {
             boolean repairing = false;
             if (!boat.isSunk() && !boat.isCapsized() && boat.isAnchored() && boat.getHealth() < 100) {
+                // A big hull lies off the quay by its own size.
+                double reach = HARBOUR_RADIUS + HullFootprint.radius(boat.getVessel());
                 for (double[] dock : docks) {
-                    if (Math.hypot(boat.getX() - dock[0], boat.getY() - dock[1]) <= HARBOUR_RADIUS) {
+                    if (Math.hypot(boat.getX() - dock[0], boat.getY() - dock[1]) <= reach) {
                         boat.setHealth(Math.min(100, boat.getHealth() + REPAIR_PER_SECOND * DELTA_SECONDS));
                         repairing = true;
                         break;
@@ -2308,6 +2376,10 @@ public class LakeWorld {
     }
 
     private double[] harbourSpawn(BoatState boat) {
+        double hull = HullFootprint.radius(boat.getVessel());
+        if (hull > 0) {
+            return bigHullSpawn(boat, hull);
+        }
         if (docks.isEmpty()) {
             return randomFreePosition();
         }
@@ -2324,6 +2396,49 @@ public class LakeWorld {
             }
         }
         return randomFreePosition();
+    }
+
+    /**
+     * A big hull (the multihulls, the motor yacht) is launched off a harbour,
+     * as close as its size allows (within the repair reach if there is room,
+     * else ring by ring further out of the bay) where its whole outline clears
+     * the shore and the lake edge; failing that, wherever on the lake there is
+     * the most room.
+     */
+    private double[] bigHullSpawn(BoatState boat, double hull) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        double clearance = hull + 0.4;
+        double edge = hull + 0.3;
+        double[] best = null;
+        double bestSdf = Double.NEGATIVE_INFINITY;
+        double[] dock = docks.isEmpty() ? null
+            : archipelago ? nearest(docks, boat, 1).get(0) : docks.get(r.nextInt(docks.size()));
+        for (int i = 0; i < 320; i++) {
+            double x;
+            double y;
+            if (dock != null && i < 240) {
+                // Off the quay: rings a hull's size wider every 24 tries.
+                double a = r.nextDouble() * Math.PI * 2;
+                double d = 0.5 + r.nextDouble() * (HARBOUR_RADIUS + hull * (1 + i / 24));
+                x = dock[0] + Math.cos(a) * d;
+                y = dock[1] + Math.sin(a) * d;
+            } else {
+                x = edge + r.nextDouble() * (worldWidth - 2 * edge);
+                y = edge + r.nextDouble() * (worldHeight - 2 * edge);
+            }
+            if (x < edge || y < edge || x > worldWidth - edge || y > worldHeight - edge) {
+                continue;
+            }
+            double sdf = keelTerrain.sdfAt(x, y);
+            if (sdf >= clearance) {
+                return new double[] {x, y};
+            }
+            if (sdf > bestSdf) {
+                bestSdf = sdf;
+                best = new double[] {x, y};
+            }
+        }
+        return best != null ? best : randomFreePosition();
     }
 
     // ---- Weather relay -------------------------------------------------------
@@ -2433,8 +2548,25 @@ public class LakeWorld {
             }
             // Boards and the jet ski ride over lagoon bars; a keel runs aground on them.
             TerrainGrid bottom = boat.getVessel().shallowDraft() ? terrain : keelTerrain;
-            double sdf = bottom.sdfAt(boat.getX(), boat.getY());
+            // A big hull runs aground with the point of its outline deepest in the land
+            // (a small craft with its centre: px, py = x, y).
+            double[] probe = HullFootprint.deepest(boat, bottom);
+            double px = probe[0];
+            double py = probe[1];
+            double sdf = probe[2];
             if (sdf >= 0) {
+                continue;
+            }
+            if (boat.getVessel().beachable() && !isBoard(boat) && terrain.heightAt(px, py) < BEACH_WALK_HEIGHT) {
+                // A beach cat runs its bows up the sand: it stops at the water's edge, unhurt.
+                double[] off = terrain.awayFromLand(px, py);
+                if (off[0] == 0 && off[1] == 0) {
+                    off = backFromTravel(boat);
+                }
+                double back = -sdf + BEACH_STOP_MARGIN;
+                boat.setX(clampAxis(boat.getX() + off[0] * back, worldWidth));
+                boat.setY(clampAxis(boat.getY() + off[1] * back, worldHeight));
+                boat.setSpeed(boat.getSpeed() * BEACH_STOP_SPEED);
                 continue;
             }
             if (isBoard(boat) && terrain.heightAt(boat.getX(), boat.getY()) < BEACH_WALK_HEIGHT) {
@@ -2457,8 +2589,8 @@ public class LakeWorld {
                 boat.setSpeed(boat.getSpeed() * BEACH_STOP_SPEED);
                 continue;
             }
-            boolean sand = terrain.sdfAt(boat.getX(), boat.getY()) >= 0;
-            double[] away = bottom.awayFromLand(boat.getX(), boat.getY());
+            boolean sand = terrain.sdfAt(px, py) >= 0;
+            double[] away = bottom.awayFromLand(px, py);
             if (away[0] == 0 && away[1] == 0) {
                 away = backFromTravel(boat);
             }
@@ -2473,11 +2605,24 @@ public class LakeWorld {
                 // Boards just run up the beach; a light dinghy scrapes less than a keelboat.
                 double ground = switch (boat.getVessel()) {
                     case WINDSURF, KITE -> 0.0;
-                    case OMEGA, JETSKI -> GROUND_DAMAGE * 0.5;
+                    case OMEGA, JETSKI, CATAMARAN -> GROUND_DAMAGE * 0.5;
                     default -> GROUND_DAMAGE;
-                } * (sand ? 0.5 : 1.0); // a sand bar scrapes less than a rocky shore
+                } * (sand ? 0.5 : 1.0) // a sand bar scrapes less than a rocky shore
+                    * Math.max(1.0, impact / GROUND_FAST_SPEED); // and a hull driven ashore at speed more
                 applyDamage(boat, ground, now, null);
             }
+        }
+    }
+
+    // A big hull's outline stays inside the lake whatever moved it (a collision, drifting capsized).
+    private void keepHullsInLake() {
+        for (BoatState boat : boats.values()) {
+            if (HullFootprint.points(boat.getVessel()) == null) {
+                continue;
+            }
+            HullFootprint.edgeMargins(boat.getVessel(), Math.toRadians(boat.getHeading()), edgeMargins);
+            boat.setX(clampAxis(boat.getX(), edgeMargins[0], worldWidth - edgeMargins[1]));
+            boat.setY(clampAxis(boat.getY(), edgeMargins[2], worldHeight - edgeMargins[3]));
         }
     }
 

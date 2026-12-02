@@ -192,7 +192,8 @@ export class WakeEffect {
    * the yacht) and stretches it into a long, thinner streak while planing.
    */
   setVessel(size: number, planing: boolean, airborne = false): void {
-    this.size = Math.min(1.5, Math.max(0.45, size));
+    // Up to the giant trimaran's (~3.6x the yacht's).
+    this.size = Math.min(4, Math.max(0.45, size));
     this.planing = planing;
     this.airborne = airborne;
   }

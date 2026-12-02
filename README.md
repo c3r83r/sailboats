@@ -26,6 +26,10 @@ obrażeń zmiana jest zablokowana. Nowa jednostka startuje przy porcie z pełnym
 | **Windsurfing** | ślizg od ~10 kn, bardzo szybki, kruchy | brak — boty nie zaczepiają |
 | **Kitesurfing** | pływa od ~15 kn, najszybszy pod żaglem, świetnie na wiatr; w szkwale trzeba odpuścić moc | brak |
 | **Skuter wodny** | sam silnik, bez żagli: wiatr mu niepotrzebny; najszybszy na płaskiej wodzie, na fali zwalnia, płytkie zanurzenie (wpływa do lagun), kruchy | brak |
+| **Katamaran** (plażowy, 5 m) | lekki i zwrotny, dużo szybszy od jachtu, najszybszy w półwietrze (do 20 kn); w bryzie unosi kadłub, przeciążony się wywraca; zwrot przez sztag wolniejszy niż jednokadłubowcem; wpływa do lagun i ląduje na plaży; bez silnika | brak |
+| **Katamaran luksusowy** (15 m) | wolniejszy od małego i słabo idzie na wiatr, ale prawie się nie przechyla i się nie wywraca; salon, flybridge, leżaki; dwa silniki stacjonarne (ok. 9 kn); nocą świecą okna i lampy | brak |
+| **Trimaran oceaniczny** (Ultim, 32 × 23 m, maszt 35 m) | ogromny także w fizyce (kolizje, mielizny, port); na półwietrze dużo szybszy od wiatru (do 44 kn), ale długo się rozpędza i ciężko skręca; w bryzie unosi pływak; silnik do manewrów | brak |
+| **Luksusowa motorówka** (19 m) | sam silnik: ciężka, ale mocna, rozpędza się stopniowo do ok. 54 kn (100 km/h), w ślizgu wielki kilwater; przy dużej prędkości skręca szerokim łukiem, na fali trochę zwalnia | brak |
 
 Parametry fizyki (polary, ślizg, okno wiatru latawca, wytrzymałość, działa) są w
 `backend/simulation-service/.../model/VesselClass.java`.
@@ -48,6 +52,24 @@ prawie nie reaguje na kierownicę, a przy pełnej prędkości bierze tylko szero
 kładzie się do środka i traci prędkość. **K** rzuca małą kotwicę (dodanie gazu ją podnosi); na
 kotwicy przy nabrzeżu naprawia się kadłub. Rozpędza się do ok. 26 kn. Jest lekki: staranowanie
 jachtu szkodzi głównie skuterowi.
+
+**Katamarany i trimaran** sterujesz jak jachtem (ster, grot, fok, **K** kotwica), ale nie przechylają się
+jak jednokadłubowce: dopóki wszystkie kadłuby są w wodzie, stoją prawie płasko, a gdy nacisk żagli przeważy,
+nawietrzny kadłub (na trimaranie pływak) unosi się nad wodę — panel pokazuje wtedy „KADŁUB / PŁYWAK W GÓRZE”,
+a na katamaranie załoga wychodzi na trapez. Tak płyną najszybciej, ale dalej przechył szybko rośnie i mały
+katamaran (ok. 30°) albo trimaran (ok. 16°) się wywraca: luzuj szoty. Katamaran luksusowy przechyla się
+najwyżej o kilka stopni i się nie wywraca. Lekki katamaran w linii wiatru szybko traci prędkość, więc zwrot
+przez sztag rób z rozpędem. Trimaran jest naprawdę wielki: wchodzi na mieliznę dziobem lub pływakiem (a nie
+środkiem), cały mieści się w akwenie i wypływa z portu tam, gdzie się zmieści. Katamaran luksusowy i trimaran
+mają **silniki stacjonarne**: nie ma czego opuszczać, **P** uruchamia je albo gasi, **R/V** przestawia manetkę.
+
+**Luksusowa motorówka** ma tylko silniki: **W/S** przesuwa manetkę naprzód / wstecz, a manetka zostaje tam,
+gdzie ją ustawisz (jacht trzyma prędkość), **X** daje luz, **A/D** to ster, **K** kotwica (manetka naprzód
+ją podnosi). Rozpędza się mocno, ale stopniowo: ok. 15 s do pełnej prędkości ok. 54 kn (100 km/h), po drodze
+wchodzi w ślizg. Wsteczny najpierw mocno hamuje, potem łódź powoli się cofa (ok. 5,6 kn), a ster działa
+odwrotnie. Przy dużej prędkości skręca szerokim łukiem, na fali traci kilka procent prędkości. Jest ciężka:
+staranowanie innej łodzi szkodzi przede wszystkim tamtej, a wjazd na brzeg przy pełnej prędkości mocno
+uszkadza kadłub.
 
 ### Deski: windsurfing i kitesurfing
 
