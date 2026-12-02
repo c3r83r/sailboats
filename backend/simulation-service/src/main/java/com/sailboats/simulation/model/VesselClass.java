@@ -34,18 +34,18 @@ public enum VesselClass {
     // of rig pressure once a hull flies. Beach catamaran (Hobie 16 / F18 class,
     // 5.2 m): light and fast, best on a reach; no ballast, so it flies a hull in
     // a breeze and goes over when overpowered.
-    CATAMARAN(   "catamaran", 5.0,  0.070,  75,   30,      30,     5000,     55,  0,    0,    0.55,  0.48, 1.00,      0,      0,      1.0,
+    CATAMARAN(   "catamaran", 5.0,  0.070,  75,   14,      30,     5000,     55,  0,    0,    0.55,  0.48, 1.00,      0,      0,      1.0,
         new double[] {0, 35, 42, 50, 65, 90, 110, 135, 155, 170, 180},
         new double[] {0, 0, 0.75, 1.20, 1.70, 2.15, 2.30, 1.95, 1.40, 1.05, 0.95}),
-    // 15 m cruising catamaran: heavy and very stable (hardly heels, does not
-    // capsize), points poorly, twin inboard diesels.
-    LUXCAT(      "luxcat",    3.4,  0.030,  45,   0.5,     90,     8000,     240, 0,    0,    1.55,  1.40, 1.00,      0,      0,      1.0,
+    // 15 m cruising catamaran: heavy and very stable (lifts a hull only when hard
+    // pressed, a few degrees, and never capsizes), points poorly, twin inboard diesels.
+    LUXCAT(      "luxcat",    3.4,  0.030,  45,   2.0,     90,     8000,     240, 0,    0,    1.55,  1.40, 1.00,      0,      0,      1.0,
         new double[] {0, 40, 48, 55, 70, 90, 115, 140, 160, 180},
         new double[] {0, 0, 0.60, 0.90, 1.15, 1.32, 1.38, 1.20, 1.00, 0.90}),
     // Ultim-class ocean racing trimaran (32 m x 23 m, a 35 m mast): far faster
     // than the wind on a reach, but slow to get going and to turn; it flies its
     // windward float in a breeze.
-    TRIMARAN(    "trimaran",  11.0, 0.012,  22,   5,       16,     15000,    200, 0,    0,    3.10,  2.80, 1.00,      0,      0,      1.0,
+    TRIMARAN(    "trimaran",  11.0, 0.012,  22,   4.5,     16,     15000,    200, 0,    0,    3.10,  2.80, 1.00,      0,      0,      1.0,
         new double[] {0, 38, 45, 55, 70, 90, 110, 130, 150, 165, 180},
         new double[] {0, 0, 1.30, 2.20, 3.10, 3.60, 3.80, 3.40, 2.60, 1.90, 1.50}),
     // Luxury sport yacht (19 m): engines only, like the jet ski - maxSpd is its

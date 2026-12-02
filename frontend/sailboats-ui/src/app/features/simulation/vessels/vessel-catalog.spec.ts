@@ -33,8 +33,9 @@ describe('vessel catalogue', () => {
     expect(hullFlying(VESSELS.catamaran, 3)).toBe(false);
     expect(hullFlying(VESSELS.catamaran, -9)).toBe(true);
     expect(hullFlying(VESSELS.trimaran, 3)).toBe(true);
-    // The cruising cat never lifts a hull; nor does a monohull, whatever the heel.
-    expect(hullFlying(VESSELS.luxcat, 6)).toBe(false);
+    // The cruising cat lifts one only when hard pressed; a monohull never, whatever the heel.
+    expect(hullFlying(VESSELS.luxcat, 3)).toBe(false);
+    expect(hullFlying(VESSELS.luxcat, 6)).toBe(true);
     expect(hullFlying(VESSELS.omega, 40)).toBe(false);
     expect(hullFlying(VESSELS.catamaran, Number.NaN)).toBe(false);
   });

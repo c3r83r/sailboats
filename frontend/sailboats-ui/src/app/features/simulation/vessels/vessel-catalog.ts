@@ -185,6 +185,8 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     id: 'luxcat',
     noGoDeg: 40,
     hulls: 2,
+    // Lifts a hull only when hard pressed (server Multihulls: flat 3 deg + 0.5).
+    flyHeelDeg: 3.5,
     name: 'Katamaran luksusowy',
     short: 'Lux-kat',
     description:

@@ -1014,7 +1014,8 @@ public class LakeWorld {
                 && windUnits > CRASH_GYBE_WIND && boat.getHeelLoad() < CRASH_GYBE_SHEET && !boat.isBot()) {
                 nextSpeed *= 0.6;
                 // Thrown onto the new leeward side (heel sign: wind from the new side).
-                boat.setHeel(-side * Math.min(45, 10 * windUnits));
+                // A dinghy can be laid flat; a multihull only pops its new windward hull up.
+                boat.setHeel(-side * Multihulls.gybeLurch(vessel, Math.min(45, 10 * windUnits)));
             }
             boat.setWindSide(side);
 

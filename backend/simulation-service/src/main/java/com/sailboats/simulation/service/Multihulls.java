@@ -8,13 +8,18 @@ import com.sailboats.simulation.model.VesselClass;
  * the rig's heeling force; a multihull hardly heels at all while every hull is
  * in the water - its righting moment is the boat's weight on half the beam -
  * until the heeling force overcomes it. Then the windward hull (or float) lifts
- * clear and the heel grows quickly with every extra bit of pressure, and past
- * the capsize angle it goes over (podręcznik: a catamaran does not heel, it
- * flies a hull). The big cruising cat never gets there: it creeps a few degrees
- * over and stays there.
+ * clear and the heel grows with every extra bit of pressure, and past the
+ * capsize angle it goes over (podręcznik: a catamaran does not heel, it flies a
+ * hull). Sailing fast on a reach in a breeze, trimmed as the helm trims, the
+ * beach cat and the trimaran fly a hull over a wide band of wind: the beach cat
+ * from some 10 kn of wind to well over 25, the trimaran from about 8 kn to more
+ * than 30. Only sheets hauled in hard on a reach in a strong breeze (or a
+ * close reach in a near gale) put them over. The big cruising cat lifts a hull
+ * only when hard pressed, a few degrees, and never goes over.
  *
  * <p>Pressure is the same rig pressure the keelboats heel with (true wind x
- * apparent-wind factor x sheet load x the lateral share), in wind units.
+ * apparent-wind factor x sheet load x the lateral share), in wind units
+ * (1 = 10 kn on the HUD).
  *
  * <p>A light cat also stops quickly head to wind (little momentum, a lot of
  * windage, no keel to carry her through), so it tacks more slowly than a
@@ -27,11 +32,15 @@ final class Multihulls {
      * @param flatHeel   heel (deg) reached with every hull still in the water,
      *                   at {@code lift}
      * @param lift       rig pressure at which the windward hull / float lifts
-     * @param flies      whether lifting a hull is part of the boat's sailing at all
-     * @param flyBoost   drive while flying a hull, up to {@link #PRESSED_SHARE} of the capsize heel
+     * @param flyBoost   drive while flying a hull, up to {@link #PRESSED_SHARE} of the
+     *                   capsize heel (1 = no faster: the cruising cat only digs her lee bow in)
      * @param ironsBrake how much sooner it loses its way in the no-go zone (x the coasting response)
+     * @param gybeLurch  the most (deg) a crash gybe throws her over. The boom slamming across
+     *                   pops the new windward hull up for a moment, but with the wind astern
+     *                   there is little pressure to keep it there, so the lurch alone never
+     *                   capsizes a multihull, unlike a dinghy.
      */
-    record Spec(double flatHeel, double lift, boolean flies, double flyBoost, double ironsBrake) {
+    record Spec(double flatHeel, double lift, double flyBoost, double ironsBrake, double gybeLurch) {
     }
 
     /** Beyond this share of the capsize heel a flying hull is over-pressed: no extra speed. */
@@ -39,9 +48,9 @@ final class Multihulls {
     /** A hull counts as flying this far (deg) past the heel it reaches with every hull down. */
     static final double FLY_MARGIN = 0.5;
 
-    private static final Spec CATAMARAN = new Spec(4.0, 1.25, true, 1.06, 3.5);
-    private static final Spec LUXCAT = new Spec(5.0, 3.0, false, 1.0, 1.6);
-    private static final Spec TRIMARAN = new Spec(2.0, 1.3, true, 1.04, 1.3);
+    private static final Spec CATAMARAN = new Spec(4.0, 0.85, 1.06, 3.5, 15.0);
+    private static final Spec LUXCAT = new Spec(3.0, 2.2, 1.0, 1.6, 4.0);
+    private static final Spec TRIMARAN = new Spec(2.0, 0.8, 1.04, 1.3, 8.0);
 
     private Multihulls() {
     }
@@ -76,7 +85,13 @@ final class Multihulls {
     /** True while the windward hull (float) is clear of the water. */
     static boolean flying(VesselClass v, double heelDeg) {
         Spec s = spec(v);
-        return s != null && s.flies() && Math.abs(heelDeg) > s.flatHeel() + FLY_MARGIN;
+        return s != null && Math.abs(heelDeg) > s.flatHeel() + FLY_MARGIN;
+    }
+
+    /** How far (deg, magnitude) a crash gybe throws the boat: a multihull no further than its spec allows. */
+    static double gybeLurch(VesselClass v, double dinghyLurch) {
+        Spec s = spec(v);
+        return s == null ? dinghyLurch : Math.min(dinghyLurch, s.gybeLurch());
     }
 
     /** Drive factor for the current heel: a little more with a hull just clear of the water. */
