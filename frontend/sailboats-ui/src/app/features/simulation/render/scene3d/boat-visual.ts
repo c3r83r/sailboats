@@ -56,6 +56,8 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   paraglider: { radius: 1.35, look: 1.15, wake: 1 },
   paramotor: { radius: 1.4, look: 1.15, wake: 1 },
   balloon: { radius: 2.6, look: 2.4, wake: 1 },
+  surfing: { radius: 0.6, look: 0.8, wake: 0.8 },
+  foilsurfing: { radius: 0.62, look: 0.8, wake: 0.7 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */
@@ -143,6 +145,9 @@ export interface RigParams {
   airWing: number;
   airFlying: boolean;
   airAfloat: boolean;
+  /** Surfers: paddling, riding or wiped out (null = not sent) and the foil's lift 0..1. */
+  surf: 'paddle' | 'riding' | 'wipeout' | null;
+  foilLift: number;
 }
 
 export function createRigParams(): RigParams {
@@ -201,6 +206,8 @@ export function createRigParams(): RigParams {
     airWing: 0,
     airFlying: false,
     airAfloat: false,
+    surf: null,
+    foilLift: 0,
   };
 }
 

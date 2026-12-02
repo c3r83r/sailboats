@@ -10,6 +10,7 @@ import { OmegaKit } from './dinghy-model';
 import { IceKiteKit, IceWindsurfKit } from './ice-board-models';
 import { IceboatKit } from './iceboat-model';
 import { JetSkiKit } from './jetski-model';
+import { SurfKit } from './surf-models';
 import { ModelResources } from './model-resources';
 import { MotorYachtKit } from './motoryacht-model';
 import { CatamaranKit, LuxCatKit, TrimaranKit } from './multihull-models';
@@ -152,6 +153,10 @@ export class BoatModelFactory {
           break;
         case 'jetski':
           kit = new JetSkiKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'surfing':
+        case 'foilsurfing':
+          kit = new SurfKit(this.res, this.shaper, vessel);
           break;
         case 'catamaran':
           kit = new CatamaranKit(this.res, this.shaper, this.sprayKit());

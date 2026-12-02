@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Lagoon } from '../../../../store/simulation/simulation.models';
+import { Lagoon, SurfSpot } from '../../../../store/simulation/simulation.models';
+import { reefShare } from '../surf-spots';
 import { TerrainField } from '../terrain-field';
 import { LAGOON_MAX_DEPTH, lagoonFactor } from './lagoon-zones';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
@@ -26,6 +27,9 @@ const LAGOON_SHALLOW_ALPHA = 0.28;
 const LAGOON_DEEP_ALPHA = 0.62;
 /** Depth (normalised terrain units) where the lagoon water reaches its deepest colour: the middle of the basin. */
 const LAGOON_FULL_DEPTH = 0.062;
+const REEF_COLOR = new THREE.Color('#6fcfb0'); // surf spots: sunlit reef under clear water
+const REEF_MIX = 0.6;
+const REEF_ALPHA = 0.4;
 const LAGOON_SURF = 0.2; // share of FOAM_DEPTH that still foams inside a lagoon
 /** Sea level in the shore map (the height bytes: 128 of 255), and the value from which a pixel is dry land. */
 const SHORE_SEA = (128 / 255).toFixed(5);
@@ -90,6 +94,7 @@ export class WaterSurface implements SceneModule {
   private shoalRevision = -1;
   private shoalDirty = true;
   private lagoons: readonly Lagoon[] = [];
+  private surfSpots: readonly SurfSpot[] = [];
   private step = 1;
   private segments = 0;
   private readonly basicMat: THREE.MeshStandardMaterial;
@@ -173,6 +178,15 @@ export class WaterSurface implements SceneModule {
     const next = lagoons ?? [];
     if (next !== this.lagoons) {
       this.lagoons = next;
+      this.colorsDirty = true;
+    }
+  }
+
+  /** The map's surf spots: a sandy teal bank under the water. */
+  setSurfSpots(spots: readonly SurfSpot[] | null | undefined): void {
+    const next = spots ?? [];
+    if (next !== this.surfSpots) {
+      this.surfSpots = next;
       this.colorsDirty = true;
     }
   }
@@ -361,6 +375,15 @@ export class WaterSurface implements SceneModule {
         g += (LAGOON_SHALLOW.g + (LAGOON_DEEP.g - LAGOON_SHALLOW.g) * d - g) * lag;
         b += (LAGOON_SHALLOW.b + (LAGOON_DEEP.b - LAGOON_SHALLOW.b) * d - b) * lag;
         a += (LAGOON_SHALLOW_ALPHA + (LAGOON_DEEP_ALPHA - LAGOON_SHALLOW_ALPHA) * d - a) * lag;
+      }
+      if (this.surfSpots.length) {
+        const reef = reefShare(this.surfSpots, base[i] + ox, base[i + 2] + oz);
+        if (reef > 0) {
+          r += (REEF_COLOR.r - r) * reef * REEF_MIX;
+          g += (REEF_COLOR.g - g) * reef * REEF_MIX;
+          b += (REEF_COLOR.b - b) * reef * REEF_MIX;
+          a = Math.min(a, a + (REEF_ALPHA - a) * reef);
+        }
       }
       out[v] = r;
       out[v + 1] = g;

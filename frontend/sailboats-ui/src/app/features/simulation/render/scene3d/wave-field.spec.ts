@@ -391,3 +391,35 @@ describe('WaveField drawing the server sea', () => {
     expect(w.serverDriven).toBe(false);
   });
 });
+
+describe('WaveField over a surf spot', () => {
+  const E = 1_700_000_000_000;
+  const fair = { epoch: E, direction: 90, kScale: 1, swell: 1, ripple: 1 };
+  const spot = [{ id: 's', name: 'Rafa', kind: 'reef' as const, x: 20, y: 20, radius: 6 }];
+
+  it('draws bigger waves over the spot, the open sea unchanged far from it, and normals that follow the height', () => {
+    const plain = new WaveField();
+    plain.setServerSea([fair], 10, E + 2500, 0);
+    const reef = new WaveField();
+    reef.setServerSea([fair], 10, E + 2500, 0);
+    reef.setSurfSpots(spot);
+    // Deep water everywhere: the bed does not shoal anything, so only the spot's boost counts.
+    plain.setBathymetry(flat(100));
+    reef.setBathymetry(flat(100));
+    expect(reef.height(2, 3, 10)).toBe(plain.height(2, 3, 10));
+    // The boost scales the whole surface where the bed is deep (the reef's own depth is baked into the bathymetry, see buildBathymetry).
+    let maxPlain = 0;
+    let maxReef = 0;
+    for (let z = 14; z <= 26; z += 0.1) {
+      maxPlain = Math.max(maxPlain, Math.abs(plain.height(20, z, 10)));
+      maxReef = Math.max(maxReef, Math.abs(reef.height(20, z, 10)));
+    }
+    expect(maxReef).toBeGreaterThan(2.5 * maxPlain);
+    // sampleInto agrees with height at a point on the reef's flank.
+    const pos = new Float32Array(3);
+    const nrm = new Float32Array(3);
+    reef.sampleInto(20, 17.3, 10, pos, nrm, 0);
+    expect(pos[1]).toBeCloseTo(reef.height(20, 17.3, 10), 5);
+    expect(Math.hypot(nrm[0], nrm[1], nrm[2])).toBeCloseTo(1, 5);
+  });
+});

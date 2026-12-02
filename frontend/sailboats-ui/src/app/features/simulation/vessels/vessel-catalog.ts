@@ -56,6 +56,8 @@ export interface VesselSpec {
    * landing sites, float on floats; open water lakes only, unarmed, no crew.
    */
   air?: AircraftKind;
+  /** Surfers (server: Surfing): the surfboard, or the foil board that rises on its foil. */
+  surf?: 'board' | 'foil';
   /** Aircraft: wingspan / rotor diameter / envelope diameter (world units). */
   span?: number;
 }
@@ -457,7 +459,50 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     stats: { speed: 1, agility: 1, toughness: 2, firepower: 0 },
     air: 'balloon',
   },
+  surfing: {
+    id: 'surfing',
+    noGoDeg: 0,
+    name: 'Surfing',
+    short: 'Surfing',
+    description:
+      'Deska surfingowa: wiosłujesz leżąc (W), łapiesz falę i wstajesz Spacją. Na fali ciągnie cię grawitacja po jej stoku — A/D to dolny skręt i cutback. Prosto w dół kończy zjazd, przez grzbiet tracisz falę, za stromo to wywrotka. Fale poniżej 0,4 m się nie łapią; największe i najczystsze są na rafach. Bez żagla, bez dział.',
+    length: 0.5,
+    beam: 0.14,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'wiosłowanie do ok. 5 kn, na fali ~10–15 kn',
+    stats: { speed: 3, agility: 5, toughness: 1, firepower: 0 },
+    surf: 'board',
+  },
+  foilsurfing: {
+    id: 'foilsurfing',
+    noGoDeg: 0,
+    name: 'Foilsurfing',
+    short: 'Foil',
+    description:
+      'Deska z hydroskrzydłem: łapiesz falę jak surfer, a potem skrzydło unosi deskę pół metra nad wodę przy bardzo małym oporze. Pompuj (Shift, co ok. 0,8 s), żeby lecieć między falami — za wolno i skrzydło siada na wodzie. Wymaga rytmu i wyczucia; wywrotka bywa spektakularna.',
+    length: 0.55,
+    beam: 0.13,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'lot na foilu, pompowanie Shift',
+    stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
+    surf: 'foil',
+  },
 };
+
+/** Surfers (surfboard, foil board): they paddle onto waves instead of sailing. */
+export function isSurfer(spec: VesselSpec | undefined | null): boolean {
+  return !!spec?.surf;
+}
 
 /** Aircraft (helicopter, floatplane, paragliders, balloon): they fly instead of floating. */
 export function isAircraft(spec: VesselSpec | undefined | null): boolean {
@@ -471,6 +516,8 @@ export const VESSEL_ORDER: VesselClass[] = [
   'windsurf',
   'kite',
   'jetski',
+  'surfing',
+  'foilsurfing',
   // Aircraft: the picker shows them as a group of their own (after the water craft).
   'helicopter',
   'floatplane',
@@ -518,6 +565,8 @@ const ON_ICE: Partial<Record<VesselClass, VesselClass>> = {
   jetski: 'iceboat_dn',
   windsurf: 'ice_windsurf',
   kite: 'ice_kite',
+  surfing: 'ice_windsurf',
+  foilsurfing: 'ice_kite',
 };
 const ON_WATER: Partial<Record<VesselClass, VesselClass>> = {
   iceboat_dn: 'omega',
