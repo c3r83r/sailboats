@@ -32,6 +32,8 @@ import { BoatModelFactory, BoatVisual, RigParams, createRigParams } from '../../
 import { VESSEL_FRAMING, vesselWorldLength } from '../../render/scene3d/boat-visual';
 import { vesselOf } from '../../vessels/vessel-catalog';
 import { BuoyLayer } from '../../render/scene3d/buoy-layer';
+import { CrewFigures, pickBoat } from '../../render/scene3d/crew-figures';
+import { TapDetector } from '../../crew/crew';
 import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
 import { CompassOverlay } from '../../render/scene3d/compass-overlay';
 import { LakeShore } from '../../render/scene3d/lake-shore';
@@ -191,6 +193,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   /** Player marks: everyone's shared ones and the player's own private ones (dropped with B / Shift+B). */
   @Input() sharedMarks: Mark[] = [];
   @Input() myMarks: Mark[] = [];
+  /** The boat the camera follows when not our own: the one we ride as crew. */
+  @Input() focusBoatId: string | null = null;
+  /** The boat under the pointer changed (null = none); a click (not a camera drag) on one. */
+  @Output() readonly boatHover = new EventEmitter<string | null>();
+  @Output() readonly boatClick = new EventEmitter<string>();
   /** Emitted (asynchronously) when a WebGL context can't be created. */
   @Output() readonly webglUnavailable = new EventEmitter<void>();
   /** Emitted (with 'low') when the chosen quality can't run here (no WebGL2, shader error). */
@@ -219,6 +226,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private ambient: SceneModule[] = [];
   private wake?: WakeEffect;
   private boatFactory?: BoatModelFactory;
+  private crewFigures?: CrewFigures;
   /** The towns' windsurfers and kiters (scenery, on the boats' own models). */
   private locals?: LocalsLayer;
   private labels?: NameLabels;
@@ -318,10 +326,18 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   // Left-button drag (or a finger) orbits and tilts the chase camera.
   private drag: { id: number; x: number; y: number } | null = null;
 
+  // A short, still press is a click on a boat (asks to board it), not a drag.
+  private readonly tap = new TapDetector();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private hoverId: string | null = null;
+  private hoverAt = 0;
+
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 || !this.chase || this.drag) {
       return;
     }
+    this.tap.down(e.clientX, e.clientY, performance.now());
     this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     const canvas = this.renderer?.domElement;
     if (canvas) {
@@ -333,9 +349,18 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   private readonly onPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
-    if (!drag || e.pointerId !== drag.id) {
+    if (!drag) {
+      // Pointer over the lake: tell which boat is under it (a few times a second).
+      if (performance.now() - this.hoverAt > 80) {
+        this.hoverAt = performance.now();
+        this.setHover(this.boatUnder(e.clientX, e.clientY));
+      }
       return;
     }
+    if (e.pointerId !== drag.id) {
+      return;
+    }
+    this.tap.move(e.clientX, e.clientY);
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     drag.x = e.clientX;
@@ -353,9 +378,48 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       if (canvas.hasPointerCapture?.(e.pointerId)) {
         canvas.releasePointerCapture(e.pointerId);
       }
-      canvas.style.cursor = 'grab';
+      canvas.style.cursor = this.hoverId ? 'pointer' : 'grab';
+    }
+    if (this.tap.up(e.clientX, e.clientY, performance.now()) && e.type === 'pointerup') {
+      const id = this.boatUnder(e.clientX, e.clientY);
+      if (id) {
+        this.zone.run(() => this.boatClick.emit(id));
+      }
     }
   };
+
+  private readonly onPointerLeave = (): void => {
+    if (!this.drag) {
+      this.setHover(null);
+    }
+  };
+
+  // Another player's boat under the pointer (hull and rig), not ours or the one we ride.
+  private boatUnder(clientX: number, clientY: number): string | null {
+    const canvas = this.renderer?.domElement;
+    if (!canvas || !this.chase) {
+      return null;
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) {
+      return null;
+    }
+    this.pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointerNdc, this.chase.camera);
+    return pickBoat(this.raycaster.ray, this.boatVisuals, [this.playerBoatId, this.focusBoatId]);
+  }
+
+  private setHover(id: string | null): void {
+    if (id === this.hoverId) {
+      return;
+    }
+    this.hoverId = id;
+    const canvas = this.renderer?.domElement;
+    if (canvas && !this.drag) {
+      canvas.style.cursor = id ? 'pointer' : 'grab';
+    }
+    this.zone.run(() => this.boatHover.emit(id));
+  }
 
   // Terrain height under a point (keeps the chase camera out of the hills).
   private readonly groundAt = (x: number, z: number): number | null => this.world?.groundY(x, z) ?? null;
@@ -433,6 +497,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     ];
     this.wake = new WakeEffect(scene);
     this.boatFactory = new BoatModelFactory();
+    this.crewFigures = new CrewFigures();
     this.locals = new LocalsLayer(scene, this.boatFactory, this.groundAt);
     this.labels = new NameLabels(scene);
     this.shore = new LakeShore(scene);
@@ -453,6 +518,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       renderer.domElement.addEventListener('pointermove', this.onPointerMove);
       renderer.domElement.addEventListener('pointerup', this.onPointerUp);
       renderer.domElement.addEventListener('pointercancel', this.onPointerUp);
+      renderer.domElement.addEventListener('pointerleave', this.onPointerLeave);
       // Drags turn the camera, not the page; the cursor shows it can be grabbed.
       renderer.domElement.style.touchAction = 'none';
       renderer.domElement.style.cursor = 'grab';
@@ -476,6 +542,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.renderer?.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer?.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.renderer?.domElement.removeEventListener('pointercancel', this.onPointerUp);
+    this.renderer?.domElement.removeEventListener('pointerleave', this.onPointerLeave);
     this.resizeObserver?.disconnect();
 
     for (const visual of this.boatVisuals.values()) {
@@ -486,6 +553,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.labels?.dispose();
     this.locals?.dispose();
     this.boatFactory?.dispose();
+    this.crewFigures?.dispose();
     this.buoyLayer?.dispose();
     this.markLayer?.dispose();
     this.projectileLayer?.dispose();
@@ -618,7 +686,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.waves.setSea(this.weather?.waveHeight, this.weather?.wavePeriod);
 
     this.interp.update(this.boats, dt, this.serverTime);
-    const playerPose = this.playerBoatId ? this.interp.get(this.playerBoatId) : undefined;
+    // The camera follows our boat, or the one we ride as crew.
+    const focusId = this.focusBoatId ?? this.playerBoatId;
+    const playerPose = focusId ? this.interp.get(focusId) : undefined;
     frame.focusX = playerPose ? playerPose.x : this.worldWidth / 2;
     frame.focusY = playerPose ? playerPose.y : this.worldHeight / 2;
     // The sea eases into each weather update instead of jumping (see WaveField.step).
@@ -678,7 +748,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       playerPose ? { x: playerPose.x, y: playerPose.y, headingDeg: playerPose.headingRad * RAD2DEG } : undefined,
       this.boats,
       this.buoys,
-      this.playerBoatId,
+      focusId,
       this.marks,
       // Mega / giga lakes: the next harbours lie far beyond the haze, show their bearings.
       this.worldWidth > COMPASS_HARBOURS_FROM_WIDTH ? this.map?.ports ?? NO_PORTS : NO_PORTS,
@@ -739,8 +809,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       }
       this.seenBoats.add(boat.boatId);
       const isPlayer = boat.boatId === this.playerBoatId;
+      const isFocus = boat.boatId === (this.focusBoatId ?? this.playerBoatId);
       const vessel = vesselOf(boat.vessel).id;
-      if (isPlayer) {
+      if (isFocus) {
         const framing = VESSEL_FRAMING[vessel];
         this.chase?.setFraming(framing.radius, framing.look);
         this.playerSize = (vesselWorldLength(vessel) / SLOOP_WORLD_LENGTH) * framing.wake;
@@ -785,7 +856,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
         visual.lift += (liftTarget - visual.lift) * jumpK;
         visual.jumpPitch += (pitchTarget - visual.jumpPitch) * jumpK;
       }
-      if (isPlayer) {
+      if (isFocus) {
         this.playerLift = visual.lift;
       }
 
@@ -824,7 +895,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       // Sails and burgee follow the true wind at the boat when the server sends it.
       const windDir = boat.windDir ?? this.windDirection;
       this.updateRig(boat, visual, isPlayer, heelDeg, sunk, capsized, gust, t, dt, windDir, pose);
-      if (isPlayer && visual.focusActive) {
+      this.crewFigures?.sync(visual.body, vessel, boat.crew?.length ?? 0);
+      if (isFocus && visual.focusActive) {
         // Keep the player's kite in frame.
         const f = this.vFocus.copy(visual.focus).applyQuaternion(g.quaternion).add(g.position);
         this.chase?.setSubject(f.x, f.y, f.z, true);

@@ -98,5 +98,34 @@ export class SimulationEffects {
     { dispatch: false },
   );
 
+  crew$ = createEffect(
+    () =>
+      this.actions$.pipe(
+        ofType(
+          SimulationActions.requestBoarding,
+          SimulationActions.cancelBoarding,
+          SimulationActions.answerBoarding,
+          SimulationActions.disembark,
+          SimulationActions.putOffCrew,
+        ),
+        tap((action) => {
+          const ws = this.simulationWsService;
+          switch (action.type) {
+            case SimulationActions.requestBoarding.type:
+              return ws.sendBoardRequest(action.boatId);
+            case SimulationActions.cancelBoarding.type:
+              return ws.sendBoardCancel();
+            case SimulationActions.answerBoarding.type:
+              return ws.sendBoardAnswer(action.boatId, action.accept);
+            case SimulationActions.disembark.type:
+              return ws.sendDisembark();
+            default:
+              return ws.sendPutOff(action.boatId);
+          }
+        }),
+      ),
+    { dispatch: false },
+  );
+
   constructor(private actions$: Actions, private simulationWsService: SimulationWsService) {}
 }

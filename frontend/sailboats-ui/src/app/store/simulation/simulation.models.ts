@@ -93,6 +93,37 @@ export interface BoatState {
   throttle?: number;
   /** Going astern (outboard, jet ski): the hull moves stern first, `speed` stays positive. Omitted otherwise. */
   reversing?: boolean;
+  /** Players aboard as crew (besides the captain), in boarding order; omitted when none. */
+  crew?: CrewMember[];
+  /** Milliseconds until the guns fire again: the boat's one reload, shared by everyone aboard (omitted when ready). */
+  reloadMs?: number;
+}
+
+/** A player riding another player's boat; their own boat is out of the water meanwhile. */
+export interface CrewMember {
+  id: string;
+  name: string;
+  kills?: number;
+  deaths?: number;
+}
+
+/** A boarding request: the other player (requester, or the captain asked) and the time left to answer. */
+export interface BoardingRequest {
+  id: string;
+  name?: string;
+  expiresInMs: number;
+}
+
+/**
+ * What the player sees of boarding (sent only to them, only while there is
+ * something): requests to come aboard their boat, their own request waiting
+ * for a captain, and the latest outcome (`seq` grows with every new one; the
+ * `code` is worded by the client, `name` is the other player).
+ */
+export interface CrewView {
+  requests?: BoardingRequest[];
+  outgoing?: BoardingRequest;
+  notice?: { seq: number; code: string; name?: string };
 }
 
 export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
@@ -361,6 +392,8 @@ export interface SimulationSnapshot {
   lightning?: LightningStrike[];
   /** Present only when the marks changed (keep the last ones otherwise). */
   marks?: MarksUpdate;
+  /** Boarding requests / outcomes for this player; absent = nothing pending. */
+  crew?: CrewView;
   yourBoatId?: string;
   worldWidth?: number;
   worldHeight?: number;
@@ -391,6 +424,8 @@ export interface SimulationState {
   /** Player marks from the last snapshot that carried them: everyone's shared ones and our private ones. */
   sharedMarks: Mark[];
   myMarks: Mark[];
+  /** Boarding business from the last snapshot (null = nothing pending). */
+  crew: CrewView | null;
   playerBoatId: string | null;
   windDirection: number;
   windStrength: number;

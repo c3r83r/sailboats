@@ -29,6 +29,7 @@ export const selectForecast = createSelector(selectSimulationState, (state) => s
 export const selectLightning = createSelector(selectSimulationState, (state) => state.lightning);
 export const selectSharedMarks = createSelector(selectSimulationState, (state) => state.sharedMarks);
 export const selectMyMarks = createSelector(selectSimulationState, (state) => state.myMarks);
+export const selectCrewView = createSelector(selectSimulationState, (state) => state.crew);
 export const selectPlayerBoatId = createSelector(selectSimulationState, (state) => state.playerBoatId);
 export const selectControls = createSelector(selectSimulationState, (state) => state.controls);
 export const selectLakes = createSelector(selectSimulationState, (state) => state.lakes);
