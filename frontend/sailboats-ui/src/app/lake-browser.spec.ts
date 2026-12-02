@@ -220,6 +220,8 @@ describe('lake browser', () => {
       'Windsurfing',
       'Kitesurfing',
       'Skuter wodny',
+      'Surfing',
+      'Foilsurfing',
       'Katamaran',
       'Katamaran luksusowy',
       'Trimaran oceaniczny',

@@ -9,7 +9,7 @@
 // frame: +x = bow, +y = starboard, SPRITE_UNITS_PER_WORLD_UNIT units per world
 // unit, so every hull comes out at its catalogue length and beam.
 
-import { ForesailKind, SailControl, VesselClass } from '../../../../store/simulation/simulation.models';
+import { ForesailKind, SailControl, SurfState, VesselClass } from '../../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../../helm/helm-model';
 import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingFactor } from '../../shared/sim-math';
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
@@ -148,6 +148,9 @@ export interface VesselFrame2D {
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;
+  /** Surfers: paddling, riding or wiped out (null for the others) and the foil's lift 0..1. */
+  surf: SurfState | null;
+  foilLift: number;
   /** Animation phase (rad, ~2.4 per second). */
   phase: number;
   /** Frame time (s). */
@@ -204,6 +207,8 @@ export function createVesselFrame2D(): VesselFrame2D {
     engineDown: false,
     engineOn: false,
     throttle: 0,
+    surf: null,
+    foilLift: 0,
     phase: 0,
     dt: 0.016,
     scale: 1,
@@ -355,6 +360,11 @@ const WS_ARM = 3;
 /** Control-point offset of each wishbone tube (gives a ~1.6 unit half-width). */
 const WISHBONE_CTRL = 3.2;
 
+const SURF_L = halfLength(VESSELS.surfing);
+const SURF_B = halfBeam(VESSELS.surfing);
+const FOIL_L = halfLength(VESSELS.foilsurfing);
+const FOIL_B = halfBeam(VESSELS.foilsurfing);
+
 const KB_L = halfLength(VESSELS.kite);
 const KB_B = halfBeam(VESSELS.kite);
 
@@ -421,6 +431,8 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   omega: layoutFor(VESSELS.omega, OM_BOW),
   windsurf: layoutFor(VESSELS.windsurf, WS_L),
   kite: layoutFor(VESSELS.kite, KB_L),
+  surfing: layoutFor(VESSELS.surfing, SURF_L),
+  foilsurfing: layoutFor(VESSELS.foilsurfing, FOIL_L),
   // A powered deep-V: a wake like a boat half again its size (as in 3D).
   jetski: { ...layoutFor(VESSELS.jetski, JS_L), wake: clamp((1.5 * VESSELS.jetski.beam) / VESSELS.sloop.beam, 0.4, 1.6) },
   catamaran: layoutFor(VESSELS.catamaran, halfLength(VESSELS.catamaran)),
@@ -1716,6 +1728,10 @@ export class Vessels2D {
         break;
       case 'jetski':
         this.drawJetSki(ctx, f);
+        break;
+      case 'surfing':
+      case 'foilsurfing':
+        drawSurfer2D(ctx, f);
         break;
       case 'catamaran':
       case 'luxcat':
@@ -3281,4 +3297,97 @@ function drawRiderOnFoot(
     ctx.restore();
   }
   drawRider(ctx, x, y);
+}
+
+/**
+ * A surfer seen from above (local frame, bow toward +x): the board with a
+ * stringer and the identity colour on the nose; prone and paddling, the rider
+ * lies along it with an arm stroking each side; popped up, he stands across it
+ * in a surf stance (crouching into turns); wiped out, the board floats loose
+ * with the surfer in the water beside it. The foil board shows its wing and a
+ * shadow while it flies.
+ */
+export function drawSurfer2D(ctx: CanvasRenderingContext2D, f: VesselFrame2D): void {
+  const foil = f.vessel === 'foilsurfing';
+  const hl = foil ? FOIL_L : SURF_L;
+  const hb = foil ? FOIL_B : SURF_B;
+  const state: SurfState = f.sunk ? 'wipeout' : f.surf ?? 'paddle';
+  const lift = foil && state === 'riding' ? clamp(f.foilLift, 0, 1) : 0;
+  const rudder = Number.isFinite(f.rudder) ? clamp(f.rudder, -1, 1) : 0;
+  const speed = Number.isFinite(f.speed) ? f.speed : 0;
+  if (state === 'wipeout') {
+    drawSwimmer(ctx, -hl * 0.3, hb * 3.2, f.phase);
+    ctx.save();
+    ctx.translate(hl * 0.25, -hb * 1.4);
+    ctx.rotate(0.35);
+  }
+  if (lift > 0.05) {
+    // The flying board throws a shadow on the water below it.
+    ctx.fillStyle = 'rgba(0, 20, 30, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(hl * 0.05, hb * 0.6, hl * 0.95, hb * 0.9, 0, 0, TAU);
+    ctx.fill();
+  } else if (state === 'riding' && speed > 1.2) {
+    drawSpray(ctx, -hl * 0.5, hb * 0.9, 4, rudder >= 0 ? 1 : -1, f.phase, clamp(speed / 5, 0.2, 0.8));
+  }
+  // The board: a pointed oval.
+  ctx.fillStyle = foil ? '#e8f0f4' : '#f4efe2';
+  ctx.beginPath();
+  ctx.moveTo(hl, 0);
+  ctx.quadraticCurveTo(hl * 0.55, hb * 1.05, -hl * 0.6, hb);
+  ctx.quadraticCurveTo(-hl * 1.02, hb * 0.8, -hl * 1.02, 0);
+  ctx.quadraticCurveTo(-hl * 1.02, -hb * 0.8, -hl * 0.6, -hb);
+  ctx.quadraticCurveTo(hl * 0.55, -hb * 1.05, hl, 0);
+  ctx.fill();
+  ctx.strokeStyle = '#1c2228';
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(40, 50, 60, 0.45)';
+  ctx.lineWidth = 0.35;
+  line(ctx, -hl * 0.85, 0, hl * 0.85, 0);
+  ctx.fillStyle = f.color.flag;
+  ctx.beginPath();
+  ctx.moveTo(hl, 0);
+  ctx.quadraticCurveTo(hl * 0.8, hb * 0.6, hl * 0.52, hb * 0.78);
+  ctx.lineTo(hl * 0.52, -hb * 0.78);
+  ctx.quadraticCurveTo(hl * 0.8, -hb * 0.6, hl, 0);
+  ctx.fill();
+  if (foil && lift > 0.05) {
+    // The wing under the board, a thin bar across it.
+    ctx.fillStyle = 'rgba(30, 40, 50, 0.7)';
+    ctx.fillRect(hl * 0.1, -hb * 2.6, hl * 0.16, hb * 5.2);
+  }
+  if (state === 'paddle') {
+    // Prone: head up, arms stroking alternately.
+    const stroke = Math.sin(f.phase * 7 * clamp(speed / 1.2, 0.2, 1));
+    ctx.fillStyle = RIDER_SUIT;
+    ctx.beginPath();
+    ctx.ellipse(-hl * 0.1, 0, hl * 0.42, hb * 0.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = RIDER_SUIT;
+    ctx.lineWidth = 0.55;
+    line(ctx, hl * 0.18, hb * 0.35, hl * 0.4 + stroke * 0.6, hb * 1.3);
+    line(ctx, hl * 0.18, -hb * 0.35, hl * 0.4 - stroke * 0.6, -hb * 1.3);
+    ctx.fillStyle = RIDER_HEAD;
+    disc(ctx, hl * 0.3, 0, 0.9);
+  } else if (state === 'riding') {
+    // Standing across the board, crouching into the turn: wider and lower on the inside rail.
+    const crouch = clamp(Math.abs(rudder), 0, 1);
+    ctx.fillStyle = RIDER_SUIT;
+    ctx.beginPath();
+    ctx.ellipse(-hl * 0.05, rudder * hb * 0.3, 1.0 + crouch * 0.4, hb * 0.95 + crouch * 0.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = RIDER_SUIT;
+    ctx.lineWidth = 0.5;
+    line(ctx, -hl * 0.05, hb * 0.6, hl * 0.12, hb * (1.5 + crouch * 0.4));
+    line(ctx, -hl * 0.05, -hb * 0.6, -hl * 0.18, -hb * (1.5 + crouch * 0.4));
+    ctx.fillStyle = RIDER_HEAD;
+    disc(ctx, -hl * 0.05, rudder * hb * 0.3, 0.85);
+  }
+  if (state === 'wipeout') {
+    ctx.restore();
+  }
+  if (f.isPlayer) {
+    drawPlayerMark(ctx, hl * 0.95, 0.9);
+  }
 }

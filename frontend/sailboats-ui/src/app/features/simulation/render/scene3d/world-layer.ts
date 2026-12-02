@@ -11,6 +11,10 @@ import { QualityProfile } from './quality';
 import { FrameContext, SceneModule } from './scene-types';
 import { TerrainMesh, TerrainRelief } from './terrain-mesh';
 import { TownMesh } from './town-mesh';
+import { SurfSpot } from '../../../../store/simulation/simulation.models';
+import { SpotEffect, spotEffect } from '../surf-spots';
+
+const SPOT_FX: SpotEffect = { boost: 1, boostX: 0, boostY: 0, reefDepth: Infinity };
 import { Bathymetry } from './wave-field';
 
 /** The wave bathymetry reaches this far (world units) past the lake rectangle, over the bank. */
@@ -67,7 +71,7 @@ export class WorldLayer implements SceneModule {
       return null;
     }
     if (!this.waveBed || this.waveBedW !== lakeWidth || this.waveBedH !== lakeHeight) {
-      this.waveBed = buildBathymetry(this.field, this.relief, this.mapRef?.lagoons ?? [], lakeWidth, lakeHeight);
+      this.waveBed = buildBathymetry(this.field, this.relief, this.mapRef?.lagoons ?? [], lakeWidth, lakeHeight, this.mapRef?.surfSpots ?? []);
       this.waveBedW = lakeWidth;
       this.waveBedH = lakeHeight;
     }
@@ -142,6 +146,7 @@ export function buildBathymetry(
   lagoons: readonly Lagoon[],
   lakeWidth: number,
   lakeHeight: number,
+  surfSpots: readonly SurfSpot[] = [],
 ): Bathymetry {
   const cell = field.cell;
   const pad = Math.max(2, Math.ceil(BANK_MARGIN / cell));
@@ -167,6 +172,11 @@ export function buildBathymetry(
         if (d > 0 && lagoons.length && -h < LAGOON_MAX_DEPTH) {
           d *= 1 - (1 - LAGOON_WAVE_DEPTH) * lagoonFactor(lagoons, x, z);
         }
+      }
+      if (d > 0 && surfSpots.length) {
+        // A surf spot's reef is shallower than the lake bed; its swell boost counts as more water (SeaState.surfaceFactor).
+        const fx = spotEffect(surfSpots, x, z, SPOT_FX);
+        d = Math.min(d, fx.reefDepth) / fx.boost;
       }
       depth[J * cols + I] = d;
     }

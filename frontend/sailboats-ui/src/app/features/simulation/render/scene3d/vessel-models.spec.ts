@@ -159,6 +159,8 @@ describe('vessel models', () => {
       paraglider: 0,
       paramotor: 0,
       balloon: 0,
+      surfing: 0,
+      foilsurfing: 0,
     };
     for (const vessel of VESSEL_ORDER) {
       expect(factory.createBoat('g', false, vessel).cannonPivots.length).toBe(guns[vessel]);

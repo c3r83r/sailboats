@@ -158,4 +158,20 @@ public class BoatState {
     private double groundVx;
     private double groundVy;
     private long idleSince;
+    // Surfers (service/Surfing): paddle / riding / wipeout, since when, the wave
+    // window position (0 crest .. 1 trough, NaN = no swell), the swell's height
+    // (m), the foil's lift (0..1), the last pop-up verdict and when, the pump key
+    // and its last stroke, a pop-up retry lock.
+    private String surfState = "paddle";
+    private long surfSince;
+    private double surfWave = Double.NaN;
+    private double surfHeightM;
+    private double surfCatch;
+    private double foilLift;
+    private String surfNote;
+    private long surfNoteAt;
+    private boolean pumpHeld;
+    private long pumpAt;
+    private double pumpEfficiency;
+    private long surfLockUntil;
 }

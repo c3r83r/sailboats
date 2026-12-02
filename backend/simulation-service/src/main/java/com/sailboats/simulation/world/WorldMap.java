@@ -30,6 +30,7 @@ public final class WorldMap {
     private final List<HarborPlanner.Waterway> waterways;
     private final List<TerrainGenerator.Lagoon> lagoons;
     private final List<Airfields.Site> airfields;
+    private final List<com.sailboats.common.dto.SurfSpotDto> surfSpots;
 
     private static final String[] LAGOON_NAMES = {
         "Laguna Mewia", "Płycizna Kormoranów", "Laguna Bursztynowa", "Zalew Trzcinowy", "Laguna Rybitw",
@@ -39,7 +40,8 @@ public final class WorldMap {
 
     private WorldMap(TerrainGrid terrain, List<IslandDto> islands, WorldMapDto dto,
                      List<HarborPlanner.Port> ports, List<HarborPlanner.Waterway> waterways,
-                     List<TerrainGenerator.Lagoon> lagoons, List<Airfields.Site> airfields) {
+                     List<TerrainGenerator.Lagoon> lagoons, List<Airfields.Site> airfields,
+                     List<com.sailboats.common.dto.SurfSpotDto> surfSpots) {
         this.terrain = terrain;
         this.islands = islands;
         this.dto = dto;
@@ -47,6 +49,7 @@ public final class WorldMap {
         this.waterways = waterways;
         this.lagoons = lagoons;
         this.airfields = airfields;
+        this.surfSpots = surfSpots;
     }
 
     public static WorldMap generate(long seed, LakeSize size) {
@@ -97,11 +100,13 @@ public final class WorldMap {
         List<AirfieldDto> airfieldDtos = airfields.stream()
             .map(a -> new AirfieldDto(a.id(), a.kind(), a.x(), a.y(), a.heading(), a.size()))
             .toList();
+        List<com.sailboats.common.dto.SurfSpotDto> surfSpots = SurfSpots.plan(seed, grid, plan.ports(), width, height,
+            size.isArchipelago());
         WorldMapDto dto = new WorldMapDto(seed,
             new TerrainGridDto(grid.cols(), grid.rows(), grid.cell(), grid.encodeHeights()),
-            portDtos, waterwayDtos, landmarkDtos, List.copyOf(lagoonDtos), airfieldDtos);
+            portDtos, waterwayDtos, landmarkDtos, List.copyOf(lagoonDtos), airfieldDtos, surfSpots);
         return new WorldMap(grid, List.copyOf(islands), dto, plan.ports(), plan.waterways(), terrain.lagoons(),
-            airfields);
+            airfields, surfSpots);
     }
 
     /**
@@ -133,6 +138,15 @@ public final class WorldMap {
     /** The terrain as a keelboat sees it (lagoon shoals count as shore). */
     public TerrainGrid keelTerrain() {
         return terrain.keelView();
+    }
+
+    /** Surf spots {x, y, radius}: reefs the swell breaks on. */
+    public List<double[]> surfSpots() {
+        List<double[]> out = new ArrayList<>(surfSpots.size());
+        for (com.sailboats.common.dto.SurfSpotDto s : surfSpots) {
+            out.add(new double[] {s.x(), s.y(), s.radius()});
+        }
+        return out;
     }
 
     /** Lagoons {x, y, radius}: shallow board spots. */

@@ -148,7 +148,7 @@ class VesselTest {
     @Test
     void eachVesselHasOneNoGoAngleAndABestUpwindAngle() {
         for (VesselClass v : VesselClass.values()) {
-            if (v.motorOnly() || v.aircraft()) {
+            if (v.motorOnly() || v.aircraft() || v.surf()) {
                 // No sails: the wind never drives it, on any course.
                 for (double beta = 0; beta <= 180; beta += 15) {
                     assertThat(v.polar(beta)).as(v + " at " + beta).isZero();

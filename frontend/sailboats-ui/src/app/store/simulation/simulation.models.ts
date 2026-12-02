@@ -127,7 +127,22 @@ export interface BoatState {
   gearIdx?: number;
   gearSize?: number;
   gearFoil?: boolean;
+  /**
+   * Surfers: paddle | riding | wipeout, the position on the wave face (0 crest .. 1 trough;
+   * missing without a swell), the swell's height (m), how ready the pop-up is (0..1), the
+   * foil's ride height (m), the last verdict (small, early, late, slow, wipeout, up, lost, back,
+   * down) and the last pump stroke's quality (0..1).
+   */
+  surf?: SurfState;
+  surfWave?: number;
+  surfHeight?: number;
+  surfCatch?: number;
+  foilHeight?: number;
+  surfNote?: string;
+  surfPump?: number;
 }
+
+export type SurfState = 'paddle' | 'riding' | 'wipeout';
 
 /** A player riding another player's boat; their own boat is out of the water meanwhile. */
 export interface CrewMember {
@@ -180,7 +195,10 @@ export type VesselClass =
   | 'floatplane'
   | 'paraglider'
   | 'paramotor'
-  | 'balloon';
+  | 'balloon'
+  // Surfers (open water): a surfboard and a foil board; paddle, catch a wave, ride it.
+  | 'surfing'
+  | 'foilsurfing';
 
 /**
  * Season of a lake, chosen when it is created. Summer: open water. Winter:
@@ -403,6 +421,8 @@ export interface WorldMap {
   lagoons?: Lagoon[];
   /** The aircraft's landing sites (missing from an older server). */
   airfields?: Airfield[];
+  /** Surf spots: reefs where the swell grows and breaks (missing from an older server). */
+  surfSpots?: SurfSpot[];
 }
 
 /**
@@ -423,6 +443,15 @@ export interface Airfield {
 }
 
 export type AirfieldKind = 'helipad' | 'field' | 'launch' | 'seaplane';
+
+export interface SurfSpot {
+  id: string;
+  name: string;
+  kind: 'reef' | 'point' | 'beach';
+  x: number;
+  y: number;
+  radius: number;
+}
 
 export interface Lagoon {
   id: string;

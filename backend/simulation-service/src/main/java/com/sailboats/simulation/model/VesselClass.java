@@ -92,6 +92,15 @@ public enum VesselClass {
         new double[] {0, 0}),
     BALLOON(     "balloon",   6.0,  0.05,  12,   0,       90,     4000,     60,  0,    0,    0.60,  0.90, 1.00,      0,      0,      1.0,
         new double[] {0, 180},
+        new double[] {0, 0}),
+    // Surfers (service/Surfing): paddle out, catch a wave, ride its face. No sails
+    // (flat zero polar); maxSpd is the top speed on a wave (units/s), turn the
+    // carve rate (deg/s). The foil board flies above the water on its foil.
+    SURFING(     "surfing",   6.0,  0.05,  75,   0,       90,     3000,     30,  0,    0,    0.35,  0.30, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0}),
+    FOILSURFING( "foilsurfing", 8.0, 0.05, 70,   0,       90,     3000,     30,  0,    0,    0.35,  0.30, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
         new double[] {0, 0});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
@@ -227,7 +236,7 @@ public enum VesselClass {
 
     /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran; on ice the iceboats too). */
     public boolean shallowDraft() {
-        return board() || this == JETSKI || this == CATAMARAN || iceboat();
+        return board() || this == JETSKI || this == CATAMARAN || iceboat() || surf();
     }
 
     /** Sailing multihulls (catamarans, the trimaran): heel and capsize follow service/Multihulls. */
@@ -237,7 +246,7 @@ public enum VesselClass {
 
     /** Runs up a sandy beach unhurt and stops at the water's edge (boards, the beach catamaran). */
     public boolean beachable() {
-        return board() || this == CATAMARAN;
+        return board() || this == CATAMARAN || surf();
     }
 
     /**
@@ -254,6 +263,7 @@ public enum VesselClass {
             case TRIMARAN -> 1.5;
             // Ice craft are light frames on runners (but they close fast).
             case ICE_WINDSURF, ICE_KITE -> 0.2;
+            case SURFING, FOILSURFING -> 0.1;
             case ICEBOAT_DN -> 0.3;
             case ICEBOAT_DUO -> 0.4;
             case ICEBOAT_CLASSIC -> 0.7;
@@ -392,6 +402,11 @@ public enum VesselClass {
         return this == KITE || this == ICE_KITE;
     }
 
+    /** Surfers (surfboard, foil board): paddling and riding waves, see service/Surfing. */
+    public boolean surf() {
+        return this == SURFING || this == FOILSURFING;
+    }
+
     /** A windsurf rig (on water or on skates). */
     public boolean windsurf() {
         return this == WINDSURF || this == ICE_WINDSURF;
@@ -419,6 +434,8 @@ public enum VesselClass {
             case OMEGA, JETSKI -> ICEBOAT_DN;
             case WINDSURF -> ICE_WINDSURF;
             case KITE -> ICE_KITE;
+            case SURFING -> ICE_WINDSURF;
+            case FOILSURFING -> ICE_KITE;
             default -> ICEBOAT_DUO;
         };
     }

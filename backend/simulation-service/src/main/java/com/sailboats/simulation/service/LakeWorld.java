@@ -345,6 +345,7 @@ public class LakeWorld {
     // The same terrain for keelboats: lagoon shoals count as shore.
     private final TerrainGrid keelTerrain;
     private final List<double[]> lagoons;
+    private final List<double[]> surfSpots;
     private final List<IslandDto> islandDtos;
     private final WorldMapDto mapDto;
     private final List<double[]> docks;
@@ -356,6 +357,7 @@ public class LakeWorld {
     private final double windDirection;
     /** The waves: simulated here, drawn by the clients from the same numbers. */
     private final SeaState sea = new SeaState();
+    private final Surfing surfing = new Surfing();
     private final SeaState.Depths seaDepths = this::seaDepth;
     /** The water's velocity under the hull being moved (units/s) and the change of its speed (units/s^2). */
     private final double[] waveCarry = new double[3];
@@ -408,6 +410,8 @@ public class LakeWorld {
         this.terrain = map.terrain();
         this.keelTerrain = map.keelTerrain();
         this.lagoons = map.lagoons();
+        this.surfSpots = map.surfSpots();
+        this.sea.setSpots(surfSpots);
         this.islandDtos = map.islands();
         this.mapDto = map.dto();
         this.docks = map.docks();
@@ -638,13 +642,14 @@ public class LakeWorld {
             boat.setHeelLoad(clampFinite(input.heelLoad(), 0, foresail.maxHeelLoad()));
             boolean board = boat.getVessel().board();
             boolean aircraft = boat.getVessel().aircraft();
-            boat.setAnchored(!board && !aircraft && input.anchored());
-            boat.setAirLift(aircraft && Double.isFinite(input.lift()) ? clampFinite(input.lift(), -1, 1) : 0);
+            boolean surf = boat.getVessel().surf();
+            boat.setAnchored(!board && !aircraft && !surf && input.anchored());
+            boat.setAirLift((aircraft || surf) && Double.isFinite(input.lift()) ? clampFinite(input.lift(), -1, 1) : 0);
             boat.setRake(clampFinite(input.rake(), -1, 1));
             boat.setKitePosTarget(clampFinite(input.kitePos(), -1, 1));
             boat.setZenith(input.zenith());
             boat.setRigWantedUp(!input.rigDown());
-            boolean jump = board && input.jump();
+            boolean jump = (board || surf) && input.jump();
             if (jump && !boat.isJumpHeld()) {
                 boat.setJumpLatch(BoardJumps.JUMP_LATCH_TICKS);
             }
@@ -658,7 +663,7 @@ public class LakeWorld {
             boat.setEngineDown(engine && down);
             boat.setEngineOn(engine && down && input.engineOn()); // only runs lowered
             // Astern .. ahead, the outboards and the jet ski alike; a broken value is neutral.
-            boolean throttled = engine || boat.getVessel().motorOnly() || aircraft;
+            boolean throttled = engine || boat.getVessel().motorOnly() || aircraft || surf;
             boat.setThrottle(throttled && Double.isFinite(input.throttle()) ? clampFinite(input.throttle(), -1, 1) : 0);
         }
         FireOrder order;
@@ -884,6 +889,10 @@ public class LakeWorld {
 
             if (boat.getVessel().iceboat()) {
                 ice.sail(boat, now, localDir, localKnots);
+                continue;
+            }
+            if (boat.getVessel().surf()) {
+                driveSurfer(boat);
                 continue;
             }
             if (isBoard(boat)) {
@@ -1161,6 +1170,22 @@ public class LakeWorld {
         double length = Math.max(0.3, 2 * boat.getVessel().collisionRadius());
         sea.carry(boat.getX(), boat.getY(), headingRad, length, speed, tickNow, seaDepths, waveCarry);
         return waveCarry[2] * DELTA_SECONDS;
+    }
+
+    /**
+     * Surfboard and foil board: the surfer's paddling, pop-up and ride are in
+     * {@link Surfing}; here the board is moved over the lake (and held in it).
+     */
+    private void driveSurfer(BoatState boat) {
+        boat.setKiteUp(false);
+        boat.setAnchored(false);
+        surfing.step(boat, sea, seaDepths, tickNow, DELTA_SECONDS);
+        double nextX = boat.getX() + surfing.velocity[0] * DELTA_SECONDS;
+        double nextY = boat.getY() + surfing.velocity[1] * DELTA_SECONDS;
+        double travel = Math.atan2(surfing.velocity[1], surfing.velocity[0]);
+        boat.setSpeed(boat.getSpeed() * lakeEdgeBrake(nextX, nextY, travel));
+        boat.setX(clampAxis(nextX, worldWidth));
+        boat.setY(clampAxis(nextY, worldHeight));
     }
 
     /** Water depth the waves feel at (x, y): the lake bed the clients draw, a lagoon much shallower. */
@@ -1821,14 +1846,16 @@ public class LakeWorld {
     private void respawn(BoatState boat) {
         // Aircraft start from their landing sites (none on this lake: off a harbour, on their floats).
         double[] site = boat.getVessel().aircraft() ? air.spawn(boat, weather.baseDirection()) : null;
-        double[] spot = site != null ? site : isBoard(boat) ? boardSpawn(boat) : harbourSpawn(boat);
+        double[] surfSpawn = boat.getVessel().surf() ? surfSpawn() : null;
+        double[] spot = site != null ? site : surfSpawn != null ? surfSpawn : isBoard(boat) ? boardSpawn(boat) : harbourSpawn(boat);
         boat.setX(spot[0]);
         boat.setY(spot[1]);
-        boat.setHeading(site != null ? site[2] : ThreadLocalRandom.current().nextDouble() * 360.0);
+        boat.setHeading(site != null ? site[2] : surfSpawn != null ? surfSpawn[2]
+            : ThreadLocalRandom.current().nextDouble() * 360.0);
         boat.setSpeed(0);
         boat.setRudder(0);
         boat.setSailTrim(0);
-        boat.setAnchored(!isBoard(boat));
+        boat.setAnchored(!isBoard(boat) && !boat.getVessel().surf());
         boat.setHealth(100);
         boat.setSunk(false);
         boat.setHeel(0);
@@ -1842,6 +1869,7 @@ public class LakeWorld {
         boat.setKiteElevation(0);
         BoardJumps.reset(boat);
         Gear.pickIfNeeded(boat, weather.headlineKnots());
+        Surfing.reset(boat);
         boat.setWalking(false);
         boat.setAshore(false);
         boat.setSwimming(false);
@@ -2040,6 +2068,8 @@ public class LakeWorld {
                 boolean engine = v.hasEngine();
                 boolean jet = v.motorOnly();
                 boolean flier = v.aircraft();
+                boolean surfer = v.surf();
+                boolean surfNote = surfer && boat.getSurfNote() != null && now - boat.getSurfNoteAt() <= Surfing.NOTE_MS;
                 // The bar as it is held: the rider's own tilt, or what the autopilot applies.
                 double barTilt = clampFinite(boat.getKiteBarTilt(), -1, 1);
                 long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
@@ -2115,6 +2145,13 @@ public class LakeWorld {
                     .stalled(flier && boat.isStalled() ? Boolean.TRUE : null)
                     .heat(v == VesselClass.BALLOON ? round2(boat.getHeat()) : null)
                     .wing(v == VesselClass.PARAGLIDER || v == VesselClass.PARAMOTOR ? round2(boat.getWing()) : null)
+                    .surf(surfer ? boat.getSurfState() : null)
+                    .surfWave(surfer && !Double.isNaN(boat.getSurfWave()) ? round2(boat.getSurfWave()) : null)
+                    .surfHeight(surfer ? round2(boat.getSurfHeightM()) : null)
+                    .surfCatch(surfer && Surfing.PADDLE.equals(boat.getSurfState()) ? round2(boat.getSurfCatch()) : null)
+                    .foilHeight(v == VesselClass.FOILSURFING ? round2(boat.getFoilLift() * Surfing.FOIL_HEIGHT_M) : null)
+                    .surfNote(surfNote ? boat.getSurfNote() : null)
+                    .surfPump(v == VesselClass.FOILSURFING && now - boat.getPumpAt() < 700 ? round2(boat.getPumpEfficiency()) : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
@@ -2550,6 +2587,25 @@ public class LakeWorld {
      * Boards launch like on a real spot: near a harbour, but out of its lee, in
      * clean wind (a kite cannot be launched in a sheltered basin).
      */
+    /** A surfer starts in open water just outside a surf spot, facing it ({x, y, heading}); null when the lake has none. */
+    private double[] surfSpawn() {
+        if (surfSpots.isEmpty()) {
+            return null;
+        }
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        double[] spot = surfSpots.get(r.nextInt(surfSpots.size()));
+        for (int i = 0; i < 40; i++) {
+            double a = r.nextDouble() * Math.PI * 2;
+            double d = spot[2] * (SeaState.SPOT_REACH + 0.2 + r.nextDouble() * 0.5);
+            double x = spot[0] + Math.cos(a) * d;
+            double y = spot[1] + Math.sin(a) * d;
+            if (x > 2 && y > 2 && x < worldWidth - 2 && y < worldHeight - 2 && terrain.sdfAt(x, y) >= 2.5) {
+                return new double[] {x, y, Math.toDegrees(Math.atan2(spot[1] - y, spot[0] - x))};
+            }
+        }
+        return null;
+    }
+
     private double[] boardSpawn(BoatState boat) {
         ThreadLocalRandom r = ThreadLocalRandom.current();
         double windDir = weather.baseDirection();
@@ -2839,7 +2895,7 @@ public class LakeWorld {
                 boat.setLastGroundAt(now);
                 // Boards just run up the beach; a light dinghy scrapes less than a keelboat.
                 double ground = switch (boat.getVessel()) {
-                    case WINDSURF, KITE, ICE_WINDSURF, ICE_KITE -> 0.0;
+                    case WINDSURF, KITE, ICE_WINDSURF, ICE_KITE, SURFING, FOILSURFING -> 0.0;
                     case OMEGA, JETSKI, CATAMARAN -> GROUND_DAMAGE * 0.5;
                     default -> GROUND_DAMAGE;
                 } * (sand ? 0.5 : 1.0) // a sand bar scrapes less than a rocky shore

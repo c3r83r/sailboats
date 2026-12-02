@@ -66,6 +66,8 @@ import {
 } from './features/simulation/helm/board-helm';
 import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
+import { SurfHud, stepSurf, surfHint, surfHud } from './features/simulation/helm/surf-helm';
+import { SurfPanelComponent } from './features/simulation/components/surf-panel/surf-panel.component';
 import { stepMotorYacht } from './features/simulation/helm/motoryacht-helm';
 import { GEAR_STOPPED_SPEED, gearHint, gearLabel, stepGear } from './features/simulation/helm/gear';
 import { stepOutboardThrottle } from './features/simulation/helm/outboard-helm';
@@ -134,6 +136,7 @@ type ConnectionState = 'offline' | 'connecting' | 'live';
     RouterLink,
     ControlPanelComponent,
     AircraftPanelComponent,
+    SurfPanelComponent,
     WaterCanvasComponent,
     Scene3dComponent,
     WeatherPanelComponent,
@@ -209,6 +212,9 @@ export class AppComponent implements OnInit, OnDestroy {
   boardInfo: BoardDeckInfo = { ...EMPTY_BOARD_INFO };
   // A quick Space tap is held this long, so it reaches the server's tick.
   private jumpUntil = 0;
+  private pumpUntil = 0;
+  /** Surfers: the deck's numbers from the server's surf state. */
+  surfHud: SurfHud | null = null;
   private readonly JUMP_TAP_MS = 220;
   publicStats$ = this.publicStats.stats$;
   // Shown on the login card (e.g. after the session expired while reconnecting).
@@ -486,6 +492,9 @@ export class AppComponent implements OnInit, OnDestroy {
     const b = this.boardInfo;
     if (v.air) {
       return this.airHud ? aircraftHint(v.air, this.airHud) : '';
+    }
+    if (v.surf) {
+      return this.surfHud ? surfHint(this.surfHud, v.surf === 'foil') : '';
     }
     if (v.motor) {
       const throttle = this.controls.throttle ?? 0;
@@ -893,6 +902,15 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerWasSunk = sunk;
     this.playerBoat = player;
     this.updateAirHud();
+    this.updateSurfHud();
+  }
+
+  /** The surfer panel's numbers: the server's wave, state and foil. */
+  private updateSurfHud(): void {
+    const b = this.playerBoat;
+    this.surfHud = this.vessel.surf && b
+      ? surfHud(b.surf, b.surfHeight, b.surfWave, b.surfCatch, b.foilHeight, b.surfNote, this.vessel.surf === 'foil')
+      : null;
   }
 
   /** The aircraft panel's numbers: the server's flight state and our own levers. */
@@ -1101,6 +1119,36 @@ export class AppComponent implements OnInit, OnDestroy {
         case 'r':
         case 'v':
         case 'z':
+          return;
+      }
+    }
+
+    if (this.vessel.surf) {
+      switch (key) {
+        case ' ': // pop up
+          if (!event.repeat) {
+            this.jumpUntil = performance.now() + this.JUMP_TAP_MS;
+          }
+          this.pressed.add(key);
+          return;
+        case 'shift': // pump the foil: held a moment so a tap reaches the 20 Hz server
+          if (!event.repeat) {
+            this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
+          }
+          this.pressed.add(key);
+          return;
+        case 'g': // no sails, no anchor, no motor
+        case 'f':
+        case 'e':
+        case 'q':
+        case 'o':
+        case 'p':
+        case 'r':
+        case 'v':
+        case 'z':
+        case 't':
+        case 'm':
+        case 'k':
           return;
       }
     }
@@ -1718,6 +1766,26 @@ export class AppComponent implements OnInit, OnDestroy {
       this.recomputeAndDispatch();
       return;
     }
+    if (this.vessel.surf) {
+      const now = performance.now();
+      this.controls = stepSurf(
+        this.controls,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          paddle: this.pressed.has('w'),
+          stop: this.pressed.has('s'),
+          pump: this.pressed.has('shift') || now < this.pumpUntil,
+        },
+        dt,
+      );
+      const jump = this.pressed.has(' ') || now < this.jumpUntil;
+      if (jump !== !!this.controls.jump) {
+        this.controls = { ...this.controls, jump };
+      }
+      this.recomputeAndDispatch();
+      return;
+    }
     if (this.vessel.motor) {
       const left = this.pressed.has('a');
       const right = this.pressed.has('d');
@@ -1805,7 +1873,7 @@ export class AppComponent implements OnInit, OnDestroy {
     let sailTrim: number;
     let heelLoad: number;
     const board = this.boardKind;
-    if (this.vessel.motor || this.vessel.air) {
+    if (this.vessel.motor || this.vessel.air || this.vessel.surf) {
       // Engine only (or an aircraft): no sails to read out, nothing for the wind to do.
       this.mainThrust = 0;
       this.jibThrust = 0;
