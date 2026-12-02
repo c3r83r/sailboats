@@ -127,17 +127,24 @@ function drawHelicopter(ctx: CanvasRenderingContext2D, f: AircraftFrame2D): void
   for (const side of [-1, 1]) {
     roundedRect(ctx, -L * 0.32, side * B * 0.5 - 2, L * 0.62, 4, 2, FLOAT, FLOAT_EDGE, 0.6);
   }
-  // Tail boom, fin, tail rotor.
+  // Tail boom tapering aft, the stabiliser across it, the fin, the tail rotor to port (as in 3D).
   ctx.fillStyle = f.color.dark;
-  ctx.fillRect(-L * 0.5, -1.1, L * 0.42, 2.2);
+  ctx.beginPath();
+  ctx.moveTo(-L * 0.08, -1.5);
+  ctx.lineTo(-L * 0.5, -0.6);
+  ctx.lineTo(-L * 0.5, 0.6);
+  ctx.lineTo(-L * 0.08, 1.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(-L * 0.25, -L * 0.104, L * 0.045, L * 0.208);
   ctx.fillStyle = f.color.edge;
-  ctx.fillRect(-L * 0.52, -0.6, 3, 4.5);
+  ctx.fillRect(-L * 0.51, -0.5, L * 0.09, 1);
   const tail = f.time * 40 * f.power;
   ctx.strokeStyle = ROTOR;
   ctx.lineWidth = 0.8;
   ctx.beginPath();
-  ctx.moveTo(-L * 0.5 + Math.cos(tail) * 3, 3.6);
-  ctx.lineTo(-L * 0.5 - Math.cos(tail) * 3, 3.6);
+  ctx.moveTo(-L * 0.47 + Math.cos(tail) * 3, -1.6);
+  ctx.lineTo(-L * 0.47 - Math.cos(tail) * 3, -1.6);
   ctx.stroke();
   // Cabin and canopy.
   ctx.beginPath();
@@ -180,8 +187,23 @@ function drawFloatplane(ctx: CanvasRenderingContext2D, f: AircraftFrame2D): void
   const S = ((spec.span ?? 2.2) * SU) / 2;
   // Banking, the wing seen from above narrows a little.
   const across = Math.max(0.7, Math.cos(deg2rad(clamp(f.bank, -60, 60))));
+  // Long floats: pointed bows ahead of the spinner, sterns tapering under the tail cone.
   for (const side of [-1, 1]) {
-    roundedRect(ctx, -L * 0.42, side * B * 0.55 - 2.2, L * 0.86, 4.4, 2.2, FLOAT, FLOAT_EDGE, 0.6);
+    const y = side * B * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.5, y);
+    ctx.quadraticCurveTo(L * 0.36, y - 2.3, L * 0.18, y - 2.3);
+    ctx.lineTo(-L * 0.2, y - 2.2);
+    ctx.quadraticCurveTo(-L * 0.35, y - 1.6, -L * 0.35, y);
+    ctx.quadraticCurveTo(-L * 0.35, y + 1.6, -L * 0.2, y + 2.2);
+    ctx.lineTo(L * 0.18, y + 2.3);
+    ctx.quadraticCurveTo(L * 0.36, y + 2.3, L * 0.5, y);
+    ctx.closePath();
+    ctx.fillStyle = FLOAT;
+    ctx.fill();
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = FLOAT_EDGE;
+    ctx.stroke();
   }
   // Tailplane, fuselage, wing.
   ctx.fillStyle = f.color.light;
