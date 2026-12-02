@@ -506,6 +506,9 @@ export class AppComponent implements OnInit, OnDestroy {
     const v = this.vessel;
     const kind = this.boardKind;
     const b = this.boardInfo;
+    if (this.playerBoat?.vesselNote === 'harbour') {
+      return 'Tutaj ta jednostka się nie zmieści (ląd, płycizna dla kila albo wrak) — wystartowała ze swojego miejsca: z portu, brzegu albo lądowiska.';
+    }
     if (v.air) {
       return this.airHud ? aircraftHint(v.air, this.airHud) : '';
     }
@@ -1605,7 +1608,12 @@ export class AppComponent implements OnInit, OnDestroy {
     this.showVesselPicker = false;
   }
 
-  chooseVessel(vessel: VesselClass): void {
+  /**
+   * A craft picked in the picker: `here` launches it where the player is (the
+   * server falls back to the harbour when it does not fit there), `here: false`
+   * from the harbour / its landing site (the same craft: back there).
+   */
+  chooseVessel(vessel: VesselClass, here?: boolean): void {
     if (this.onboarding === 'vessel' && this.pendingLake) {
       // Step 2 done: the craft first (the server only remembers it), then the
       // lake - the boat is launched there with that craft.
@@ -1633,14 +1641,57 @@ export class AppComponent implements OnInit, OnDestroy {
       this.preferredVessel = vessel;
       saveVessel(VESSEL_KEY, vessel);
     }
-    if (vessel !== this.playerVessel) {
-      this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
-    } else if (VESSELS[vessel]?.air && this.playerBoat?.flying !== true) {
-      // The same aircraft again, landed or afloat: back to its landing site, levers home.
-      this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
-      this.resetControls();
+    const same = vessel === this.playerVessel;
+    if (here === true) {
+      if (!same) {
+        this.store.dispatch(SimulationActions.chooseVessel({ vessel, here: true }));
+      }
+    } else if (!same || here === false) {
+      // A new craft from the harbour, or the same one back to port (an aircraft
+      // on the ground: to its landing site), levers home.
+      this.store.dispatch(SimulationActions.chooseVessel({ vessel, here: false }));
+      if (same) {
+        this.resetControls();
+      }
     }
     this.showVesselPicker = false;
+  }
+
+  /** "Tutaj": another craft, not in a fight, and no wreck (a wreck is towed to port). */
+  canLaunchHere(v: VesselSpec): boolean {
+    return v.id !== this.playerVessel && !(this.vesselLockMs > 0) && this.playerBoat?.sunk !== true;
+  }
+
+  hereTitle(v: VesselSpec): string {
+    if (v.id === this.playerVessel) {
+      return 'To już twoja jednostka';
+    }
+    if (this.vesselLockMs > 0) {
+      return 'Jesteś w walce — zmiana jednostki za chwilę';
+    }
+    if (this.playerBoat?.sunk) {
+      return 'Wrak wraca do portu — wybierz „W porcie”';
+    }
+    return 'Nowa jednostka tu, gdzie jesteś, tym samym kursem (gdy się tu nie zmieści: z portu)';
+  }
+
+  /** "W porcie": not in a fight; the same craft goes back there, though not out of the sky. */
+  canLaunchAtSite(v: VesselSpec): boolean {
+    return !(this.vesselLockMs > 0) && !(v.id === this.playerVessel && this.playerBoat?.flying === true);
+  }
+
+  siteLabel(v: VesselSpec): string {
+    if (v.id === this.playerVessel) {
+      return v.air ? 'Na lądowisko' : 'Do portu';
+    }
+    return v.air ? 'Z lądowiska' : 'W porcie';
+  }
+
+  siteTitle(v: VesselSpec): string {
+    if (v.id === this.playerVessel) {
+      return v.air ? 'Wróć na lądowisko (po wylądowaniu)' : 'Wróć do portu tą samą jednostką';
+    }
+    return v.air ? 'Start z lądowiska' : 'Wypłyń z portu (deski: z brzegu, surferzy: przy rafie)';
   }
 
   statDots(value: number): number[] {

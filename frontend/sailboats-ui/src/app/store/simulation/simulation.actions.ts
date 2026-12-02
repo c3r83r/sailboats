@@ -11,7 +11,8 @@ export const SimulationActions = createActionGroup({
     'Controls Changed': props<{ controls: HelmControlState }>(),
     Fire: props<{ side: FireSide; power: number }>(),
     'Join Lake': props<{ lakeId: string }>(),
-    'Choose Vessel': props<{ vessel: VesselClass }>(),
+    // here: launch it where the player is now (else from the harbour / its own site).
+    'Choose Vessel': props<{ vessel: VesselClass; here?: boolean }>(),
     /** Drop a mark at (x, y), or over the side of the boat without them. */
     'Place Mark': props<{ shared: boolean; x?: number; y?: number }>(),
     'Remove Mark': props<{ id: string }>(),

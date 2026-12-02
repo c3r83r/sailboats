@@ -169,8 +169,9 @@ export class SimulationWsService {
     this.send({ type: 'createLake', size, bots, windDirection, name, weather, season });
   }
 
-  sendChooseVessel(vessel: VesselClass): void {
-    this.send({ type: 'chooseVessel', vessel });
+  /** Take out `vessel`: where the player is now (`here`), else from the harbour / its own site. */
+  sendChooseVessel(vessel: VesselClass, here = false): void {
+    this.send(here ? { type: 'chooseVessel', vessel, here: true } : { type: 'chooseVessel', vessel });
   }
 
   /** Drop a mark at (x, y) (2D click), or over the side of our boat without a spot (3D, B key). */

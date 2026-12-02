@@ -197,6 +197,26 @@ describe('lake browser', () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: SimulationActions.joinLake.type, lakeId: 's' }));
     expect(app.onboarding).toBeNull();
     expect(app.showVesselPicker).toBe(false);
+    // Out on the water: every card offers "Tutaj" (in place) and "W porcie".
+    dispatch.mockClear();
+    app.openVesselPicker();
+    fixture.detectChanges();
+    const cards = Array.from(fixture.nativeElement.querySelectorAll('.vessel-option')) as HTMLElement[];
+    const current = cards.find((c) => c.classList.contains('current'))!;
+    const other = cards.find((c) => !c.classList.contains('current'))!;
+    const labels = (c: HTMLElement) => (Array.from(c.querySelectorAll('.vo-go')) as HTMLButtonElement[]).map((b) => b.textContent?.trim());
+    expect(labels(other)).toEqual(['Tutaj', 'W porcie']);
+    expect(labels(current)).toEqual(['Tutaj', 'Do portu']);
+    expect((current.querySelector('.vo-go') as HTMLButtonElement).disabled).toBe(true); // already that craft
+    app.chooseVessel('omega', true);
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: SimulationActions.chooseVessel.type, vessel: 'omega', here: true }));
+    dispatch.mockClear();
+    app.chooseVessel(app.playerVessel, true); // the same craft in place: nothing to do
+    expect(dispatch).not.toHaveBeenCalled();
+    app.chooseVessel(app.playerVessel, false); // the same craft from the harbour button: back to port
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: SimulationActions.chooseVessel.type, vessel: app.playerVessel, here: false }),
+    );
     fixture.destroy();
   });
 
