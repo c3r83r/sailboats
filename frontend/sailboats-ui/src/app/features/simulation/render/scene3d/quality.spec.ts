@@ -9,29 +9,6 @@ import { WaterSurface } from './water-surface';
 import { WaveField } from './wave-field';
 import { WorldLayer } from './world-layer';
 
-// Jest can't load three's ES-module examples; a stand-in with the same uniforms.
-jest.mock('three/examples/jsm/objects/Sky.js', () => {
-  const T = jest.requireActual('three');
-  class Sky extends T.Mesh {
-    constructor() {
-      super(
-        new T.BoxGeometry(1, 1, 1),
-        new T.ShaderMaterial({
-          uniforms: {
-            turbidity: { value: 2 },
-            rayleigh: { value: 1 },
-            mieCoefficient: { value: 0.005 },
-            mieDirectionalG: { value: 0.8 },
-            sunPosition: { value: new T.Vector3() },
-            up: { value: new T.Vector3(0, 1, 0) },
-          },
-        }),
-      );
-    }
-  }
-  return { Sky };
-});
-
 describe('graphics quality levels', () => {
   beforeAll(() => {
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
