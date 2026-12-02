@@ -65,11 +65,15 @@ kotwicy przy nabrzeżu naprawia się kadłub. Rozpędza się do ok. 26 kn. Jest 
 jachtu szkodzi głównie skuterowi.
 
 **Katamarany i trimaran** sterujesz jak jachtem (ster, grot, fok, **K** kotwica), ale nie przechylają się
-jak jednokadłubowce: dopóki wszystkie kadłuby są w wodzie, stoją prawie płasko, a gdy nacisk żagli przeważy,
-nawietrzny kadłub (na trimaranie pływak) unosi się nad wodę — panel pokazuje wtedy „KADŁUB / PŁYWAK W GÓRZE”,
-a na katamaranie załoga wychodzi na trapez. Tak płyną najszybciej, ale dalej przechył szybko rośnie i mały
-katamaran (ok. 30°) albo trimaran (ok. 16°) się wywraca: luzuj szoty. Katamaran luksusowy przechyla się
-najwyżej o kilka stopni i się nie wywraca. Lekki katamaran w linii wiatru szybko traci prędkość, więc zwrot
+jak jednokadłubowce: dopóki wszystkie kadłuby są w wodzie, stoją prawie płasko. Gdy płyną szybko w bryzie
+(bajdewind, półwiatr), nawietrzny kadłub (na trimaranie pływak) unosi się nad wodę — mały katamaran od ok.
+9–12 kn wiatru, trimaran już od ok. 7–9 kn. Panel pokazuje wtedy „KADŁUB / PŁYWAK W GÓRZE”, a na katamaranie
+załoga wychodzi na trapez. Tak płyną najszybciej. Z szotami dobranymi do kursu wywrotka grozi dopiero w bardzo
+mocnym wietrze (mały katamaran od ok. 29 kn w bajdewindzie, trimaran od ok. 33 kn). Szoty wybrane do oporu na
+półwietrze przewracają oba już przy 20–22 kn, gdy przechył dojdzie do ok. 30° (katamaran) albo 16° (trimaran):
+luzuj szoty. Niekontrolowany zwrot przez rufę na chwilę podrywa kadłub, ale wielokadłubowca nie wywraca.
+Katamaran luksusowy unosi kadłub dopiero mocno dociśnięty (szoty wybrane w ponad 20 kn albo bajdewind w ok.
+30 kn), tylko o kilka stopni, i się nie wywraca. Lekki katamaran w linii wiatru szybko traci prędkość, więc zwrot
 przez sztag rób z rozpędem. Trimaran jest naprawdę wielki: wchodzi na mieliznę dziobem lub pływakiem (a nie
 środkiem), cały mieści się w akwenie i wypływa z portu tam, gdzie się zmieści. Katamaran luksusowy i trimaran
 mają **silniki stacjonarne**: nie ma czego opuszczać, **P** uruchamia je albo gasi, **R/V** przestawia manetkę.
