@@ -12,16 +12,29 @@ export interface VesselSpec {
   length: number;
   /** Beam (width) in world units. */
   beam: number;
-  /** Masts: 0 = board/kite rig or none (jet ski), 1 = sloop/dinghy, 2 = schooner. */
+  /** Masts: 0 = board/kite rig or none (jet ski, motor yacht), 1 = sloop/dinghy/multihulls, 2 = schooner. */
   masts: 0 | 1 | 2;
   /** Has a jib/foresail the player trims separately (F / E / Q keys). */
   hasJib: boolean;
   /** Small outboard (lower / raise, start / stop, throttle). */
   engine: boolean;
-  /** Engine-only craft (jet ski): W/S throttle, no sails, the wind does not drive it. */
+  /** The engine is an inboard (cruising cat, trimaran): nothing to lower, P starts it, R/V the lever. */
+  inboard?: boolean;
+  /** Engine-only craft (jet ski, motor yacht): W/S throttle, no sails, the wind does not drive it. */
   motor?: boolean;
   /** Heel at which it capsizes (deg); none = ballasted keelboat, rounds up instead. */
   capsizeDeg?: number;
+  /** Multihull: 2 hulls (catamaran) or 3 (trimaran). */
+  hulls?: 2 | 3;
+  /**
+   * Multihull: beyond this heel (deg) the windward hull / float is clear of the
+   * water (server: Multihulls, the heel with every hull down plus a margin).
+   */
+  flyHeelDeg?: number;
+  /** Heel worth a warning (deg) when it is not the keelboats' 22 deg (multihulls: well short of the capsize). */
+  heelWarnDeg?: number;
+  /** One more fact for the picker's last line (e.g. the top speed). */
+  meta?: string;
   /** Edge of the no-go zone, deg off the wind (= the server polar's first non-zero angle). */
   noGoDeg: number;
   /** Cannons per side (0 = unarmed). */
@@ -140,9 +153,114 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     planingKnots: 0,
     stats: { speed: 5, agility: 5, toughness: 1, firepower: 0 },
   },
+  catamaran: {
+    id: 'catamaran',
+    noGoDeg: 35,
+    capsizeDeg: 30,
+    hulls: 2,
+    flyHeelDeg: 4.5,
+    heelWarnDeg: 20,
+    name: 'Katamaran',
+    short: 'Katamaran',
+    description:
+      'Mały, lekki katamaran plażowy: dwa kadłuby, trampolina, obrotowy maszt, grot i fok. Dużo szybszy od jachtu, najszybszy w półwietrze i baksztagu. W bryzie unosi nawietrzny kadłub, a przeciążony się wywraca. Zwrot przez sztag robi wolniej niż jednokadłubowiec. Płytkie zanurzenie: wpływa do lagun i ląduje na plaży. Bez silnika i bez dział.',
+    length: 1.05,
+    beam: 0.5,
+    masts: 1,
+    hasJib: true,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 20 kn',
+    stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
+  },
+  luxcat: {
+    id: 'luxcat',
+    noGoDeg: 40,
+    hulls: 2,
+    name: 'Katamaran luksusowy',
+    short: 'Lux-kat',
+    description:
+      '15-metrowy katamaran turystyczny: salon z panoramicznymi oknami, flybridge ze sterówką, leżaki na dziobie. Wolniejszy od małego katamaranu i słabo idzie na wiatr, ale prawie się nie przechyla i nie wywraca. Dwa silniki stacjonarne. Nocą świeci oknami i lampami pokładowymi. Bez dział.',
+    length: 3.0,
+    beam: 1.6,
+    masts: 1,
+    hasJib: true,
+    engine: true,
+    inboard: true,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'silniki ok. 9 kn',
+    stats: { speed: 3, agility: 2, toughness: 5, firepower: 0 },
+  },
+  trimaran: {
+    id: 'trimaran',
+    noGoDeg: 38,
+    capsizeDeg: 16,
+    hulls: 3,
+    flyHeelDeg: 2.5,
+    heelWarnDeg: 11,
+    name: 'Trimaran oceaniczny',
+    short: 'Trimaran',
+    description:
+      'Ogromny trimaran regatowy klasy Ultim: 32 m długości, 23 m szerokości, maszt 35 m. Na półwietrze płynie dużo szybciej niż wiatr, ale długo się rozpędza i ciężko skręca. W bryzie unosi nawietrzny pływak; przeciągnięty w sztormie potrafi się wywrócić. Silnik stacjonarny do manewrów w porcie. Bez dział.',
+    length: 6.4,
+    beam: 4.6,
+    masts: 1,
+    hasJib: true,
+    engine: true,
+    inboard: true,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 44 kn',
+    stats: { speed: 5, agility: 1, toughness: 4, firepower: 0 },
+  },
+  motoryacht: {
+    id: 'motoryacht',
+    noGoDeg: 0,
+    name: 'Luksusowa motorówka',
+    short: 'Motorówka',
+    description:
+      'Duży, luksusowy jacht motorowy: smukły biały kadłub, przyciemniana szyba, opalarnia na dziobie. Sam silnik, bez żagli. Ciężki, ale mocny: rozpędza się stopniowo aż do ok. 54 kn (100 km/h) i w ślizgu ciągnie wielki kilwater. Przy dużej prędkości skręca szerokim łukiem, na fali trochę zwalnia. Manetka zostaje tam, gdzie ją ustawisz. Bez dział.',
+    length: 3.8,
+    beam: 1.0,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    motor: true,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 54 kn (100 km/h)',
+    stats: { speed: 5, agility: 3, toughness: 5, firepower: 0 },
+  },
 };
 
-export const VESSEL_ORDER: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite', 'jetski'];
+export const VESSEL_ORDER: VesselClass[] = [
+  'sloop',
+  'schooner',
+  'omega',
+  'windsurf',
+  'kite',
+  'jetski',
+  'catamaran',
+  'luxcat',
+  'trimaran',
+  'motoryacht',
+];
+
+/** Sailing multihulls (catamarans, the trimaran): they fly a hull instead of heeling far. */
+export function isMultihull(spec: VesselSpec): boolean {
+  return (spec.hulls ?? 1) > 1;
+}
+
+/** True while a multihull's windward hull / float is clear of the water (server heel in degrees). */
+export function hullFlying(spec: VesselSpec, heelDeg: number | undefined | null): boolean {
+  return spec.flyHeelDeg !== undefined && Number.isFinite(heelDeg) && Math.abs(heelDeg as number) > spec.flyHeelDeg;
+}
 
 export function vesselOf(id: string | undefined | null): VesselSpec {
   return (id && (VESSELS as Record<string, VesselSpec>)[id]) || VESSELS.sloop;

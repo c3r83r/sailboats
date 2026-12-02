@@ -199,6 +199,11 @@ describe('AppComponent: outboard lever keys', () => {
     expect(app.controls.throttle).toBe(-0.5);
   });
 
+  it('P does not start an outboard that is not lowered into the water', () => {
+    tap('KeyP');
+    expect(app.controls.engineOn).toBeFalsy();
+  });
+
   it('astern the deck explains the reversed rudder once the boat makes sternway', () => {
     app.controls = { ...app.controls, anchored: false, engineDown: true, engineOn: true };
     tap('KeyV');
@@ -207,5 +212,78 @@ describe('AppComponent: outboard lever keys', () => {
     expect(app.vesselHint).toContain('D kieruje rufę w prawo, A w lewo');
     tap('KeyR');
     expect(app.vesselHint).toBe('Silnik pracuje na luzie — R: naprzód, V: wsteczny.');
+  });
+});
+
+/** The new vessels at the helm: the motor yacht's lever stays where it is put; inboards start with P alone. */
+describe('AppComponent: motor yacht lever and inboard engines', () => {
+  const ME = 'user-1';
+  let app: AppComponent;
+
+  const start = (vessel: string) => {
+    jest.useFakeTimers();
+    const state = {
+      ...simulationReducer(undefined, { type: '@@init' }),
+      playerBoatId: ME,
+      boats: [{ boatId: ME, x: 5, y: 5, heading: 0, speed: 0, rudder: 0, sailTrim: 0, vessel }],
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideMockStore({ initialState: { [simulationFeatureKey]: state } }),
+        { provide: AuthService, useValue: { refresh: () => throwError(() => new Error('no session')), token: null } },
+        { provide: PublicStatsService, useValue: { stats$: of(null), refresh: () => undefined } },
+        { provide: SimulationWsService, useValue: { status$: () => NEVER, isOpen: false } },
+      ],
+    });
+    jest.spyOn(TestBed.inject(MockStore), 'dispatch').mockImplementation(() => undefined);
+    app = TestBed.runInInjectionContext(() => new AppComponent());
+    app.ngOnInit();
+    app.started = true;
+  };
+
+  afterEach(() => {
+    app.ngOnDestroy();
+    jest.useRealTimers();
+  });
+
+  const key = (type: 'keydown' | 'keyup', code: string) => {
+    const k = code.replace(/^Key/, '').toLowerCase();
+    if (type === 'keydown') {
+      app.onKeyDown(new KeyboardEvent(type, { code, key: k }));
+    } else {
+      app.onKeyUp(new KeyboardEvent(type, { code, key: k }));
+    }
+  };
+
+  it('motor yacht: W pushes the lever ahead and it stays there; X brings it to neutral, S pulls it astern', () => {
+    start('motoryacht');
+    expect(app.vessel.id).toBe('motoryacht');
+    key('keydown', 'KeyW');
+    jest.advanceTimersByTime(1000);
+    key('keyup', 'KeyW');
+    const lever = app.controls.throttle ?? 0;
+    expect(lever).toBeGreaterThan(0.4);
+    expect(app.controls.anchored).toBe(false);
+    jest.advanceTimersByTime(1000);
+    expect(app.controls.throttle).toBeCloseTo(lever, 9);
+    key('keydown', 'KeyX');
+    key('keyup', 'KeyX');
+    expect(app.controls.throttle).toBe(0);
+    key('keydown', 'KeyS');
+    jest.advanceTimersByTime(1000);
+    key('keyup', 'KeyS');
+    expect(app.controls.throttle).toBeLessThan(-0.4);
+    expect(app.controls.sailTrim).toBe(0);
+  });
+
+  it('cruising cat: P starts the inboards without lowering anything, R/V move the lever', () => {
+    start('luxcat');
+    for (const code of ['KeyO', 'KeyP', 'KeyR']) {
+      key('keydown', code);
+      key('keyup', code);
+    }
+    expect(app.controls.engineDown).toBeFalsy();
+    expect(app.controls.engineOn).toBe(true);
+    expect(app.controls.throttle).toBe(0.5);
   });
 });

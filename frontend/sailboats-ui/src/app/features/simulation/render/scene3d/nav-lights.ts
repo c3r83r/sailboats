@@ -22,6 +22,8 @@ export interface NavLightMount {
   /** Black anchor ball shown by day, hung in the fore-triangle, and its radius (0 = the class shows none). */
   readonly ball: THREE.Vector3;
   readonly ballRadius: number;
+  /** A power-driven vessel (the motor yacht): its masthead light burns whenever it is under way. */
+  readonly powered?: boolean;
 }
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -38,6 +40,20 @@ export const NAV_LIGHT_MOUNTS: Readonly<Partial<Record<VesselClass, NavLightMoun
   schooner: { side: v(1.62, 0.8, 0.46), stern: v(-1.9, 0.76, 0), masthead: v(1.12, 3.3, 0), anchor: v(1.05, 4.41, 0), ball: v(2.1, 2.0, 0), ballRadius: 0.1 },
   omega: { side: v(0.72, 0.34, 0.22), stern: v(-0.76, 0.3, 0), masthead: v(0.47, 1.9, 0), anchor: v(0.44, 2.35, 0), ball: v(0.68, 0.9, 0), ballRadius: 0.05 },
   jetski: { side: v(0.4, 0.285, 0.11), stern: v(-0.53, 0.135, 0), masthead: v(0.3, 0.37, 0), anchor: v(0.3, 0.385, 0), ball: v(0.3, 0.385, 0), ballRadius: 0 },
+  // Multihulls: on the platform that lifts with a flying hull (sidelights on the bows, the stern light aft).
+  catamaran: { side: v(0.82, 0.2, 0.44), stern: v(-0.64, 0.2, 0), masthead: v(0.29, 1.95, 0), anchor: v(0.29, 2.97, 0), ball: v(0.62, 1.15, 0), ballRadius: 0.05 },
+  luxcat: { side: v(2.3, 0.62, 1.4), stern: v(-1.9, 0.62, 0), masthead: v(0.44, 5.0, 0), anchor: v(0.42, 7.95, 0), ball: v(1.6, 3.4, 0), ballRadius: 0.12 },
+  trimaran: { side: v(4.29, 0.95, 0.45), stern: v(-5.54, 0.72, 0), masthead: v(0.8, 8.5, 0), anchor: v(0.78, 12.98, 0), ball: v(3.6, 5.2, 0), ballRadius: 0.22 },
+  // On the pitching deck: sidelights on the hull, the steaming light on the radar mast, no ball.
+  motoryacht: {
+    side: v(1.527, 0.63, 0.713),
+    stern: v(-3.222, 0.56, 0),
+    masthead: v(-1.452, 1.36, 0),
+    anchor: v(-1.527, 1.55, 0),
+    ball: v(-1.527, 1.52, 0),
+    ballRadius: 0,
+    powered: true,
+  },
 };
 
 /** Sidelight arc each side of the bow, and the masthead light's half arc (rad): 112.5° (handbook p. 81). */
@@ -137,7 +153,7 @@ export class NavLightKit {
     ball.userData['noShadow'] = true;
     const group = new THREE.Group();
     group.add(port, starboard, stern, masthead, anchor, ball);
-    return new NavLights(this, group, port, starboard, stern, masthead, anchor, ball);
+    return new NavLights(this, group, port, starboard, stern, masthead, anchor, ball, !!mount.powered);
   }
 
   /** Lamp brightness for this frame (the environment's `lampsOn`, the same for every boat). */
@@ -169,6 +185,8 @@ export class NavLights implements VesselDriver {
     readonly masthead: THREE.Sprite,
     readonly anchor: THREE.Sprite,
     readonly ball: THREE.Mesh,
+    /** Power-driven: the masthead light burns under way whatever `engineOn` says. */
+    readonly powered = false,
   ) {}
 
   update(p: RigParams): void {
@@ -181,7 +199,7 @@ export class NavLights implements VesselDriver {
     show(this.port, underWay, s.port);
     show(this.starboard, underWay, s.starboard);
     show(this.stern, underWay, s.stern);
-    show(this.masthead, underWay && p.engineOn, s.masthead);
+    show(this.masthead, underWay && (p.engineOn || this.powered), s.masthead);
     show(this.anchor, night && p.anchored, 1);
     this.ball.visible = anchored && p.lamps < BALL_MAX && this.ball.scale.x > 0;
   }

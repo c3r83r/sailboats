@@ -28,7 +28,9 @@ export function vesselWorldLength(vessel: VesselClass): number {
  * `wake`: the player's wake (Kelvin V and bow wave) relative to what the hull
  * length alone gives — the jet ski's powered deep-V throws one like a boat
  * half again its size (which also puts the wake's stern and bow points at its
- * own stern and bow).
+ * own stern and bow). The big hulls are framed from far enough back to see
+ * the whole boat with its rig: the trimaran's mast stands 35 m tall. The
+ * motor yacht's planing hull throws a wake well beyond its size.
  */
 export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look: number; wake: number }>> = {
   sloop: { radius: 1, look: 1.45, wake: 1 },
@@ -37,6 +39,10 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   windsurf: { radius: 0.74, look: 0.95, wake: 1 },
   kite: { radius: 0.86, look: 1.15, wake: 1 },
   jetski: { radius: 0.74, look: 0.9, wake: 1.5 },
+  catamaran: { radius: 0.92, look: 1.25, wake: 1 },
+  luxcat: { radius: 1.5, look: 2.2, wake: 1 },
+  trimaran: { radius: 3.3, look: 3.5, wake: 0.85 },
+  motoryacht: { radius: 1.6, look: 1.25, wake: 1.4 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */

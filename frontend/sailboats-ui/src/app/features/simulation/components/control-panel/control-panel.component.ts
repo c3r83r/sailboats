@@ -85,11 +85,12 @@ const WIN_LABEL_R = 93;
             <span class="chip amber" *ngIf="controls.anchored && !board">&#9875; KOTWICA</span>
             <span class="chip green" *ngIf="engine && controls.engineOn" [title]="'Silnik: ' + throttleLabel">&#9881; SILNIK {{ throttleShort }}</span>
             <span class="chip green" *ngIf="planing">ŚLIZG</span>
+            <span class="chip green" *ngIf="flying && !motor">&#10548; {{ flying }}</span>
             <span class="chip green" *ngIf="board && boardInfo.airborne">&#9650; {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
             <span class="chip green" *ngIf="board && boardInfo.walking">&#128694; {{ boardInfo.ashore ? 'NA PLAŻY' : 'BRODZISZ' }}</span>
             <span class="chip amber" *ngIf="board && boardInfo.rigDown && !boardInfo.airborne && !boardInfo.ashore">{{ board === 'kite' ? 'LATAWIEC' : 'PĘDNIK' }} W WODZIE</span>
             <span class="chip green" *ngIf="repairing">&#128295; NAPRAWA W PORCIE</span>
-            <span class="chip heel-chip" [ngClass]="heelAbs >= 40 ? 'red' : 'amber'" *ngIf="heelAlert" [title]="heelLabel">&#9888; {{ heelChip }}</span>
+            <span class="chip heel-chip" [ngClass]="heelDanger ? 'red' : 'amber'" *ngIf="heelAlert" [title]="heelLabel">&#9888; {{ heelChip }}</span>
           </span>
         </div>
         <button
@@ -111,6 +112,7 @@ const WIN_LABEL_R = 93;
         <div class="tile">
           <span class="lbl">Prędkość<ng-container *ngIf="astern"> wstecz</ng-container></span>
           <span class="val">{{ boatSpeed | number : '1.1-1' }}<i>kn</i></span>
+          <span class="kmh" *ngIf="motor && motorKind === 'yacht'">{{ boatSpeed * 1.852 | number : '1.0-0' }} km/h</span>
         </div>
         <div class="tile" title="Strzałka: dokąd wieje wiatr">
           <span class="lbl">Wiatr</span>
@@ -157,16 +159,16 @@ const WIN_LABEL_R = 93;
 
         <article class="card scooter" *ngIf="motor">
           <div class="top">
-            <span class="ct">Skuter</span>
+            <span class="ct">{{ motorKind === 'yacht' ? 'Motorówka' : 'Skuter' }}</span>
             <span class="badge" [ngClass]="motorBadgeClass">{{ motorThrottleLabel }}</span>
           </div>
           <div class="g throttle">
-            <span class="ml">Gaz</span>
+            <span class="ml">{{ motorKind === 'yacht' ? 'Manetka' : 'Gaz' }}</span>
             <span class="meta">{{ motorThrottleText }}</span>
             <div
               class="track big"
               role="meter"
-              aria-label="Gaz skutera"
+              [attr.aria-label]="motorKind === 'yacht' ? 'Manetka motorówki' : 'Gaz skutera'"
               aria-valuemin="-100"
               aria-valuemax="100"
               [attr.aria-valuenow]="motorThrottle * 100 | number : '1.0-0'"
@@ -177,9 +179,9 @@ const WIN_LABEL_R = 93;
             <div class="scale" aria-hidden="true"><span>wstecz</span><span>luz</span><span>naprzód</span></div>
           </div>
           <div class="g bars">
-            <span class="ml">Kierownica</span>
+            <span class="ml">{{ motorKind === 'yacht' ? 'Ster' : 'Kierownica' }}</span>
             <span class="meta">{{ steerText }}</span>
-            <div class="track" role="img" [attr.aria-label]="'Kierownica: ' + steerText">
+            <div class="track" role="img" [attr.aria-label]="(motorKind === 'yacht' ? 'Ster: ' : 'Kierownica: ') + steerText">
               <i class="mid"></i>
               <i class="tfill" [style.left.%]="rudderFillLeft" [style.width.%]="rudderFillWidth"></i>
             </div>
@@ -304,7 +306,7 @@ const WIN_LABEL_R = 93;
 
         <article class="card engine" *ngIf="engine && !motor">
           <div class="top">
-            <span class="ct">Silnik</span>
+            <span class="ct">{{ inboard ? 'Silniki' : 'Silnik' }}</span>
             <span class="badge" [ngClass]="controls.engineOn ? 'st-trim' : controls.engineDown ? 'st-luff' : 'st-down'">{{ engineState }}</span>
           </div>
           <div class="ms">
@@ -420,6 +422,7 @@ const WIN_LABEL_R = 93;
     .lbl { font-size: 0.64rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: #a9c4d8; overflow-wrap: anywhere; }
     .val { font-size: 1.3rem; font-weight: 800; line-height: 1.1; white-space: nowrap; }
     .val i { margin-left: 2px; font-size: 0.7rem; font-weight: 600; font-style: normal; color: #a9c4d8; }
+    .kmh { font-size: 0.68rem; font-weight: 700; color: #a9c4d8; }
     .txt { font-size: 0.92rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.2; color: var(--accent); overflow-wrap: anywhere; }
     .num { font-size: 0.92rem; font-weight: 800; line-height: 1.2; }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; }
@@ -628,6 +631,14 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() planing = false;
   /** Server: making sternway (outboard or jet ski astern); the rudder then works the other way round. */
   @Input() astern = false;
+  /** The engine card is an inboard's (cruising cat, trimaran): nothing to lower, P starts it. */
+  @Input() inboard = false;
+  /** Which engine-only craft: the jet ski's card, or the motor yacht's (lever and wheel, speed in km/h too). */
+  @Input() motorKind: 'jetski' | 'yacht' = 'jetski';
+  /** A multihull with a hull in the air: the chip's words (e.g. KADŁUB W GÓRZE), else null. */
+  @Input() flying: string | null = null;
+  /** Heel worth a warning when it is not the keelboats' 22 deg (multihulls: well short of the capsize). */
+  @Input() heelWarnDeg: number | null = null;
 
   /** Explicit fold choice (null = automatic: folded only as the small-screen dock). */
   private foldPref: boolean | null = loadFold();
@@ -662,6 +673,7 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   get engineState(): string {
+    if (this.inboard) return this.controls.engineOn ? 'PRACUJĄ' : 'WYŁĄCZONE';
     if (this.controls.engineOn) return 'PRACUJE';
     return this.controls.engineDown ? 'OPUSZCZONY' : 'PODNIESIONY';
   }
@@ -686,6 +698,7 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   get engineHint(): string {
+    if (this.inboard) return this.controls.engineOn ? 'R/V manetka: naprzód / wstecz · P: zgaś' : 'P: uruchom silniki';
     if (!this.controls.engineDown) return 'O: opuść silnik do wody';
     if (!this.controls.engineOn) return 'P: uruchom · O: podnieś';
     return 'R/V gaz: naprzód / wstecz · P: zgaś · O: podnieś';
@@ -734,6 +747,9 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   get motorHint(): string {
+    if (this.motorKind === 'yacht') {
+      return 'W/S manetka naprzód / wstecz (zostaje, gdzie ją ustawisz) · X luz · A/D ster · K kotwica';
+    }
     return 'W gaz · S hamulec / wsteczny · A/D kierownica (skręca tylko pod gazem) · K kotwica';
   }
 
@@ -899,7 +915,15 @@ export class ControlPanelComponent implements OnDestroy {
   get heelAlert(): boolean {
     if (this.motor) return false;
     if (this.board) return this.capsizeDeg !== null && this.heelAbs >= this.capsizeDeg;
-    return this.heelAbs >= 22;
+    return this.heelAbs >= (this.heelWarnDeg ?? 22);
+  }
+
+  /** The warning in red: a hull in the water, or a multihull close to going over. */
+  get heelDanger(): boolean {
+    if (this.heelWarnDeg !== null && this.capsizeDeg !== null) {
+      return this.heelAbs >= this.capsizeDeg * 0.85;
+    }
+    return this.heelAbs >= 40;
   }
 
   // Marker on a -60..+60 deg track (0 = centre, upright).
