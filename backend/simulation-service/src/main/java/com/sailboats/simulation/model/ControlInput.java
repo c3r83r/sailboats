@@ -20,6 +20,8 @@ package com.sailboats.simulation.model;
  * paragliders: speed bar + / brakes -) and {@code lift} the up/down control
  * (helicopter: collective, floatplane: elevator, balloon: burner + / vent -,
  * paraglider: big ears -, paramotor: its throttle 0..1).
+ * Keelboats and big multihulls: {@code foresail} = the headsail set (Foresail
+ * id, null = the working jib), {@code winged} = the jib poled out wing on wing.
  */
 public record ControlInput(
     String boatId,
@@ -38,8 +40,36 @@ public record ControlInput(
     boolean engineDown,
     boolean engineOn,
     double throttle,
-    double lift
+    double lift,
+    String foresail,
+    boolean winged
 ) {
+    /** Input with the outboard, without the aircraft control or a headsail choice. */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, 0, null, false);
+    }
+
+    /** Aircraft input: with the up/down control, no headsail. */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
+                        double lift) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, lift, null, false);
+    }
+
+    /** Keelboat input with the headsail set and the wing, no aircraft control. */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
+                        String foresail, boolean winged) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, 0, foresail, winged);
+    }
+
     /** Keelboat-only input (tests, bots). */
     public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored) {
         this(boatId, rudder, sailTrim, heelLoad, anchored, 0, 0, false, false, false, 0, 0, false);
@@ -51,14 +81,6 @@ public record ControlInput(
                         double kiteSteer, boolean kiteAuto) {
         this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
             kiteAuto, false, false, 0);
-    }
-
-    /** Input without the aircraft's up/down control (everything that floats or slides). */
-    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
-                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
-                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
-        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
-            kiteAuto, engineDown, engineOn, throttle, 0);
     }
 
     /** Aircraft input (tests): turn, the W/S lever and the up/down control. */

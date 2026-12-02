@@ -9,7 +9,7 @@
 // frame: +x = bow, +y = starboard, SPRITE_UNITS_PER_WORLD_UNIT units per world
 // unit, so every hull comes out at its catalogue length and beam.
 
-import { SailControl, VesselClass } from '../../../../store/simulation/simulation.models';
+import { ForesailKind, SailControl, VesselClass } from '../../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../../helm/helm-model';
 import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingFactor } from '../../shared/sim-math';
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
@@ -1119,6 +1119,19 @@ export function drawMainSail(
   drawCamberedSail(ctx, mast, clew, belly + Math.abs(flutter), leewardSign, fill, pal.edge ?? fill, 0.62);
 }
 
+/**
+ * The bigger headsails seen from above, x the jib (`sail.kind`, helm/foresails.ts):
+ * a longer luff and foot, a fuller belly, nylon colours, and the spinnaker's
+ * tack out to windward on its pole.
+ */
+const HEADSAILS_2D: Record<ForesailKind, { len: number; belly: number; pole: number; fill?: string }> = {
+  jib: { len: 1, belly: 1, pole: 0 },
+  genoa: { len: 1.45, belly: 1.1, pole: 0 },
+  code0: { len: 1.5, belly: 0.9, pole: 0, fill: 'rgba(59, 64, 72, 0.92)' },
+  gennaker: { len: 1.7, belly: 1.8, pole: 0, fill: 'rgba(217, 71, 59, 0.92)' },
+  spinnaker: { len: 1.55, belly: 2.2, pole: 0.35, fill: 'rgba(47, 111, 209, 0.92)' },
+};
+
 /** Jib / foresail from the tack at the bow (or bowsprit) to the mast. */
 export function drawJibSail(
   ctx: CanvasRenderingContext2D,
@@ -1138,9 +1151,12 @@ export function drawJibSail(
   }
 
   // Tack at the bow; the luff is long enough that a sheeted-in clew lands next
-  // to the mast and an eased one swings out abeam near the rail.
-  const tack = setPt(P_TACK, g.tackX, 0);
-  const luffLen = g.luffBase + g.luffGain * deploy;
+  // to the mast and an eased one swings out abeam near the rail. A bigger
+  // headsail reaches further; a spinnaker's tack is out on its pole to windward.
+  const cut = HEADSAILS_2D[sail.kind ?? 'jib'] ?? HEADSAILS_2D.jib;
+  const luffLen = (g.luffBase + g.luffGain * deploy) * cut.len;
+  const poleSide = sail.side !== 0 ? sail.side : leewardSign;
+  const tack = setPt(P_TACK, g.tackX, -poleSide * cut.pole * luffLen);
 
   // Forestay from the bow to the mast (always drawn with the jib set).
   ctx.strokeStyle = 'rgba(40, 40, 40, 0.35)';
@@ -1170,9 +1186,9 @@ export function drawJibSail(
   const clew = setPt(P_CLEW, tack.x - Math.cos(sheetAngle) * luffLen, sideSign * Math.sin(sheetAngle) * luffLen);
 
   const power = stalled ? 0.35 : clamp(sail.sheet, 0, 1);
-  const belly = luffLen * 0.26 * (0.4 + 0.6 * deploy) * (0.4 + 0.6 * power);
+  const belly = luffLen * 0.26 * (0.4 + 0.6 * deploy) * (0.4 + 0.6 * power) * cut.belly;
   const flutter = stalled ? 0 : Math.cos(phase * 3.4 + speed * 2.4) * luffLen * 0.04 * (1 - power);
-  const fill = backwinded ? pal.back : stalled ? pal.stall : pal.trim;
+  const fill = cut.fill ?? (backwinded ? pal.back : stalled ? pal.stall : pal.trim);
 
   if (goosewing) {
     // Whisker pole bracing the goose-winged jib out to windward (butterfly).

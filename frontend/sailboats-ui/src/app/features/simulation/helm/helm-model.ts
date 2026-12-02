@@ -1,15 +1,29 @@
 // Client-side helm & sail model: turns the player's keys into the compact
 // control payload the server simulates (rudder, sailTrim, heelLoad, anchored)
 // plus the readouts shown on the control deck. Pure functions, no Angular.
-import { HelmControlState, SailControl } from '../../../store/simulation/simulation.models';
+import { ForesailKind, HelmControlState, SailControl } from '../../../store/simulation/simulation.models';
 import { angleDiff, approach, clamp, deg2rad } from '../shared/sim-math';
+import { FORESAILS, bestForesail, foresailOf, foresailWindow } from './foresails';
 
 export type SailVisualState = 'down' | 'luff' | 'trim' | 'stall' | 'back';
 export type PointOfSail = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad' | 'deeprun' | 'run';
 
 export const MAX_RUDDER_DEG = 60;
-/** beta (angle off the wind) at/above which the jib can be winged out ("motyl"). */
+/** beta (angle off the wind) at/above which the main blankets the jib: wing it out ("motyl"). */
 export const BUTTERFLY_BETA = 162;
+/** A winged jib stays on its pole down to this beta, then comes back to leeward. */
+export const BUTTERFLY_EXIT_BETA = 150;
+/**
+ * The boom stays on its side until the wind is this far (sin of the angle,
+ * about 5 deg) on the other quarter: a little by the lee, as on a real run.
+ */
+const BOOM_SWAP = 0.08;
+/** Per second: a headsail comes down this fast for a sail change. */
+const DOUSE_RATE = 1.4;
+/** Auto-trim keeps the sail set until its window is down to this... */
+const KEEP_WINDOW = 0.5;
+/** ...unless another draws this much more. */
+const CHANGE_GAIN = 0.1;
 /** Backend speed is in world units / second; scale it to a believable knot range. */
 export const KNOTS_PER_UNIT = 4;
 /** Below this deploy fraction a sail counts as furled. */
@@ -43,6 +57,22 @@ export function betaOf(headingDeg: number, windDirectionDeg: number): number {
 /** +1 when the wind pushes the boat to starboard (leeward side), -1 to port. */
 export function leewardSide(headingDeg: number, windDirectionDeg: number): number {
   return Math.sin(deg2rad(windDirectionDeg - headingDeg)) >= 0 ? 1 : -1;
+}
+
+/**
+ * The side the main's boom is out on (+1 starboard, -1 port): leeward, but
+ * running dead downwind it stays where it was (`prev`) until the wind is a few
+ * degrees on the other quarter, so a run does not gybe at every twitch of the helm.
+ */
+export function boomSide(prev: number, headingDeg: number, windDirectionDeg: number): number {
+  const lateral = Math.sin(deg2rad(windDirectionDeg - headingDeg));
+  if (lateral > BOOM_SWAP) {
+    return 1;
+  }
+  if (lateral < -BOOM_SWAP) {
+    return -1;
+  }
+  return prev > 0 ? 1 : prev < 0 ? -1 : lateral >= 0 ? 1 : -1;
 }
 
 /** Optimal sheet for a point of sail: close-hauled ~1, beam reach ~0.55, run ~0. */
@@ -124,29 +154,37 @@ export function computeDrive(
 ): DriveResult {
   const beta = betaOf(headingDeg, windDirectionDeg);
   const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta, noGoDeg);
+  // The headsail set: the working jib, or a bigger one with its window of courses (foresails.ts).
+  const kind = controls.jib.kind ?? 'jib';
+  const sail = foresailOf(kind);
+  const boom = controls.main.side || leewardSide(headingDeg, windDirectionDeg);
 
-  // Jib: self-tacking on most points of sail. Dead downwind it is blanketed by
-  // the main and luffs unless winged out to windward ("na motyla").
+  // Jib: self-tacking on most points of sail. Dead downwind a jib or a genoa
+  // is blanketed by the main and luffs unless winged out on the other side
+  // ("na motyla"); a bigger sail draws only inside its own window of courses.
   let jib: SailResult;
   if (!hasJib || controls.jib.deploy < SAIL_UP) {
     jib = { power: 0, thrust: 0, state: 'down' };
-  } else if (beta >= BUTTERFLY_BETA) {
-    const winged = controls.jib.side !== 0 && controls.jib.side === -leewardSide(headingDeg, windDirectionDeg);
+  } else if (sail.poled && beta >= BUTTERFLY_BETA) {
+    const winged = controls.jib.side !== 0 && controls.jib.side === -boom;
     const area = controls.jib.deploy;
-    jib = winged ? { power: area * 0.5, thrust: area * 0.9, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
+    jib = winged ? { power: area * 0.5 * sail.heel, thrust: area * 0.9 * sail.drive, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
   } else {
-    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
+    const window = foresailWindow(kind, beta);
+    const r = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
+    jib = window > 0 ? { power: r.power * sail.heel, thrust: r.thrust * (1 + (sail.drive - 1) * window), state: r.state } : { power: 0, thrust: 0, state: 'luff' };
   }
 
   return {
     // How much sail is actually drawing (area x trim quality); the server
-    // applies the point-of-sail polar, so this stays angle-free.
-    sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 1) : clamp(main.thrust, 0, 1),
+    // applies the point-of-sail polar, so this stays angle-free. A big
+    // headsail draws more than the working jib (up to 1 + 0.4 x its extra).
+    sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 0.6 + 0.4 * sail.drive) : clamp(main.thrust, 0, 1),
     // How hard the sails are loaded (area x sheet): keeps rising past the
     // drive optimum, because an over-sheeted sail still heels the boat. A
     // flogging (luffing) or furled sail carries no load (podręcznik s. 34).
     heelLoad: hasJib
-      ? clamp(sailLoad(controls.main, main.state) * 0.62 + sailLoad(controls.jib, jib.state) * 0.38, 0, 1)
+      ? clamp(sailLoad(controls.main, main.state) * 0.62 + sailLoad(controls.jib, jib.state) * 0.38 * sail.heel, 0, 0.62 + 0.38 * sail.heel)
       : clamp(sailLoad(controls.main, main.state), 0, 1),
     mainThrust: main.thrust,
     jibThrust: jib.thrust,
@@ -187,19 +225,24 @@ export interface HelmContext {
   headingDeg: number;
   windDirectionDeg: number;
   autoTrim: boolean;
-  /** -1/+1 = jib poled out on that side, 0 = self-tacking. */
-  jibWing: number;
+  /** Wing on wing: the jib poled out on the side opposite the main. */
+  winged: boolean;
+  /** The headsails the boat carries (the jib only when missing). */
+  wardrobe?: readonly ForesailKind[];
+  /** True wind (HUD knots): auto-trim keeps a big sail only in the wind it can take. */
+  windKnots?: number;
 }
 
 /**
  * One helm step: ramps the rudder (springs back when released), deploys/reefs
- * sails, trims sheets (manually or with auto-trim) and places the jib.
+ * sails, trims sheets (manually or with auto-trim), changes the headsail and
+ * places the boom and the jib.
  */
 export function stepHelm(
   controls: HelmControlState,
   keys: HelmKeys,
   ctx: HelmContext,
-): { controls: HelmControlState; jibWing: number } {
+): { controls: HelmControlState; winged: boolean } {
   // A = port, D = starboard. Positive rudder turns clockwise on screen.
   let rudder = controls.rudder;
   if (keys.left && !keys.right) {
@@ -232,19 +275,64 @@ export function stepHelm(
     if (keys.jibOut) jib = { ...jib, sheet: clamp(jib.sheet - sheetStep, 0, 1) };
   }
 
-  // Jib side: self-tacking on a reach. On a run it is held by the whisker pole
-  // on the side chosen with M, so a gybe does not flip it; leaving the run zone
-  // returns it to self-tacking.
-  const leeward = leewardSide(ctx.headingDeg, ctx.windDirectionDeg);
-  let jibWing = ctx.jibWing;
-  if (inButterflyZone(ctx.headingDeg, ctx.windDirectionDeg) && jib.deploy >= SAIL_UP) {
-    jib = { ...jib, side: jibWing !== 0 ? jibWing : leeward };
+  const beta = betaOf(ctx.headingDeg, ctx.windDirectionDeg);
+  jib = changeForesail(jib, ctx, beta);
+
+  // The boom is out to leeward (staying put a few degrees by the lee). The jib
+  // is self-tacking to the same side on a reach; wing on wing it is poled out
+  // on the OTHER side, whatever the gybes. Auto-trim wings it as soon as the
+  // main would blanket it (its optimum), M does it by hand; off the run it
+  // comes back to leeward.
+  const boom = boomSide(controls.main.side, ctx.headingDeg, ctx.windDirectionDeg);
+  main = { ...main, side: boom };
+  const poled = foresailOf(jib.kind).poled && jib.deploy >= SAIL_UP;
+  let winged = ctx.winged;
+  if (!poled || beta < BUTTERFLY_EXIT_BETA) {
+    winged = false;
+  } else if (ctx.autoTrim && beta >= BUTTERFLY_BETA) {
+    winged = true;
+  }
+  if (winged) {
+    jib = { ...jib, side: -boom };
   } else {
-    jibWing = 0;
-    jib = { ...jib, side: jib.deploy < SAIL_UP || jib.sheet < SAIL_UP ? 0 : leeward };
+    jib = { ...jib, side: jib.deploy < SAIL_UP || jib.sheet < SAIL_UP ? 0 : boom };
   }
 
-  return { controls: { ...controls, rudder, main, jib }, jibWing };
+  return { controls: { ...controls, rudder, main, jib, winged }, winged };
+}
+
+// Headsail change: the sail set comes down, the one wanted goes up (jib.next
+// marks the change; next === kind while the new sail is being hoisted).
+// Auto-trim picks the sail that draws best for the course and the wind, and
+// keeps the one set while it still works, so it does not flap at a window edge.
+function changeForesail(jib: SailControl, ctx: HelmContext, beta: number): SailControl {
+  const sails = ctx.wardrobe ?? ['jib'];
+  let kind: ForesailKind = jib.kind && sails.includes(jib.kind) ? jib.kind : 'jib';
+  let next = jib.next && sails.includes(jib.next) ? jib.next : undefined;
+  if (ctx.autoTrim && (!next || next === kind)) {
+    const wind = ctx.windKnots ?? 0;
+    const best = bestForesail(sails, beta, wind);
+    const set = FORESAILS[kind];
+    const keep = wind <= set.maxWindKnots && foresailWindow(kind, beta) >= KEEP_WINDOW && FORESAILS[best].drive < set.drive + CHANGE_GAIN;
+    if (best !== kind && !keep) {
+      next = best;
+    }
+  }
+  let deploy = jib.deploy;
+  if (next && next !== kind) {
+    deploy -= DOUSE_RATE * ctx.dt;
+    if (deploy <= SAIL_UP) {
+      deploy = 0;
+      kind = next; // down: on with the new one
+    }
+  } else if (next === kind) {
+    deploy += DEPLOY_RATE * ctx.dt;
+    if (deploy >= 1) {
+      deploy = 1;
+      next = undefined;
+    }
+  }
+  return { ...jib, deploy: clamp(deploy, 0, 1), kind, next };
 }
 
 export function inButterflyZone(headingDeg: number, windDirectionDeg: number): boolean {
@@ -252,18 +340,18 @@ export function inButterflyZone(headingDeg: number, windDirectionDeg: number): b
 }
 
 /**
- * M key: throw the jib across ("na motyla"). Returns the new wing side, or null
- * when winging is not possible (jib down or not on a run).
+ * M key: pole the jib out on the side opposite the main ("na motyla"), or take
+ * it back. Returns the new state, or null when it cannot be winged (no jib or
+ * genoa set, or not on a run).
  */
-export function toggleJibWing(
-  controls: HelmControlState,
-  headingDeg: number,
-  windDirectionDeg: number,
-  jibWing: number,
-): number | null {
-  if (controls.jib.deploy < SAIL_UP || !inButterflyZone(headingDeg, windDirectionDeg)) {
+export function toggleWinged(controls: HelmControlState, headingDeg: number, windDirectionDeg: number, winged: boolean): boolean | null {
+  if (controls.jib.deploy < SAIL_UP || !foresailOf(controls.jib.kind).poled || betaOf(headingDeg, windDirectionDeg) < BUTTERFLY_EXIT_BETA) {
     return null;
   }
-  const current = jibWing !== 0 ? jibWing : leewardSide(headingDeg, windDirectionDeg);
-  return -current;
+  return !winged;
+}
+
+/** G key: the next headsail of the wardrobe goes up (the one set comes down first). */
+export function requestForesail(jib: SailControl, kind: ForesailKind): SailControl {
+  return (jib.kind ?? 'jib') === kind && !jib.next ? jib : { ...jib, next: kind };
 }

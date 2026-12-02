@@ -37,7 +37,7 @@ import { BuoyLayer } from '../../render/scene3d/buoy-layer';
 import { CrewFigures, pickBoat } from '../../render/scene3d/crew-figures';
 import { TapDetector } from '../../crew/crew';
 import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
-import { CompassOverlay } from '../../render/scene3d/compass-overlay';
+import { CompassOverlay, viewHeadingDeg } from '../../render/scene3d/compass-overlay';
 import { LakeShore } from '../../render/scene3d/lake-shore';
 import { LocalsLayer } from '../../render/scene3d/locals-layer';
 import { LabelInfo, NameLabels } from '../../render/scene3d/name-labels';
@@ -69,6 +69,7 @@ import {
   windGust,
 } from '../../render/sim-render-utils';
 import { RAD2DEG, clamp01, deg2rad, pointOfSailBeta, smoothingFactor } from '../../shared/sim-math';
+import { boomSide } from '../../helm/helm-model';
 import { LightningTracker, computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
 import { applyNightSky } from '../../render/night-sky';
 
@@ -250,6 +251,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private marks: Mark[] = [];
   private projectileLayer?: ProjectileLayer;
   private compass?: CompassOverlay;
+  /** Scratch: the camera's view direction (the compass is centred on it). */
+  private readonly viewDir = new THREE.Vector3();
   private sky?: SkyDome;
   private pipeline?: RenderPipeline;
   /** Quality actually in use (may be lower than requested after a fallback). */
@@ -275,6 +278,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private readonly lightningTracker = new LightningTracker();
 
   private readonly interp = new BoatInterpolator();
+  /** The side each boat's boom was out on last frame (hysteresis dead downwind). */
+  private readonly booms = new Map<string, number>();
   private readonly boatVisuals = new Map<string, BoatVisual>();
   private readonly seenBoats = new Set<string>();
   /** The player's hull length relative to the yacht, and planing (sizes the wake). */
@@ -777,8 +782,17 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     } else {
       renderer.render(scene, chase.camera);
     }
+    // The compass turns with the view (where the camera looks), the bow marked on it.
+    chase.camera.getWorldDirection(this.viewDir);
     this.compass.draw(
-      playerPose ? { x: playerPose.x, y: playerPose.y, headingDeg: playerPose.headingRad * RAD2DEG } : undefined,
+      playerPose
+        ? {
+            x: playerPose.x,
+            y: playerPose.y,
+            headingDeg: viewHeadingDeg(this.viewDir.x, this.viewDir.z),
+            bowDeg: playerPose.headingRad * RAD2DEG,
+          }
+        : undefined,
       this.boats,
       this.buoys,
       focusId,
@@ -1016,9 +1030,15 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.jibSheet = c ? clamp01(c.jib.sheet) : remote?.control.sheet ?? 0;
     p.mainLuff = isPlayer ? this.mainState === 'luff' || this.mainState === 'down' : p.mainDeploy > 0 && remote?.state === 'luff';
     p.jibLuff = isPlayer ? this.jibState === 'luff' || this.jibState === 'down' : p.jibDeploy > 0 && remote?.state === 'luff';
-    p.lee = heelDeg >= 0 ? 1 : -1;
-    // Goose-winged jib: on a run the jib can be poled out on its own side.
-    p.jibSide = c && c.jib.side ? c.jib.side : p.lee;
+    // The boom's side: our helm's; the others' from the wind, kept a few degrees by the lee on a run
+    // (not the heel's sign: dead downwind the heel is ~0 and the main would flip at random).
+    const prevBoom = this.booms.get(boat.boatId) ?? 0;
+    p.lee = c && c.main.side ? c.main.side : boomSide(prevBoom, boat.heading, windDir);
+    this.booms.set(boat.boatId, p.lee);
+    // Wing on wing the jib is poled out on the side opposite the main, never with it.
+    const winged = c ? !!c.winged : !!boat.winged;
+    p.jibSide = c && c.jib.side ? c.jib.side : winged ? -p.lee : p.lee;
+    p.foresail = (c ? c.jib.kind : boat.foresail) ?? 'jib';
     p.gust = gust;
     // Sails are fuller the deeper the course and flatter close to the wind.
     p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, windDir) / 180);

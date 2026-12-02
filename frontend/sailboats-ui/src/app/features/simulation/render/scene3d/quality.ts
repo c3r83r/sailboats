@@ -3,14 +3,16 @@ import { GraphicsQuality } from '../../../../store/simulation/simulation.models'
 /**
  * What each graphics quality turns on in the 3D view.
  *
- * - low: the original look — unlit-ish standard materials, gradient sky, no
- *   tone mapping, shadows, environment reflections or post-processing. Fast.
- * - medium: physically based rendering — ACES tone mapping, an atmospheric
- *   (Preetham) sky lighting the scene through a PMREM environment map, sun
+ * - low: the original look — unlit-ish standard materials, gradient sky with
+ *   a sun sprite, flat-shaded clouds without cirrus, no tone mapping,
+ *   shadows, environment reflections or post-processing. Fast.
+ * - medium: physically based rendering — ACES tone mapping, the analytic
+ *   scattering sky (sun disc, aureole, sunset glow) lighting the scene through
+ *   a PMREM environment map, sun-lit cloud puffs and detailed cloud decks, sun
  *   shadows around the player, shaded water (Fresnel reflections, sun glitter,
  *   ripples, shore and crest foam) and terrain detail.
- * - high: medium plus bigger, softer shadows, bloom with MSAA, sun-lit clouds
- *   and a denser water mesh.
+ * - high: medium plus bigger, softer shadows, bloom with MSAA, billowy cloud
+ *   puffs lit on their sunward side and a denser water mesh.
  *
  * The water mesh decides how close to a shore the waves can run (they fade
  * out over about one mesh step before the waterline, see WaveField): 150 units
@@ -26,7 +28,7 @@ export interface QualityProfile {
   shadowExtent: number;
   /** Bloom + MSAA post-processing. */
   postprocess: boolean;
-  /** Clouds brighter on their sunward side. */
+  /** Cloud cells brighter on their sunward side (and billowy puff detail). */
   litClouds: boolean;
   waterSegments: number;
   maxPixelRatio: number;

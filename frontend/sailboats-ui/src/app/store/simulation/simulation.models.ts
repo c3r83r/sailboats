@@ -1,3 +1,6 @@
+/** Headsails of the keelboats and the big multihulls (features/simulation/helm/foresails.ts). */
+export type ForesailKind = 'jib' | 'genoa' | 'code0' | 'gennaker' | 'spinnaker';
+
 export interface BoatState {
   boatId: string;
   name?: string;
@@ -97,6 +100,10 @@ export interface BoatState {
   crew?: CrewMember[];
   /** Milliseconds until the guns fire again: the boat's one reload, shared by everyone aboard (omitted when ready). */
   reloadMs?: number;
+  /** The headsail set when it is not the working jib (genoa, code0, gennaker, spinnaker). */
+  foresail?: ForesailKind;
+  /** Wing on wing: the jib poled out opposite the main. */
+  winged?: boolean;
   /**
    * Aircraft only: height above the ground or water below (m), vertical speed
    * (m/s, + = climbing), airspeed along the nose (units/s; x10 = HUD knots, the
@@ -427,7 +434,11 @@ export type SailSlot = 'jib' | 'main';
 export interface SailControl {
   deploy: number; // 0 = furled/down, 1 = fully set
   sheet: number; // 0 = eased/luffing, 1 = sheeted hard
-  side: number; // -1 port sheet, 0 none, +1 starboard sheet (jib only)
+  side: number; // -1 port sheet, 0 none, +1 starboard sheet (main: the boom's side)
+  /** Headsail set (jib only; missing = the working jib): helm/foresails.ts. */
+  kind?: ForesailKind;
+  /** Headsail being changed to: the one set comes down first, then this goes up. */
+  next?: ForesailKind;
 }
 
 export interface HelmControlState {
@@ -437,6 +448,8 @@ export interface HelmControlState {
   jib: SailControl;
   main: SailControl;
   anchored: boolean; // K key: anchor down -> boat held bow-into-wind (keelboats only)
+  /** Wing on wing ("na motyla"): the jib poled out on the side opposite the main. */
+  winged?: boolean;
   /** Windsurf: rig rake -1..1 (+ aft = luff up, - forward = bear away). */
   rake?: number;
   /** Kite: target position across the wind window -1..1 (- = left edge, + = right edge, seen downwind). */

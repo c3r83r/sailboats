@@ -40,6 +40,10 @@ public class BoatState {
     // the heeling force independently of forward drive, so over-sheeting heels
     // (and can capsize) the boat even when it kills the drive.
     private double heelLoad;
+    // The headsail set (the client's choice, from the class's wardrobe) and whether
+    // the jib is poled out wing on wing; the sail caps how much drive counts.
+    private Foresail foresail = Foresail.JIB;
+    private boolean winged;
     // Capsize (knockdown): true while the boat is laid flat by an over-heel; it
     // lies dead in the water until it rights itself after CAPSIZE_RECOVER_MS.
     private boolean capsized;

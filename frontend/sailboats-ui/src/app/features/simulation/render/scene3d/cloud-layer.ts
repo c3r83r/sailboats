@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { CloudCell, GraphicsQuality } from '../../../../store/simulation/simulation.models';
 import { hashId } from '../../shared/sim-math';
-import { cloudX, cloudY } from '../weather-visuals';
-import { qualityProfile } from './quality';
+import { cloudX, cloudY, smoothstep } from '../weather-visuals';
+import { createCloudNoiseTexture } from './cloud-noise';
+import { createDeckMaterial, createPuffMaterial, DeckUniforms, deckDefines, PuffUniforms, puffDefines, setDefines } from './cloud-shaders';
+import { qualityProfile, QualityProfile } from './quality';
 import { FrameContext, SceneModule, VIEW_RADIUS } from './scene-types';
+import { createSkyMood, skyMood } from './sky-mood';
 import { setSrgb } from './three-color';
 
 /** Upper bound on cloud puffs drawn per frame. */
@@ -35,21 +38,55 @@ const MAX_CELLS = 256;
 const CB_BODY = 0.42;
 const CB_ANVIL = 0.78;
 const CONGESTUS_DIM = 0.72;
+/** Storm-dark bases of the convective cells (× SkyMood.storm). */
+const STORM_DIM = 0.3;
+/** The silver lining is the sun's colour, paler (silver by day, gold at sunset). */
+const SILVER = new THREE.Color(1, 1, 1);
+const SILVER_SHARE = 0.4;
 
 // Cloud layers (heights × the lake's cloud scale, like the server's cells).
 /** Lake width (a LARGE lake) beyond which cloud heights stop growing, as on the server. */
 export const CLOUD_SCALE_MAX_WIDTH = 280;
-const LAYER_SIZE = 260;
+/** Horizontal reach of a deck round the camera (its far edge stays inside the far plane). */
+const DECK_RADIUS = 330;
 const STRATUS_HEIGHT = 7;
 const ALTOSTRATUS_HEIGHT = 18;
 const CIRRUS_HEIGHT = 30;
+/** A gale's low deck hangs this share lower, closes up to this cover, and its scud races this many times faster. */
+const SCUD_DROP = 0.3;
+const SCUD_COVER = 0.8;
+const SCUD_SPEED = 3;
 
-interface Layer {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  tex: THREE.CanvasTexture;
-  repeat: number;
+interface DeckSpec {
   height: number;
+  /** World units per noise tile. */
+  tile: number;
+  opacity: number;
+  /** Drift relative to the wind aloft (the wind grows with height). */
+  speed: number;
+  /** Fixed pattern rotation (rad); cirrus lies along the wind aloft instead. */
+  turn: number;
+  cirrus: boolean;
+  /** Tones (0 = the shaded base colour .. 1 = the sunlit colour) of the deck's lit and shaded parts. */
+  top: number;
+  base: number;
+  renderOrder: number;
+}
+
+// Low to high. The low deck is drawn after the puffs (from below it hides the
+// cumulus above it, and from above it lies over the sea); the higher decks
+// before them (the puffs are below or punch through them).
+const DECKS: readonly DeckSpec[] = [
+  { height: STRATUS_HEIGHT, tile: 36, opacity: 0.96, speed: 0.8, turn: 0.6, cirrus: false, top: 0.55, base: 0, renderOrder: 1.5 },
+  { height: ALTOSTRATUS_HEIGHT, tile: 48, opacity: 0.8, speed: 1, turn: 2.2, cirrus: false, top: 0.85, base: 0.3, renderOrder: -0.5 },
+  { height: CIRRUS_HEIGHT, tile: 60, opacity: 0.5, speed: 1.6, turn: 0, cirrus: true, top: 1, base: 0.7, renderOrder: -0.6 },
+];
+
+interface Deck {
+  spec: DeckSpec;
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  u: DeckUniforms;
 }
 
 /**
@@ -58,24 +95,36 @@ interface Layer {
  * - Convective cells (cumulus, congestus, cumulonimbus) are clusters of soft
  *   billboard puffs — ONE InstancedMesh for the whole sky, rebuilt every frame
  *   from the drifting cells (extrapolated between the ~1 Hz updates), nearest
- *   cells first within a per-quality puff budget. Cumulonimbi get a tall tower,
- *   a wide flat anvil and a dark base. Puff colours come from the frame's
- *   environment (white by day, orange at dusk, grey overcast, dark at night,
- *   lit up by lightning).
- * - Stratus, altostratus and cirrus are textured layers at three heights whose
- *   opacity follows the layer cover; their texture stays fixed in the world and
- *   drifts with the wind aloft (cirrus is skipped on low quality).
+ *   cells first within a per-quality puff budget. Cumulonimbi get a tall dark
+ *   tower and a wide flat anvil. Puff colours come from the frame's
+ *   environment (white by day, orange at dusk, grey overcast, dark at night
+ *   and in storms, lit up by lightning); the puffs have flat bases and, on
+ *   medium / high, are shaded as sun-lit balls with a silver lining.
+ * - Stratus (the overcast deck; low, dense and racing in a gale), altostratus
+ *   and cirrus are decks at three heights: flat layers round the camera cut
+ *   out of a tiling noise texture by the layer cover, shaded from below and
+ *   lit by the sun, fading into the horizon haze, fixed in the world and
+ *   drifting with the wind aloft (cirrus is skipped on low quality). They look
+ *   right overhead, so the camera can look up.
  */
 export class CloudLayer implements SceneModule {
   private readonly puffGeo = new THREE.PlaneGeometry(1, 1);
   private readonly puffTex: THREE.CanvasTexture;
-  private readonly puffMat: THREE.MeshBasicMaterial;
+  private readonly noise: THREE.DataTexture;
+  private readonly puffMat: THREE.ShaderMaterial;
+  private readonly puffU: PuffUniforms;
   private readonly puffs: THREE.InstancedMesh;
+  /** Per puff: its cell's base and top height, and how far it has faded into the haze. */
+  private readonly puffCloud: THREE.InstancedBufferAttribute;
   private readonly layouts = new Map<string, Float32Array>();
   private layoutsFor: readonly CloudCell[] | null = null;
-  private readonly layers: Layer[];
+  private readonly deckGeo: THREE.CircleGeometry;
+  private readonly decks: Deck[];
+  private readonly mood = createSkyMood();
   private driftX = 0;
   private driftY = 0;
+  private scudX = 0;
+  private scudY = 0;
 
   // Per-frame scratch (no allocation).
   private readonly visIndex = new Int32Array(MAX_CELLS);
@@ -86,20 +135,20 @@ export class CloudLayer implements SceneModule {
   private readonly s = new THREE.Vector3();
   private readonly light = new THREE.Color();
   private readonly shade = new THREE.Color();
-  private readonly horizon = new THREE.Color();
+  private readonly haze = new THREE.Color();
   private readonly c = new THREE.Color();
+  private readonly sunDir = new THREE.Vector3();
+  private readonly sunTint = new THREE.Color();
 
   constructor(private readonly scene: THREE.Scene) {
     this.puffTex = makePuffTexture();
-    this.puffMat = new THREE.MeshBasicMaterial({
-      // Alpha-only texture (grey levels): no dark fringes from premultiplied
-      // canvas pixels; colour comes from the per-puff instance colour.
-      alphaMap: this.puffTex,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      fog: false, // faded per puff toward the horizon instead (see CLOUD_FADE_START)
-    });
+    this.noise = createCloudNoiseTexture();
+    // Alpha-only puff texture (grey levels); colour comes from the per-puff instance colour.
+    this.puffMat = createPuffMaterial(this.puffTex, this.noise);
+    this.puffU = this.puffMat.uniforms as PuffUniforms;
+    this.puffCloud = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 3), 3);
+    this.puffCloud.setUsage(THREE.DynamicDrawUsage);
+    this.puffGeo.setAttribute('cloud', this.puffCloud);
     this.puffs = new THREE.InstancedMesh(this.puffGeo, this.puffMat, MAX_PUFFS);
     this.puffs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.puffs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 3), 3);
@@ -109,15 +158,43 @@ export class CloudLayer implements SceneModule {
     this.puffs.renderOrder = 1;
     scene.add(this.puffs);
 
-    this.layers = [
-      this.makeLayer(makeLayerTexture(0.32, 1, 1), 5, STRATUS_HEIGHT),
-      this.makeLayer(makeLayerTexture(0.46, 1, 2), 4, ALTOSTRATUS_HEIGHT),
-      this.makeLayer(makeLayerTexture(0.5, 1, 7), 3, CIRRUS_HEIGHT),
-    ];
+    this.deckGeo = new THREE.CircleGeometry(DECK_RADIUS, 64);
+    this.deckGeo.rotateX(-Math.PI / 2);
+    this.decks = DECKS.map((spec) => {
+      const mat = createDeckMaterial(this.noise, spec.cirrus);
+      const mesh = new THREE.Mesh(this.deckGeo, mat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = spec.renderOrder;
+      scene.add(mesh);
+      return { spec, mesh, mat, u: mat.uniforms as DeckUniforms };
+    });
+  }
+
+  setQuality(profile: QualityProfile): void {
+    setDefines(this.puffMat, puffDefines(profile.quality));
+    for (const deck of this.decks) {
+      setDefines(deck.mat, deckDefines(deck.spec.cirrus, profile.quality));
+    }
   }
 
   update(frame: FrameContext): void {
-    this.updateLayers(frame);
+    skyMood(frame.weather, this.mood);
+    const env = frame.env;
+    setSrgb(this.light, env.cloudLight);
+    setSrgb(this.shade, env.cloudShade);
+    // The horizon the clouds melt into: the scene's fog colour (set by the sky), as the sea's.
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog?.color) {
+      this.haze.copy(fog.color);
+    } else {
+      setSrgb(this.haze, env.fogColor);
+    }
+    const el = env.sun.elevation;
+    const az = env.sun.azimuth;
+    this.sunDir.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
+    setSrgb(this.sunTint, env.sunColor).lerp(SILVER, SILVER_SHARE).multiplyScalar(0.9 * env.sunlight);
+    this.updateDecks(frame);
     this.updatePuffs(frame);
   }
 
@@ -127,65 +204,73 @@ export class CloudLayer implements SceneModule {
     this.puffGeo.dispose();
     this.puffMat.dispose();
     this.puffTex.dispose();
-    for (const layer of this.layers) {
-      this.scene.remove(layer.mesh);
-      layer.mesh.geometry.dispose();
-      layer.mat.dispose();
-      layer.tex.dispose();
+    for (const deck of this.decks) {
+      this.scene.remove(deck.mesh);
+      deck.mat.dispose();
     }
+    this.deckGeo.dispose();
+    this.noise.dispose();
     this.layouts.clear();
   }
 
-  private makeLayer(tex: THREE.CanvasTexture, repeat: number, height: number): Layer {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeat, repeat);
-    const geo = new THREE.PlaneGeometry(LAYER_SIZE, LAYER_SIZE);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({
-      alphaMap: tex,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: true,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    this.scene.add(mesh);
-    return { mesh, mat, tex, repeat, height };
-  }
-
-  private updateLayers(frame: FrameContext): void {
+  private updateDecks(frame: FrameContext): void {
     const w = frame.weather;
     const env = frame.env;
     // Height scale of the server's cells: grows with the lake up to LARGE, then
     // stays (mega / giga clouds would otherwise rise out of the view's haze).
     const scale = Math.pow(Math.min(CLOUD_SCALE_MAX_WIDTH / 28, Math.max(1, frame.worldWidth / 28)), 0.25);
-    // Wind aloft (veered ~20°), at the server's cell drift speed.
+    // Wind aloft (veered ~20°), at the server's cell drift speed; the scud runs with the surface wind.
     const aloft = ((frame.windDirection + 20) * Math.PI) / 180;
+    const surface = (frame.windDirection * Math.PI) / 180;
     const speed = (0.05 + 0.006 * (w?.windKnots ?? 6)) * Math.sqrt(Math.max(1, frame.worldWidth / 28));
-    this.driftX += Math.cos(aloft) * speed * frame.dt;
-    this.driftY += Math.sin(aloft) * speed * frame.dt;
-    const covers = [w?.layers?.stratus ?? 0, w?.layers?.altostratus ?? 0, frame.quality === 'low' ? 0 : (w?.layers?.cirrus ?? 0)];
-    const opacities = [0.92, 0.6, 0.5];
-    const tones = [0.25, 0.6, 1];
-    setSrgb(this.light, env.cloudLight);
-    setSrgb(this.shade, env.cloudShade);
-    this.layers.forEach((layer, i) => {
-      const opacity = Math.max(0, Math.min(1, covers[i])) * opacities[i];
-      layer.mesh.visible = opacity > 0.01;
-      if (!layer.mesh.visible) {
+    const dt = frame.dt;
+    const scud = this.mood.scud;
+    this.driftX += Math.cos(aloft) * speed * dt;
+    this.driftY += Math.sin(aloft) * speed * dt;
+    this.scudX += Math.cos(surface) * speed * (1 + SCUD_SPEED * scud) * dt;
+    this.scudY += Math.sin(surface) * speed * (1 + SCUD_SPEED * scud) * dt;
+    const fogAmount = smoothstep(0.1, 0.8, env.fog);
+    const storm = this.mood.storm;
+    const covers = [
+      Math.max(w?.layers?.stratus ?? 0, SCUD_COVER * scud * (w ? 1 : 0)),
+      w?.layers?.altostratus ?? 0,
+      frame.quality === 'low' ? 0 : (w?.layers?.cirrus ?? 0),
+    ];
+    const cam = frame.camera.position;
+    this.decks.forEach((deck, i) => {
+      const { spec, mesh, u } = deck;
+      const cover = Math.max(0, Math.min(1, covers[i]));
+      // Fog hides the sky, decks and all.
+      const opacity = spec.opacity * (1 - fogAmount);
+      mesh.visible = cover > 0.01 && opacity > 0.01;
+      if (!mesh.visible) {
         return;
       }
-      layer.mat.opacity = opacity;
-      layer.mat.color.copy(this.shade).lerp(this.light, tones[i]);
-      layer.mesh.position.set(frame.focusX, layer.height * scale, frame.focusY);
-      // Keep the pattern fixed in the world (the plane follows the player) and
-      // let it drift with the wind aloft.
-      const k = layer.repeat / LAYER_SIZE;
-      layer.tex.offset.set(wrap01((frame.focusX - this.driftX) * k), wrap01(-(frame.focusY - this.driftY) * k));
+      const low = i === 0;
+      mesh.position.set(cam.x, spec.height * scale * (low ? 1 - SCUD_DROP * scud : 1), cam.z);
+      u.uCover.value = cover;
+      u.uOpacity.value = opacity;
+      u.uScud.value = low ? scud : 0;
+      u.uTopColor.value.copy(this.shade).lerp(this.light, spec.top);
+      // Storm and scud: dark, heavy bases.
+      const dim = 1 - (spec.cirrus ? 0.15 : 0.45) * storm - (low ? 0.2 * scud : 0);
+      u.uBaseColor.value.copy(this.shade).lerp(this.light, spec.base).multiplyScalar(Math.max(0.2, dim));
+      u.uHaze.value.copy(this.haze);
+      u.uSunDir.value.copy(this.sunDir);
+      u.uSunTint.value.copy(this.sunTint);
+      u.uFadeEnd.value = DECK_RADIUS;
+      // The pattern stays in the world and drifts with the wind: its offset
+      // at the camera, in (rotated) tiles, wrapped.
+      const k = 1 / spec.tile;
+      const turn = spec.cirrus ? aloft : spec.turn;
+      const cs = Math.cos(turn);
+      const sn = Math.sin(turn);
+      u.uScale.value = k;
+      u.uRot.value.set(cs, sn, -sn, cs);
+      const px = (cam.x - this.driftX * spec.speed) * k;
+      const pz = (cam.z - this.driftY * spec.speed) * k;
+      u.uOffset.value.set(wrap01(cs * px + sn * pz), wrap01(-sn * px + cs * pz));
+      u.uScudOffset.value.set(wrap01((cam.x - this.scudX) * k * 1.9), wrap01((cam.z - this.scudY) * k * 1.9));
     });
   }
 
@@ -230,19 +315,22 @@ export class CloudLayer implements SceneModule {
       budget -= take;
     }
 
-    setSrgb(this.light, frame.env.cloudLight);
-    setSrgb(this.shade, frame.env.cloudShade);
-    setSrgb(this.horizon, frame.env.fogColor);
-    const fadeStart = Math.min(CLOUD_RANGE - CLOUD_FADE_SPAN, Math.max(CLOUD_FADE_START, frame.env.fogFar * 0.8));
+    const env = frame.env;
+    const u = this.puffU;
+    u.uSunDir.value.copy(this.sunDir);
+    u.uSunTint.value.copy(this.sunTint);
+    u.uSunAmt.value = env.sunlight;
+    u.uHaze.value.copy(this.haze);
+    const fadeStart = Math.min(CLOUD_RANGE - CLOUD_FADE_SPAN, Math.max(CLOUD_FADE_START, env.fogFar * 0.8));
     const cam = frame.camera.position;
     const q = frame.camera.quaternion; // billboards face the camera
     // High quality: puffs on the sunward side of a cloud are lit, the far side shaded.
-    const lit = qualityProfile(frame.quality).litClouds ? frame.env.sunlight : 0;
-    const el = frame.env.sun.elevation;
-    const az = frame.env.sun.azimuth;
-    const sx = Math.cos(az) * Math.cos(el);
-    const sy = Math.sin(el);
-    const sz = Math.sin(az) * Math.cos(el);
+    const lit = qualityProfile(frame.quality).litClouds ? env.sunlight : 0;
+    const sx = this.sunDir.x;
+    const sy = this.sunDir.y;
+    const sz = this.sunDir.z;
+    const stormDim = 1 - STORM_DIM * this.mood.storm;
+    const cloud = this.puffCloud.array as Float32Array;
     let idx = 0;
     // Draw far to near so the soft edges blend roughly in order.
     for (let v = n - 1; v >= 0; v--) {
@@ -285,8 +373,13 @@ export class CloudLayer implements SceneModule {
         } else if (congestus) {
           this.c.multiplyScalar(CONGESTUS_DIM * (0.85 + 0.3 * h));
         }
-        this.c.lerp(this.horizon, fade * fade);
+        if (h < 0.85) {
+          this.c.multiplyScalar(stormDim);
+        }
         this.puffs.setColorAt(idx, this.c);
+        cloud[idx * 3] = base;
+        cloud[idx * 3 + 1] = base + height;
+        cloud[idx * 3 + 2] = fade; // melts into the haze in the shader
         idx++;
       }
     }
@@ -295,6 +388,7 @@ export class CloudLayer implements SceneModule {
     if (this.puffs.instanceColor) {
       this.puffs.instanceColor.needsUpdate = true;
     }
+    this.puffCloud.needsUpdate = true;
   }
 
   // Deterministic puff arrangement of one cell (from its id), cached.
@@ -400,65 +494,6 @@ function makePuffTexture(): THREE.CanvasTexture {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     }
-  }
-  return new THREE.CanvasTexture(c);
-}
-
-/**
- * Tileable cloud-layer alpha map: opacity (grey level) from a periodic
- * value-noise fbm, thresholded at `cover`. `stretchY` > 1 draws long streaks (cirrus).
- */
-function makeLayerTexture(cover: number, stretchX: number, stretchY: number): THREE.CanvasTexture {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const img = ctx.createImageData(size, size);
-    const lattices = [4, 8, 16, 32].map((p) => {
-      const g = new Float32Array(p * p);
-      for (let i = 0; i < g.length; i++) {
-        g[i] = Math.random();
-      }
-      return { p, g };
-    });
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        let n = 0;
-        let amp = 0.5;
-        let norm = 0;
-        for (const { p, g } of lattices) {
-          // Periodic bilinear value noise; streaks stretch one axis.
-          const px = Math.max(1, Math.round(p / stretchX));
-          const py = Math.max(1, Math.round(p / stretchY));
-          const fx = (x / size) * px;
-          const fy = (y / size) * py;
-          const ix = Math.floor(fx) % px;
-          const iy = Math.floor(fy) % py;
-          const tx = fx - Math.floor(fx);
-          const ty = fy - Math.floor(fy);
-          const ix1 = (ix + 1) % px;
-          const iy1 = (iy + 1) % py;
-          const s = (t: number) => t * t * (3 - 2 * t);
-          const a = g[iy * p + ix] + (g[iy * p + ix1] - g[iy * p + ix]) * s(tx);
-          const b = g[iy1 * p + ix] + (g[iy1 * p + ix1] - g[iy1 * p + ix]) * s(tx);
-          n += (a + (b - a) * s(ty)) * amp;
-          norm += amp;
-          amp *= 0.5;
-        }
-        n /= norm;
-        const alpha = Math.max(0, Math.min(1, (n - (1 - cover) * 0.75) / 0.35));
-        const o = (y * size + x) * 4;
-        // Alpha map: opacity in the grey level, the pixel itself opaque.
-        const v = Math.round(alpha * 255);
-        img.data[o] = v;
-        img.data[o + 1] = v;
-        img.data[o + 2] = v;
-        img.data[o + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
   }
   return new THREE.CanvasTexture(c);
 }

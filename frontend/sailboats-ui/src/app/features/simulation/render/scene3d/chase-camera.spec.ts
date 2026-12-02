@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { KITE_LINE_LENGTH } from '../sim-render-utils';
 import { VESSEL_FRAMING } from './boat-visual';
-import { ChaseCamera } from './chase-camera';
+import { ChaseCamera, raiseLook } from './chase-camera';
 
 const DT = 1 / 60;
 
@@ -159,5 +159,47 @@ describe('ChaseCamera', () => {
     // Back to the plain astern view.
     expect(fallsToOrigin.camera.position.x).toBeLessThan(boat.x - 3);
     expect(Math.abs(fallsToOrigin.camera.position.z - boat.z)).toBeLessThan(0.5);
+  });
+
+  it('looks up into the sky when tilted past its lowest orbit, staying above the water, until C resets it', () => {
+    const boat = new THREE.Vector3(0, 0, 0);
+    const plain = new ChaseCamera();
+    run(plain, 3, 0, 0, 0, 0);
+    const view = new THREE.Vector3();
+    const defaultPitch = plain.camera.getWorldDirection(view).y;
+    expect(defaultPitch).toBeLessThan(0); // the default view looks down at the boat, as before
+
+    const cam = new ChaseCamera();
+    run(cam, 1, 0, 0, 0, 0);
+    cam.drag(0, -10); // far past the lowest orbit (a drag up)
+    run(cam, 3, 0, 0, 0, 0);
+    cam.camera.getWorldDirection(view);
+    expect(view.y).toBeGreaterThan(Math.sin(1.3)); // near the zenith...
+    expect(view.y).toBeLessThan(0.999); // ...never exactly vertical
+    expect(view.x).toBeGreaterThan(0); // still facing ahead, over the bow
+    expect(cam.camera.position.y).toBeGreaterThan(0.5); // above the water
+    expect(cam.camera.position.x).toBeLessThan(-3); // astern, as on the lowest orbit
+
+    // A drag back down lowers the view again; C goes back to the default view.
+    cam.drag(0, 1.2);
+    run(cam, 3, 0, 0, 0, 0);
+    expect(cam.camera.getWorldDirection(view).y).toBeLessThan(0.3);
+    cam.resetView();
+    run(cam, 4, 0, 0, 0, 0);
+    expect(cam.camera.getWorldDirection(view).y).toBeCloseTo(defaultPitch, 3);
+    expect(missDistance(cam, boat)).toBeLessThan(2);
+  });
+
+  it('raises the look point by an angle, as far away and never past the steepest pitch', () => {
+    const eye = new THREE.Vector3(0, 1, 0);
+    const look = new THREE.Vector3(10, 1, 0);
+    const out = new THREE.Vector3();
+    expect(raiseLook(eye, look, 0, 1.38, out).equals(look)).toBe(true);
+    raiseLook(eye, look, Math.PI / 6, 1.38, out);
+    expect(out.distanceTo(eye)).toBeCloseTo(10, 6);
+    expect(Math.atan2(out.y - eye.y, out.x - eye.x)).toBeCloseTo(Math.PI / 6, 6);
+    raiseLook(eye, look, 3, 1.38, out);
+    expect(Math.atan2(out.y - eye.y, out.x - eye.x)).toBeCloseTo(1.38, 6);
+    expect(out.z).toBeCloseTo(0, 9);
   });
 });

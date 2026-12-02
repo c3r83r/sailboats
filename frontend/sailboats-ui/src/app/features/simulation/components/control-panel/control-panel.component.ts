@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { Component, Input, OnDestroy } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, Output } from '@angular/core';
+import { foresailOf } from '../../helm/foresails';
 import { FireSide, HelmControlState } from '../../../../store/simulation/simulation.models';
 import {
   BoardDeckInfo,
@@ -288,7 +289,15 @@ const WIN_LABEL_R = 93;
 
         <article class="card sail" *ngIf="hasJib && !motor">
           <div class="top">
-            <span class="ct">Fok</span>
+            <span class="ct">{{ foresailName }}<span class="wing" *ngIf="controls.winged"> · na motyla</span></span>
+            <button
+              type="button"
+              class="sail-change"
+              *ngIf="foresails"
+              (click)="changeForesail.emit()"
+              title="Zmień żagiel przedni (Z): fok, genua, code zero, gennaker, spinaker">
+              Z ↻
+            </button>
             <span class="badge" [ngClass]="'st-' + jibState">{{ stateText(jibState) }}</span>
           </div>
           <div class="ms">
@@ -456,6 +465,9 @@ const WIN_LABEL_R = 93;
     }
     .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; }
     .ct { font-size: 0.74rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #cfe9ff; }
+    .ct .wing { color: #ffd166; text-transform: none; letter-spacing: 0; }
+    .sail-change { margin-left: auto; margin-right: 6px; padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(207, 233, 255, 0.35); background: rgba(255, 255, 255, 0.08); color: #cfe9ff; font-size: 0.66rem; font-weight: 800; cursor: pointer; }
+    .sail-change:hover { background: rgba(255, 255, 255, 0.18); }
     .ct small { font-size: 0.68rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: #b5cbdc; }
     .meta { font-size: 0.76rem; font-weight: 700; color: #dbeaf5; }
     .meta.air { color: #9dffd0; font-weight: 800; }
@@ -604,6 +616,10 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() vesselName = '';
   @Input() vesselHint = '';
   @Input() hasJib = true;
+  /** The boat carries more headsails than the jib (genoa, code zero, gennaker, spinnaker). */
+  @Input() foresails = false;
+  /** Z / the deck button: the next headsail goes up. */
+  @Output() changeForesail = new EventEmitter<void>();
   @Input() armed = true;
   @Input() mainLabel = 'Grot';
   @Input() mainSheetLabel = 'Talia';
@@ -980,6 +996,13 @@ export class ControlPanelComponent implements OnDestroy {
 
   get absJib(): number {
     return Math.abs(this.jibThrust);
+  }
+
+  /** The headsail set and, while it is being changed, the one going up. */
+  get foresailName(): string {
+    const jib = this.controls.jib;
+    const set = foresailOf(jib.kind).name;
+    return jib.next && jib.next !== jib.kind ? `${set} → ${foresailOf(jib.next).name}` : set;
   }
 
   get jibSideLabel(): string {

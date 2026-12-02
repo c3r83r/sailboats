@@ -347,7 +347,8 @@
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
     <span *ngIf="vessel.gunsPerSide"><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
-    <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
+    <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind; auto-trym stawia go sam)</span>
+    <span *ngIf="hasForesails"><b>Z</b> zmiana żagla przedniego: fok, genua, code zero, gennaker, spinaker (auto-trym dobiera sam)</span>
     <span *ngIf="vessel.engine && !vessel.inboard"><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz naprzód / wstecz</span>
     <span *ngIf="vessel.inboard"><b>P</b> silniki start / stop &middot; <b>R</b>/<b>V</b> manetka naprzód / wstecz</span>
     <span *ngIf="vessel.hulls">w bryzie unosi nawietrzny {{ vessel.hulls === 3 ? 'pływak' : 'kadłub' }} &mdash; przeciążony się wywraca: luzuj szoty</span>
@@ -540,6 +541,8 @@
       [vesselName]="vessel.name"
       [vesselHint]="vesselHint"
       [hasJib]="vessel.hasJib"
+      [foresails]="hasForesails"
+      (changeForesail)="changeForesail()"
       [armed]="vessel.gunsPerSide > 0"
       [mainLabel]="mainSailLabel"
       [mainSheetLabel]="mainSheetLabel"
