@@ -79,6 +79,21 @@ public record BoatStateDto(
     List<CrewMemberDto> crew,
     // Milliseconds until the guns can fire again: one reload for the boat, shared by
     // everyone aboard (omitted when ready or unarmed).
-    Long reloadMs
+    Long reloadMs,
+    // Aircraft only: height above the ground or water below (m), vertical speed (m/s,
+    // + = climbing), airspeed along the nose (units/s, x10 = HUD knots like the wind),
+    // in the air, sitting on the water (on its floats), rotor / engine / burner power
+    // (0..1), nose pitch (deg, + = up), a stalled wing (only while stalled), the
+    // balloon's envelope heat (0..1) and the paraglider wing's inflation (0..1).
+    Double altitude,
+    Double climb,
+    Double airspeed,
+    Boolean flying,
+    Boolean onWater,
+    Double power,
+    Double pitch,
+    Boolean stalled,
+    Double heat,
+    Double wing
 ) {
 }

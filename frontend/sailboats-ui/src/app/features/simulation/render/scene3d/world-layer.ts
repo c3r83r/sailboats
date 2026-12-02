@@ -5,6 +5,7 @@ import { buildTownLayouts } from '../town-layout';
 import { ChannelMarks } from './channel-marks';
 import { LAGOON_MAX_DEPTH, LAGOON_WAVE_DEPTH, lagoonFactor } from './lagoon-zones';
 import { bankDepth } from './lake-shore';
+import { AirfieldLayer } from './airfield-layer';
 import { LighthouseLayer } from './lighthouse-layer';
 import { QualityProfile } from './quality';
 import { FrameContext, SceneModule } from './scene-types';
@@ -25,6 +26,7 @@ export class WorldLayer implements SceneModule {
   private readonly terrainMesh: TerrainMesh;
   private readonly towns: TownMesh;
   private readonly lighthouses: LighthouseLayer;
+  private readonly airfields: AirfieldLayer;
   private readonly marks: ChannelMarks;
   private mapRef: WorldMap | null = null;
   private islandsRef: readonly Island[] | null = null;
@@ -40,6 +42,7 @@ export class WorldLayer implements SceneModule {
     this.terrainMesh = new TerrainMesh(scene);
     this.towns = new TownMesh(scene);
     this.lighthouses = new LighthouseLayer(scene);
+    this.airfields = new AirfieldLayer(scene);
     this.marks = new ChannelMarks(scene);
   }
 
@@ -92,12 +95,14 @@ export class WorldLayer implements SceneModule {
       this.terrainMesh.build(field, this.relief, map.lagoons ?? [], winter);
       this.towns.build(buildTownLayouts(map, field), field, this.relief, winter);
       this.lighthouses.build(map.landmarks ?? [], this.relief, map.seed);
+      this.airfields.build(map.airfields ?? [], this.relief);
       this.marks.build(map.waterways ?? [], map.seed);
     } else {
       this.relief = null;
       this.terrainMesh.buildFallback(islands ?? []);
       this.towns.clear();
       this.lighthouses.clear();
+      this.airfields.clear();
       this.marks.build(map?.waterways ?? [], map?.seed);
     }
     return true;
@@ -112,6 +117,7 @@ export class WorldLayer implements SceneModule {
     this.terrainMesh.updateVisibility(frame.focusX, frame.focusY);
     this.towns.update(frame.env);
     this.lighthouses.update(frame);
+    this.airfields.update(frame);
     this.marks.update(frame);
   }
 
@@ -119,6 +125,7 @@ export class WorldLayer implements SceneModule {
     this.terrainMesh.dispose();
     this.towns.dispose();
     this.lighthouses.dispose();
+    this.airfields.dispose();
     this.marks.dispose();
   }
 }

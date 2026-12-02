@@ -1,5 +1,6 @@
 package com.sailboats.simulation.world;
 
+import com.sailboats.common.dto.AirfieldDto;
 import com.sailboats.common.dto.IslandDto;
 import com.sailboats.common.dto.LagoonDto;
 import com.sailboats.common.dto.LandmarkDto;
@@ -28,6 +29,7 @@ public final class WorldMap {
     private final List<HarborPlanner.Port> ports;
     private final List<HarborPlanner.Waterway> waterways;
     private final List<TerrainGenerator.Lagoon> lagoons;
+    private final List<Airfields.Site> airfields;
 
     private static final String[] LAGOON_NAMES = {
         "Laguna Mewia", "Płycizna Kormoranów", "Laguna Bursztynowa", "Zalew Trzcinowy", "Laguna Rybitw",
@@ -37,13 +39,14 @@ public final class WorldMap {
 
     private WorldMap(TerrainGrid terrain, List<IslandDto> islands, WorldMapDto dto,
                      List<HarborPlanner.Port> ports, List<HarborPlanner.Waterway> waterways,
-                     List<TerrainGenerator.Lagoon> lagoons) {
+                     List<TerrainGenerator.Lagoon> lagoons, List<Airfields.Site> airfields) {
         this.terrain = terrain;
         this.islands = islands;
         this.dto = dto;
         this.ports = ports;
         this.waterways = waterways;
         this.lagoons = lagoons;
+        this.airfields = airfields;
     }
 
     public static WorldMap generate(long seed, LakeSize size) {
@@ -89,10 +92,16 @@ public final class WorldMap {
             int n = lagoonDtos.size();
             lagoonDtos.add(new LagoonDto("lagoon-" + (n + 1), names.get(n % names.size()), l.x(), l.y(), l.radius()));
         }
+        List<Airfields.Site> airfields = Airfields.plan(grid, plan.ports(), plan.landmarks(), width, height,
+            size.isArchipelago());
+        List<AirfieldDto> airfieldDtos = airfields.stream()
+            .map(a -> new AirfieldDto(a.id(), a.kind(), a.x(), a.y(), a.heading(), a.size()))
+            .toList();
         WorldMapDto dto = new WorldMapDto(seed,
             new TerrainGridDto(grid.cols(), grid.rows(), grid.cell(), grid.encodeHeights()),
-            portDtos, waterwayDtos, landmarkDtos, List.copyOf(lagoonDtos));
-        return new WorldMap(grid, List.copyOf(islands), dto, plan.ports(), plan.waterways(), terrain.lagoons());
+            portDtos, waterwayDtos, landmarkDtos, List.copyOf(lagoonDtos), airfieldDtos);
+        return new WorldMap(grid, List.copyOf(islands), dto, plan.ports(), plan.waterways(), terrain.lagoons(),
+            airfields);
     }
 
     /**
@@ -154,6 +163,11 @@ public final class WorldMap {
             out.add(new double[] {p.x(), p.y()});
         }
         return out;
+    }
+
+    /** The aircraft's landing sites (helipad, grass field, hill launches, seaplane slipway). */
+    public List<Airfields.Site> airfields() {
+        return airfields;
     }
 
     /** Waypoint routes along the waterways (both directions usable), for bots. */

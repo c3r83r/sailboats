@@ -140,6 +140,8 @@ export class SimulationWsService {
       engineDown: c.engineDown ?? false,
       engineOn: c.engineOn ?? false,
       throttle: c.throttle ?? 0,
+      // Aircraft: the up/down control (collective, elevator, burner / vent, paramotor throttle).
+      lift: c.lift ?? 0,
     });
   }
 

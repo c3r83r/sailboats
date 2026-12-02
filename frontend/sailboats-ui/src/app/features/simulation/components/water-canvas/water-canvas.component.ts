@@ -29,6 +29,8 @@ import {
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
 import { vesselOf } from '../../vessels/vessel-catalog';
+import { airLift2D, createAircraftFrame2D, drawAircraft2D, drawAircraftShadow2D } from '../../render/world2d/aircraft-2d';
+import { drawAirfields } from '../../render/world2d/airfields-2d';
 import { visibleMarks } from '../../marks/player-marks';
 import { drawPlayerMarkLights, drawPlayerMarks, pickOwnMark, screenToWorld } from '../../render/world2d/marks-2d';
 import { CLICK_SLOP_PX, ClickOrDrag, DelayedClicks, TAP_SLOP_PX } from './map-gestures';
@@ -396,7 +398,10 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly jibScratch: SailControl = { deploy: 0, sheet: 0, side: 0 };
   private readonly isKnownBoat = (id: string): boolean => id === PLACEHOLDER_KEY || !!this.interp.get(id);
   // Board jumps: smoothed height (m) per boat, last landing kind, splash rings.
+  // Aircraft ride the same eased height (their altitude) and draw from their own frame.
   private readonly jumpHeights = new Map<string, number>();
+  private readonly aircraftIds = new Set<string>();
+  private readonly airFrame = createAircraftFrame2D();
   private readonly lastLanding = new Map<string, string | null>();
   private readonly splashes: Splash[] = [];
   private readonly lift = createJumpLift2D();
@@ -863,9 +868,17 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   // Smooths each board's jump height between snapshots and starts a splash ring
   // when the server reports a landing (no landing -> a landing kind).
   private updateJumps(dt: number, now: number): void {
+    this.aircraftIds.clear();
     for (const boat of this.boats) {
       const id = boat.boatId;
-      const target = boat.airborne === true ? Math.max(0, finiteOr(boat.jumpHeight, 0)) : 0;
+      // Aircraft: their height above what is below them, eased like a jump.
+      const aircraft = !!vesselOf(boat.vessel).air;
+      if (aircraft) {
+        this.aircraftIds.add(id);
+      }
+      const target = aircraft
+        ? Math.max(0, finiteOr(boat.altitude, 0))
+        : boat.airborne === true ? Math.max(0, finiteOr(boat.jumpHeight, 0)) : 0;
       const h = this.jumpHeights.get(id) ?? 0;
       if (target > 0 || h > 0) {
         const next = h + (target - h) * smoothingFactor(target > h ? JUMP_RISE_RATE : JUMP_FALL_RATE, dt);
@@ -876,8 +889,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
         }
       }
       const landing = typeof boat.landing === 'string' && boat.landing ? boat.landing : null;
-      // Only a change seen live splashes (not a landing already under way when the boat appears).
-      if (landing && this.lastLanding.has(id) && !this.lastLanding.get(id)) {
+      // Only a change seen live splashes (not a landing already under way when the boat appears);
+      // an aircraft only when it sets down on the water.
+      if (landing && this.lastLanding.has(id) && !this.lastLanding.get(id) && (!aircraft || boat.onWater === true)) {
         this.addSplash(boat, landing, now);
       }
       this.lastLanding.set(id, landing);
@@ -906,13 +920,15 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  /** Lift of a board in the air (reused object), or null on the water. */
+  /** Lift of a board in the air or of a flying aircraft (reused object), or null on the water / ground. */
   private boatLift(boatId: string): JumpLift2D | null {
     const h = this.jumpHeights.get(boatId);
     if (!(h !== undefined && h > 0.05)) {
       return null;
     }
-    return jumpLift2D(h, -this.shadowDir.x, -this.shadowDir.y, this.lift);
+    return this.aircraftIds.has(boatId)
+      ? airLift2D(h, -this.shadowDir.x, -this.shadowDir.y, this.lift)
+      : jumpLift2D(h, -this.shadowDir.x, -this.shadowDir.y, this.lift);
   }
 
   // ---- terrain & wind field -------------------------------------------------
@@ -1065,6 +1081,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       drawLagoonRims(ctx, map.lagoons ?? NO_LAGOONS, view);
     }
     drawTowns(ctx, this.towns, view);
+    if (map?.airfields?.length) {
+      drawAirfields(ctx, map.airfields, view, this.windDirection);
+    }
     if (map) {
       drawLighthouses(ctx, map.landmarks ?? [], view);
     }
@@ -1139,9 +1158,55 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     };
   }
 
+  // An aircraft: its shadow on the ground (further off the higher it flies) and
+  // the craft lifted toward the sun, a little bigger (render/world2d/aircraft-2d).
+  private drawAircraftBody(ctx: CanvasRenderingContext2D, boat: BoatState, x: number, y: number, headingDeg: number, scale: number): void {
+    const kind = vesselOf(boat.vessel).air;
+    if (!kind) {
+      return;
+    }
+    const lift = this.boatLift(boat.boatId);
+    const ppu = scale * SPRITE_UNITS_PER_WORLD_UNIT;
+    const head = deg2rad(headingDeg);
+    ctx.save();
+    ctx.translate(x + this.shadowDir.x * 3 * scale, y + this.shadowDir.y * 3 * scale);
+    ctx.rotate(head);
+    ctx.scale(scale * (lift ? lift.shadowScale : 1), scale * (lift ? lift.shadowScale : 1));
+    drawAircraftShadow2D(ctx, kind, lift ? lift.shadowAlpha : 0.26);
+    ctx.restore();
+    const f = this.airFrame;
+    f.kind = kind;
+    f.isPlayer = this.playerBoatId === boat.boatId;
+    f.color = this.boatColor(boat.boatId);
+    f.power = clamp(boat.power ?? 0, 0, 1);
+    f.wing = clamp(boat.wing ?? 0, 0, 1);
+    f.flying = boat.flying === true;
+    f.afloat = boat.onWater === true;
+    f.sunk = !!boat.sunk;
+    f.bank = boat.heel ?? 0;
+    f.time = this.phase / 2.4;
+    const k = lift ? lift.scale : 1;
+    ctx.save();
+    ctx.translate(lift ? x + lift.dx * ppu : x, lift ? y + lift.dy * ppu : y);
+    ctx.rotate(head);
+    ctx.scale(scale * k, scale * k);
+    if (f.isPlayer) {
+      ctx.beginPath();
+      ctx.arc(0, 0, vesselLayout2D(boat.vessel).highlight, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.12)';
+      ctx.fill();
+    }
+    drawAircraft2D(ctx, f);
+    ctx.restore();
+  }
+
   // Hull, rig and shadow of one boat (part of the lit world).
   private drawBoatBody(ctx: CanvasRenderingContext2D, boat: BoatState, lake: LakeRect, scale: number): void {
     const { x, y, headingDeg } = this.boatScreen(boat, lake);
+    if (vesselOf(boat.vessel).air) {
+      this.drawAircraftBody(ctx, boat, x, y, headingDeg, scale);
+      return;
+    }
     const isPlayer = this.playerBoatId === boat.boatId;
     const sunk = !!boat.sunk;
     const capsized = !!boat.capsized;
@@ -1540,8 +1605,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       const bx = pose ? pose.x : boat.x;
       const by = pose ? pose.y : boat.y;
       let trail = this.wakeTrails.get(boat.boatId);
-      // No foam while the board is in the air or carried on the beach.
-      const airborne = boat.airborne === true;
+      // No foam while the board is in the air or carried on the beach (nor under an aircraft off the water).
+      const airborne = boat.airborne === true || (!!vesselOf(boat.vessel).air && boat.onWater !== true);
       const moving = !boat.sunk && !boat.anchored && !airborne && !boat.ashore && (boat.speed ?? 0) >= WAKE_MIN_SPEED;
       if (moving) {
         if (!trail) {

@@ -15,6 +15,11 @@ package com.sailboats.simulation.model;
  * (neutral) .. 1 (full ahead).
  * Jet ski: {@code rudder} is the handlebar and {@code throttle} runs from -1
  * (full astern) over 0 (idle) to 1 (full ahead); nothing else applies.
+ * Aircraft (see service/Aircraft): {@code rudder} turns, {@code throttle} is
+ * the W/S lever (helicopter: speed -1 back .. 1 ahead; floatplane: power 0..1;
+ * paragliders: speed bar + / brakes -) and {@code lift} the up/down control
+ * (helicopter: collective, floatplane: elevator, balloon: burner + / vent -,
+ * paraglider: big ears -, paramotor: its throttle 0..1).
  */
 public record ControlInput(
     String boatId,
@@ -32,7 +37,8 @@ public record ControlInput(
     boolean kiteAuto,
     boolean engineDown,
     boolean engineOn,
-    double throttle
+    double throttle,
+    double lift
 ) {
     /** Keelboat-only input (tests, bots). */
     public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored) {
@@ -45,5 +51,19 @@ public record ControlInput(
                         double kiteSteer, boolean kiteAuto) {
         this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
             kiteAuto, false, false, 0);
+    }
+
+    /** Input without the aircraft's up/down control (everything that floats or slides). */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, 0);
+    }
+
+    /** Aircraft input (tests): turn, the W/S lever and the up/down control. */
+    public static ControlInput flight(String boatId, double turn, double lever, double lift) {
+        return new ControlInput(boatId, turn, 0, 0, false, 0, 0, false, false, false, 0, 0, false, false, false,
+            lever, lift);
     }
 }

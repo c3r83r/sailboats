@@ -5,7 +5,8 @@ import java.util.List;
 /**
  * Static geography of a lake, sent once per lake (together with the coastline
  * polygons in {@code islands}). Clients build terrain, towns and channel marks
- * from it; everything is deterministic from {@code seed}.
+ * from it; everything is deterministic from {@code seed}. {@code airfields}:
+ * the aircraft's landing sites.
  */
 public record WorldMapDto(
     long seed,
@@ -13,6 +14,7 @@ public record WorldMapDto(
     List<PortDto> ports,
     List<WaterwayDto> waterways,
     List<LandmarkDto> landmarks,
-    List<LagoonDto> lagoons
+    List<LagoonDto> lagoons,
+    List<AirfieldDto> airfields
 ) {
 }

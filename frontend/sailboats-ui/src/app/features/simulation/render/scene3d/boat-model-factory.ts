@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { clamp01 } from '../../shared/sim-math';
+import { AircraftKit } from './aircraft-models';
 import { WindsurfKit } from './board-models';
 import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
@@ -173,6 +174,13 @@ export class BoatModelFactory {
           break;
         case 'ice_kite':
           kit = new IceKiteKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'helicopter':
+        case 'floatplane':
+        case 'paraglider':
+        case 'paramotor':
+        case 'balloon':
+          kit = new AircraftKit(this.res, vessel);
           break;
         default:
           kit = this.kits.get('sloop') as VesselKit;

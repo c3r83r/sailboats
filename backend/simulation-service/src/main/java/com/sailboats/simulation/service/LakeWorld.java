@@ -369,6 +369,8 @@ public class LakeWorld {
     private final Season season;
     private final boolean frozen;
     private final IceSailing ice;
+    // The aircraft's flight model and landing sites.
+    private final Aircraft air;
     // Weather relay to clients: only new states / forecasts / strikes are sent.
     private long lastWeatherSent = Long.MIN_VALUE;
     private double lastForecastIssued = Double.NaN;
@@ -416,6 +418,8 @@ public class LakeWorld {
         this.season = Season.orSummer(season);
         this.frozen = this.season.frozen();
         this.ice = new IceSailing(terrain, worldWidth, worldHeight, this::lakeEdgeBrake);
+        this.air = new Aircraft(terrain, worldWidth, worldHeight, map.airfields(),
+            (boat, amount, at) -> applyDamage(boat, amount, at, null));
         // Spawn the first buoy on the first tick, then one every BUOY_SPAWN_MS.
         this.lastBuoySpawnAt = System.currentTimeMillis() - BUOY_SPAWN_MS;
     }
@@ -546,6 +550,15 @@ public class LakeWorld {
         return docks;
     }
 
+    List<com.sailboats.simulation.world.Airfields.Site> airfieldsForTest() {
+        return map.airfields();
+    }
+
+    /** Height (m) of an aircraft above the ground or water under it. */
+    double aglForTest(BoatState boat) {
+        return boat.getAltitude() - air.ground(boat.getX(), boat.getY());
+    }
+
     public void removeBoat(String boatId) {
         // Its crew is put off next tick (a crew member's own boat just goes with them).
         crew.left(boatId, boats.remove(boatId));
@@ -617,7 +630,9 @@ public class LakeWorld {
             boat.setSailTrim(clampFinite(input.sailTrim(), 0, 1));
             boat.setHeelLoad(clampFinite(input.heelLoad(), 0, 1));
             boolean board = boat.getVessel().board();
-            boat.setAnchored(!board && input.anchored());
+            boolean aircraft = boat.getVessel().aircraft();
+            boat.setAnchored(!board && !aircraft && input.anchored());
+            boat.setAirLift(aircraft && Double.isFinite(input.lift()) ? clampFinite(input.lift(), -1, 1) : 0);
             boat.setRake(clampFinite(input.rake(), -1, 1));
             boat.setKitePosTarget(clampFinite(input.kitePos(), -1, 1));
             boat.setZenith(input.zenith());
@@ -636,7 +651,7 @@ public class LakeWorld {
             boat.setEngineDown(engine && down);
             boat.setEngineOn(engine && down && input.engineOn()); // only runs lowered
             // Astern .. ahead, the outboards and the jet ski alike; a broken value is neutral.
-            boolean throttled = engine || boat.getVessel().motorOnly();
+            boolean throttled = engine || boat.getVessel().motorOnly() || aircraft;
             boat.setThrottle(throttled && Double.isFinite(input.throttle()) ? clampFinite(input.throttle(), -1, 1) : 0);
         }
         FireOrder order;
@@ -653,7 +668,9 @@ public class LakeWorld {
             BoatState boat = boats.get(e.getKey());
             // Only the craft of this lake's season: a summer one asked for on the ice is its ice counterpart.
             VesselClass wanted = e.getValue().forSeason(season);
-            if (boat == null || boat.isBot() || boat.getVessel() == wanted) {
+            // The same aircraft again, landed or afloat somewhere: back to its landing site.
+            boolean backToSite = boat != null && wanted.aircraft() && boat.getVessel() == wanted && !boat.isFlying();
+            if (boat == null || boat.isBot() || (boat.getVessel() == wanted && !backToSite)) {
                 continue;
             }
             if (now - boat.getLastDamagedAt() < VESSEL_SWITCH_LOCK_MS) {
@@ -807,6 +824,12 @@ public class LakeWorld {
                 if (now - boat.getSunkAt() >= RESPAWN_MS) {
                     respawn(boat);
                 }
+                continue;
+            }
+            if (boat.getVessel().aircraft()) {
+                // Aircraft fly in the free wind (Aircraft does its own height profile and ridge lift).
+                air.fly(boat, now, weather.windAt(boat.getX(), boat.getY()),
+                    weather.stormCore(boat.getX(), boat.getY()));
                 continue;
             }
 
@@ -1759,10 +1782,12 @@ public class LakeWorld {
     }
 
     private void respawn(BoatState boat) {
-        double[] spot = isBoard(boat) ? boardSpawn(boat) : harbourSpawn(boat);
+        // Aircraft start from their landing sites (none on this lake: off a harbour, on their floats).
+        double[] site = boat.getVessel().aircraft() ? air.spawn(boat, weather.baseDirection()) : null;
+        double[] spot = site != null ? site : isBoard(boat) ? boardSpawn(boat) : harbourSpawn(boat);
         boat.setX(spot[0]);
         boat.setY(spot[1]);
-        boat.setHeading(ThreadLocalRandom.current().nextDouble() * 360.0);
+        boat.setHeading(site != null ? site[2] : ThreadLocalRandom.current().nextDouble() * 360.0);
         boat.setSpeed(0);
         boat.setRudder(0);
         boat.setSailTrim(0);
@@ -1798,6 +1823,11 @@ public class LakeWorld {
         boat.setEngineDown(false);
         boat.setEngineOn(false);
         boat.setThrottle(0);
+        Aircraft.reset(boat);
+        if (boat.getVessel().aircraft()) {
+            boat.setAnchored(false);
+            air.settle(boat);
+        }
         // Fresh life starts peaceful: bots ignore the player again until struck.
         boat.setProvoked(false);
     }
@@ -1808,7 +1838,8 @@ public class LakeWorld {
             for (int j = i + 1; j < entries.size(); j++) {
                 BoatState a = entries.get(i);
                 BoatState b = entries.get(j);
-                if (a.isSunk() || b.isSunk() || a.getJumpZ() > 1.0 || b.getJumpZ() > 1.0) {
+                if (a.isSunk() || b.isSunk() || a.getJumpZ() > 1.0 || b.getJumpZ() > 1.0
+                    || Aircraft.aloft(a) || Aircraft.aloft(b)) {
                     continue;
                 }
                 double dx = b.getX() - a.getX();
@@ -1899,7 +1930,8 @@ public class LakeWorld {
             }
             boolean hit = false;
             for (BoatState boat : boats.values()) {
-                if (boat.isSunk() || boat.getBoatId().equals(p.ownerId) || boat.getJumpZ() > 1.5) {
+                if (boat.isSunk() || boat.getBoatId().equals(p.ownerId) || boat.getJumpZ() > 1.5
+                    || Aircraft.aloft(boat)) {
                     continue;
                 }
                 double dx = boat.getX() - p.x;
@@ -1969,6 +2001,7 @@ public class LakeWorld {
                 boolean windsurf = v.windsurf();
                 boolean engine = v.hasEngine();
                 boolean jet = v.motorOnly();
+                boolean flier = v.aircraft();
                 // The bar as it is held: the rider's own tilt, or what the autopilot applies.
                 double barTilt = clampFinite(boat.getKiteBarTilt(), -1, 1);
                 long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
@@ -2026,6 +2059,18 @@ public class LakeWorld {
                     .reversing(boat.isReversing() && boat.getSpeed() > 0 ? Boolean.TRUE : null)
                     .crew(crew.membersOf(boat.getBoatId()))
                     .reloadMs(reload > 0 ? reload : null)
+                    // Aircraft: height above what is below them, climb, airspeed, flight state.
+                    .altitude(flier ? round1(Math.max(0, boat.getAltitude() - air.ground(boat.getX(), boat.getY())))
+                        : null)
+                    .climb(flier ? round1(boat.getClimb()) : null)
+                    .airspeed(flier ? round2(boat.getAirspeed()) : null)
+                    .flying(flier ? boat.isFlying() : null)
+                    .onWater(flier && boat.isOnWater() ? Boolean.TRUE : null)
+                    .power(flier ? round2(boat.getPower()) : null)
+                    .pitch(flier ? round1(boat.getPitch()) : null)
+                    .stalled(flier && boat.isStalled() ? Boolean.TRUE : null)
+                    .heat(v == VesselClass.BALLOON ? round2(boat.getHeat()) : null)
+                    .wing(v == VesselClass.PARAGLIDER || v == VesselClass.PARAMOTOR ? round2(boat.getWing()) : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
@@ -2263,8 +2308,8 @@ public class LakeWorld {
         BoatState best = null;
         double bestD = Double.MAX_VALUE;
         for (BoatState other : boats.values()) {
-            if (other == bot || other.isSunk() || other.isBot()) {
-                continue; // bots hunt humans, not each other
+            if (other == bot || other.isSunk() || other.isBot() || other.getVessel().aircraft()) {
+                continue; // bots hunt humans, not each other (and leave the aircraft alone)
             }
             double dx = other.getX() - bot.getX();
             double dy = other.getY() - bot.getY();
@@ -2436,6 +2481,10 @@ public class LakeWorld {
     // A boat anchored at a quay gets its hull patched up a little every tick.
     private void repairInHarbours() {
         for (BoatState boat : boats.values()) {
+            if (boat.getVessel().aircraft()) {
+                boat.setRepairing(air.repair(boat, REPAIR_PER_SECOND)); // at its own landing site
+                continue;
+            }
             boolean repairing = false;
             if (!boat.isSunk() && !boat.isCapsized() && boat.isAnchored() && boat.getHealth() < 100) {
                 // A big hull lies off the quay by its own size.
@@ -2685,8 +2734,8 @@ public class LakeWorld {
     // field, kill most of its speed and grind the hull (throttled).
     private void resolveGrounding(long now) {
         for (BoatState boat : boats.values()) {
-            if (boat.isSunk() || boat.getJumpZ() > 0.3) {
-                continue; // a board in the air may clear a sandbar
+            if (boat.isSunk() || boat.getJumpZ() > 0.3 || boat.getVessel().aircraft()) {
+                continue; // a board in the air may clear a sandbar; aircraft land where they like (Aircraft)
             }
             // Boards and the jet ski ride over lagoon bars; a keel runs aground on them.
             TerrainGrid bottom = boat.getVessel().shallowDraft() ? terrain : keelTerrain;
@@ -2789,7 +2838,7 @@ public class LakeWorld {
             for (BuoyDto buoy : buoys) {
                 BoatState collector = null;
                 for (BoatState boat : boats.values()) {
-                    if (boat.isSunk() || boat.getHealth() >= 100) {
+                    if (boat.isSunk() || boat.getHealth() >= 100 || Aircraft.aloft(boat)) {
                         continue;
                     }
                     double dx = boat.getX() - buoy.x();

@@ -97,6 +97,23 @@ export interface BoatState {
   crew?: CrewMember[];
   /** Milliseconds until the guns fire again: the boat's one reload, shared by everyone aboard (omitted when ready). */
   reloadMs?: number;
+  /**
+   * Aircraft only: height above the ground or water below (m), vertical speed
+   * (m/s, + = climbing), airspeed along the nose (units/s; x10 = HUD knots, the
+   * wind's scale), in the air, afloat on its floats, rotor / engine / burner
+   * power (0..1), nose pitch (deg, + = up), a stalled wing, the balloon's
+   * envelope heat (0..1), the paraglider wing's inflation (0..1).
+   */
+  altitude?: number;
+  climb?: number;
+  airspeed?: number;
+  flying?: boolean;
+  onWater?: boolean;
+  power?: number;
+  pitch?: number;
+  stalled?: boolean;
+  heat?: number;
+  wing?: number;
 }
 
 /** A player riding another player's boat; their own boat is out of the water meanwhile. */
@@ -144,7 +161,13 @@ export type VesselClass =
   | 'iceboat_duo'
   | 'iceboat_classic'
   | 'ice_windsurf'
-  | 'ice_kite';
+  | 'ice_kite'
+  // Aircraft (open water lakes): they fly, start from their own landing sites and float on floats.
+  | 'helicopter'
+  | 'floatplane'
+  | 'paraglider'
+  | 'paramotor'
+  | 'balloon';
 
 /**
  * Season of a lake, chosen when it is created. Summer: open water. Winter:
@@ -365,7 +388,28 @@ export interface WorldMap {
   landmarks: Landmark[];
   /** Shallow lagoons behind sand spits: board spots, keelboats ground on the bar. */
   lagoons?: Lagoon[];
+  /** The aircraft's landing sites (missing from an older server). */
+  airfields?: Airfield[];
 }
+
+/**
+ * A landing site: a helipad, a grass field (balloon, paramotor), a hill launch
+ * (paraglider) or a seaplane slipway (the floatplane waits on the water at x, y).
+ * `heading` (deg, the simulation's convention): the launch's run-off direction
+ * down the slope, the slipway's way out to open water; `size`: the pad's /
+ * field's radius, the launch's length, the distance from the coast to the
+ * plane's mooring (world units).
+ */
+export interface Airfield {
+  id: string;
+  kind: AirfieldKind;
+  x: number;
+  y: number;
+  heading: number;
+  size: number;
+}
+
+export type AirfieldKind = 'helipad' | 'field' | 'launch' | 'seaplane';
 
 export interface Lagoon {
   id: string;
@@ -415,6 +459,12 @@ export interface HelmControlState {
   engineDown?: boolean;
   engineOn?: boolean;
   throttle?: number;
+  /**
+   * Aircraft: the up/down control -1..1 (Space / Shift): the helicopter's
+   * collective, the floatplane's elevator, the balloon's burner (+) / vent (-),
+   * the paraglider's big ears (-), the paramotor's throttle lever 0..1.
+   */
+  lift?: number;
 }
 
 export interface SimulationSnapshot {
