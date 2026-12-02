@@ -161,6 +161,8 @@ interface BoatDrawSpec {
   /** Kite flight heading on the window (deg; NaN = not sent) and bar tilt -1..1. */
   kiteHeading: number;
   kiteSteer: number;
+  gearSize: number;
+  gearFoil: boolean;
   /** Keelboat outboard: lowered / running, throttle -1 (astern) .. 1 (ahead). */
   engineDown: boolean;
   engineOn: boolean;
@@ -1295,6 +1297,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       ashore: boat.ashore === true,
       kiteHeading,
       kiteSteer: finiteOr(boat.kiteSteer, 0),
+      gearSize: finiteOr(boat.gearSize, 0),
+      gearFoil: boat.gearFoil === true,
       engineDown: boat.engineDown === true,
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
@@ -1955,6 +1959,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       ashore: false,
       kiteHeading: NaN,
       kiteSteer: 0,
+      gearSize: 0,
+      gearFoil: false,
       engineDown: false,
       engineOn: false,
       throttle: 0,

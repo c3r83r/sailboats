@@ -101,6 +101,11 @@ public record BoatStateDto(
     Boolean stalled,
     Double heat,
     Double wing,
+    // Kites and windsurf rigs: the size picked (Gear table index, area in m2) and whether the
+    // kite is a ram-air foil kite (omitted otherwise).
+    Integer gearIdx,
+    Double gearSize,
+    Boolean gearFoil,
     // Surfers only: paddle, riding or wipeout; the position on the wave face (0 crest .. 1 trough,
     // omitted without a swell); the swell's height (m); how ready the pop-up is (0..1); the foil's
     // ride height (m); the last pop-up verdict (small, early, late, slow, wipeout) for a moment;

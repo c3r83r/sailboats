@@ -69,6 +69,7 @@ import { stepJetSki } from './features/simulation/helm/jetski-helm';
 import { SurfHud, stepSurf, surfHint, surfHud } from './features/simulation/helm/surf-helm';
 import { SurfPanelComponent } from './features/simulation/components/surf-panel/surf-panel.component';
 import { stepMotorYacht } from './features/simulation/helm/motoryacht-helm';
+import { GEAR_STOPPED_SPEED, gearHint, gearLabel, stepGear } from './features/simulation/helm/gear';
 import { stepOutboardThrottle } from './features/simulation/helm/outboard-helm';
 import { markCommand, markKeyAction } from './features/simulation/marks/mark-keys';
 import { visibleMarks } from './features/simulation/marks/player-marks';
@@ -532,6 +533,9 @@ export class AppComponent implements OnInit, OnDestroy {
     if (kind === 'kite' && this.playerCapsized) {
       return 'Latawcem rzuciło — w szkwale odpuść bar (S) albo trzymaj latawiec bliżej krawędzi okna.';
     }
+    if (kind && performance.now() < this.gearNoteUntil) {
+      return 'Najpierw się zatrzymaj — rozmiar latawca / żagla zmienisz tylko na postoju (jak na plaży).';
+    }
     if (kind && b.swimming) {
       const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
       const light = v.minWindKnots > 0 && this.deckWindKnots < v.minWindKnots;
@@ -618,7 +622,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (v.engine && this.controls.engineOn && lever === 0) {
       return 'Silnik pracuje na luzie — R: naprzód, V: wsteczny.';
     }
-    return '';
+    return kind && b.gearIdx >= 0 ? gearHint(kind, b.gearIdx, this.deckWindKnots) : '';
   }
 
   private motorYachtHint(throttle: number): string {
@@ -684,8 +688,43 @@ export class AppComponent implements OnInit, OnDestroy {
     return v === 'kite' || v === 'ice_kite' ? 'kite' : v === 'windsurf' || v === 'ice_windsurf' ? 'windsurf' : null;
   }
 
+  /** The kite / sail size picked, e.g. "Latawiec 12 m²" (empty until the server reports one). */
+  get gearText(): string {
+    const kind = this.boardKind;
+    const idx = this.boardInfo.gearIdx;
+    return kind && idx >= 0 ? gearLabel(kind, idx) : '';
+  }
+
+  /** Smaller / bigger kite or sail: only for a stopped rider, else the deck says to stop first. */
+  private changeGear(dir: -1 | 1, kind: BoardKind): void {
+    const idx = this.boardInfo.gearIdx;
+    if (idx < 0 || this.boardInfo.airborne) {
+      return;
+    }
+    if (this.playerSpeed > GEAR_STOPPED_SPEED) {
+      this.gearNoteUntil = performance.now() + 3000;
+      return;
+    }
+    const next = stepGear(kind, idx, dir);
+    if (next === null) {
+      return;
+    }
+    this.controls = { ...this.controls, gearIdx: next };
+    this.recomputeAndDispatch();
+    // The server applies it on the next tick; do not keep asking (it would swap again once stopped later).
+    setTimeout(() => {
+      this.controls = { ...this.controls, gearIdx: undefined };
+      this.recomputeAndDispatch();
+    }, 600);
+  }
+
+  private gearNoteUntil = 0;
+
   get mainSailLabel(): string {
     const kind = this.boardKind;
+    if (kind && this.gearText) {
+      return this.gearText;
+    }
     return kind === 'kite' ? 'Latawiec' : kind === 'windsurf' || this.vessel.iceboat ? 'Żagiel' : 'Grot';
   }
 
@@ -932,6 +971,9 @@ export class AppComponent implements OnInit, OnDestroy {
       kiteHeading: p.kiteHeading ?? 0,
       kiteSteer: p.kiteSteer ?? 0,
       windowShift: p.kiteWindowShift ?? 0,
+      gearIdx: p.gearIdx ?? -1,
+      gearSize: p.gearSize ?? 0,
+      gearFoil: p.gearFoil ?? false,
     };
   }
 
@@ -1043,6 +1085,12 @@ export class AppComponent implements OnInit, OnDestroy {
           if (board === 'kite' && !event.repeat) {
             this.controls = { ...this.controls, switchStance: !this.controls.switchStance };
             this.recomputeAndDispatch();
+          }
+          return;
+        case ',': // smaller kite / sail (only when stopped)
+        case '.': // bigger kite / sail
+          if (!event.repeat) {
+            this.changeGear(key === ',' ? -1 : 1, board);
           }
           return;
         case 'k': // no anchor on a board
@@ -1951,6 +1999,7 @@ function boardKey(c: HelmControlState): string {
     c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : '-',
     c.winged ? 1 : 0,
     c.switchStance ? 1 : 0,
+    c.gearIdx ?? -1,
   ].join('|');
 }
 

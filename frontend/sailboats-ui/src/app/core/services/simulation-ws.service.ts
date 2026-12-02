@@ -146,6 +146,7 @@ export class SimulationWsService {
       foresail: c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : null,
       winged: c.winged ?? false,
       switchStance: c.switchStance ?? false,
+      gearIdx: c.gearIdx ?? -1,
     });
   }
 

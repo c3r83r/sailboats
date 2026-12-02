@@ -65,6 +65,9 @@ const KITE_STRUTS: readonly number[] = KITE_BAYS.slice(1, -1);
 /** The same as the designs see them (u across the span): wingtip panels and panel blocks follow the seams. */
 const KITE_DESIGN_BAYS = kiteBays(KITE_BAYS, KITE_SPAN_SEG);
 const TUBE_SIDES = 8;
+/** The modelled kite is the 9 m2 reference one. */
+const KITE_REF_AREA = 9;
+const FOIL_RIBS = 17;
 /** Front bridle per side: two leading-edge points meet at a pulley, joined by a third at the junction the front line ties to. */
 const BRIDLE_ATTACH: readonly number[] = [0.19, 0.44, 0.69];
 const BRIDLE_JUNCTION = new THREE.Vector3(0.27, -0.6, 0.03);
@@ -141,6 +144,9 @@ class KiteDriver implements VesselDriver {
     readonly seed: number,
     /** The canopy's design (its texture is shared with every rider flying the same one). */
     readonly design: BoardDesign,
+    /** The inflatable kite's tubes and bridle, and the foil kite's cells and bridle (one shows). */
+    readonly inflatable: THREE.Object3D[],
+    readonly foil: THREE.Object3D[],
   ) {
     this.air = 1;
   }
@@ -192,6 +198,9 @@ export class KiteKit implements VesselKit {
   private readonly tipGeo: THREE.BufferGeometry;
   private readonly tubeGeo: THREE.BufferGeometry;
   private readonly bridleGeo: THREE.BufferGeometry;
+  /** Foil (ram-air) kite: rib seams of the cells and the many-line bridle. */
+  private readonly cellGeo: THREE.BufferGeometry;
+  private readonly foilBridleGeo: THREE.BufferGeometry;
   private readonly decalGeo: THREE.BufferGeometry;
   private readonly loopGeo: THREE.BufferGeometry;
   /** Inflated tubes: dark, or light on designs that ask for them. */
@@ -256,6 +265,8 @@ export class KiteKit implements VesselKit {
     this.tipGeo = res.geo(buildCanopy([[KITE_BAYS[0], KITE_BAYS[1]], [KITE_BAYS[KITE_BAYS.length - 2], KITE_BAYS[KITE_BAYS.length - 1]]]));
     this.tubeGeo = res.geo(buildTubes());
     this.bridleGeo = res.geo(buildBridle(this.junctionL, this.junctionR));
+    this.cellGeo = res.geo(buildCells());
+    this.foilBridleGeo = res.geo(buildFoilBridle(this.junctionL, this.junctionR));
     this.loopGeo = res.geo(new THREE.TorusGeometry(1, 0.28, 5, 10));
     this.tubeMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#20262d'), roughness: 0.45 }), 0.7);
     this.tubeLightMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color(KITE_TUBE_LIGHT), roughness: 0.45 }), 0.7);
@@ -286,12 +297,17 @@ export class KiteKit implements VesselKit {
     const canopyTex = this.res.sharedTexture(design.key, () => makeKiteDesignTexture(design));
     const canopyMat = this.res.styleOwned(designMaterial(canopyTex, 0.55), 0.4);
     const kite = new THREE.Group();
-    kite.add(
-      new THREE.Mesh(this.canopyGeo, canopyMat),
-      new THREE.Mesh(this.tipGeo, canopyMat),
+    // An inflatable kite: leading-edge tube, struts and a short bridle. A foil kite
+    // (komorowy): a ram-air canopy of cells, no tubes, a bridle of many lines.
+    const inflatable = [
       new THREE.Mesh(this.tubeGeo, design.tube === KITE_TUBE_LIGHT ? this.tubeLightMat : this.tubeMat),
       new THREE.LineSegments(this.bridleGeo, this.lineMat),
-    );
+    ];
+    const foil = [new THREE.LineSegments(this.cellGeo, this.lineMat), new THREE.LineSegments(this.foilBridleGeo, this.lineMat)];
+    for (const part of foil) {
+      part.visible = false;
+    }
+    kite.add(new THREE.Mesh(this.canopyGeo, canopyMat), new THREE.Mesh(this.tipGeo, canopyMat), ...inflatable, ...foil);
     const lines = makeLines(this.lineMat);
     const rider = new Rider(this.rider, true);
     const bar: BarParts = {
@@ -308,7 +324,7 @@ export class KiteKit implements VesselKit {
     const jump = new JumpFx(this.sprayKit, KB_LENGTH * BOAT_SCALE * 1.2);
     visual.group.add(spray.group, jump.group);
     const seed = (hashId(boatId) % 1000) * 0.00628;
-    visual.driver = new KiteDriver(this, visual, kite, canopyMat, decalMat, lines, bar, rider, board, spray, jump, seed, design);
+    visual.driver = new KiteDriver(this, visual, kite, canopyMat, decalMat, lines, bar, rider, board, spray, jump, seed, design, inflatable, foil);
     return visual;
   }
 
@@ -436,6 +452,14 @@ export class KiteKit implements VesselKit {
     const x = this.vX.crossVectors(y, z);
     this.basis.makeBasis(x, y, z);
     d.kite.position.copy(kitePos);
+    // The size: the model is the 9 m2 reference kite; the span grows with the square root of the area.
+    d.kite.scale.setScalar(clamp(Math.sqrt((p.gearSize > 0 ? p.gearSize : KITE_REF_AREA) / KITE_REF_AREA), 0.5, 1.8));
+    for (const part of d.inflatable) {
+      part.visible = !p.gearFoil;
+    }
+    for (const part of d.foil) {
+      part.visible = p.gearFoil;
+    }
     d.kite.quaternion.setFromRotationMatrix(this.basis);
     d.visual.focus.copy(kitePos);
     d.visual.focusActive = air > 0.5 && !walking;
@@ -619,7 +643,7 @@ export class KiteKit implements VesselKit {
 
   // Kite-space point -> boat frame (via the kite group's current pose).
   private kitePoint(kite: THREE.Group, local: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(local).applyQuaternion(kite.quaternion).add(kite.position);
+    return out.copy(local).multiply(kite.scale).applyQuaternion(kite.quaternion).add(kite.position);
   }
 
   // Board space (model units, heeled body) -> the boat's un-heeled frame (world units).
@@ -820,6 +844,41 @@ function buildBridle(jl: THREE.Vector3, jr: THREE.Vector3): THREE.BufferGeometry
     seg(b, pulley);
     seg(pulley, j);
     seg(c, j);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+// Foil kite: the seams between its cells, rib after rib from the open front to the trailing edge.
+function buildCells(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  for (let i = 0; i < FOIL_RIBS; i++) {
+    const s = -0.96 + (1.92 * i) / (FOIL_RIBS - 1);
+    for (let k = 0; k < 6; k++) {
+      canopyPoint(s, 0.02 + 0.16 * k, a);
+      canopyPoint(s, 0.02 + 0.16 * (k + 1), b);
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+// Foil kite bridle: many lines from the ribs (front and mid-chord) to the two junctions the front lines tie to.
+function buildFoilBridle(jl: THREE.Vector3, jr: THREE.Vector3): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const p = new THREE.Vector3();
+  for (const [sign, j] of [[1, jl], [-1, jr]] as const) {
+    for (let i = 0; i < 7; i++) {
+      for (const c of [0.05, 0.5]) {
+        canopyPoint(sign * (0.08 + 0.13 * i), c, p);
+        pos.push(p.x, p.y, p.z, j.x, j.y, j.z);
+      }
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
