@@ -1047,6 +1047,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.extraSheet = c ? clamp01(extra?.sheet ?? 0) : remote?.control.sheet ?? 0;
     p.extraLuff = c ? this.extraState === 'luff' : p.extraKind !== null && remote?.state === 'luff';
     p.switchStance = c ? !!c.switchStance : !!boat.switchStance;
+    p.gearSize = boat.gearSize ?? 0;
+    p.gearFoil = !!boat.gearFoil;
     p.gust = gust;
     // Sails are fuller the deeper the course and flatter close to the wind.
     p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, windDir) / 180);

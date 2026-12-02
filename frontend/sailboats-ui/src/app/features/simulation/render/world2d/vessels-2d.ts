@@ -141,6 +141,9 @@ export interface VesselFrame2D {
   kiteHeading: number;
   /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   kiteSteer: number;
+  /** Kite / sail size in m2 (0 = the reference rig) and a ram-air foil kite. */
+  gearSize: number;
+  gearFoil: boolean;
   /** Keelboat outboard: lowered into the water / running, throttle -1 (astern) .. 1 (ahead), as the jet ski's. */
   engineDown: boolean;
   engineOn: boolean;
@@ -196,6 +199,8 @@ export function createVesselFrame2D(): VesselFrame2D {
     stowed: false,
     kiteHeading: NaN,
     kiteSteer: 0,
+    gearSize: 0,
+    gearFoil: false,
     engineDown: false,
     engineOn: false,
     throttle: 0,
@@ -335,6 +340,8 @@ const WS_L = halfLength(VESSELS.windsurf);
 const WS_B = halfBeam(VESSELS.windsurf);
 const WS_FOOT_X = WS_L * 0.12;
 /** Rig sizes in board lengths: 4.6 m mast, 1.9 m wishbone on a 2.4 m board. */
+const WS_REF_SAIL = 5.8;
+const WS_CAMBER_FROM = 7.8;
 const WS_MAST_LEN = VESSELS.windsurf.length * SU * 1.9;
 const WS_BOOM_LEN = VESSELS.windsurf.length * SU * 0.78;
 const WS_BOOM_HEIGHT = 0.3; // fraction of the mast
@@ -382,6 +389,7 @@ export const KITE_SEGMENTS = 12;
 const KITE_STRUTS: readonly number[] = [2, 4, 6, 8, 10];
 /** Samples where the two front lines meet the bridle under the leading edge. */
 const KITE_FRONT_LINES: readonly number[] = [4, 8];
+const KITE_FOIL_FRONT_LINES: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 /** How far the trailing edge is cut back between struts (share of the chord there). */
 const KITE_SCALLOP = 0.2;
 /** The canopy's wingtips and struts as the rider's design sees them (its wingtip panels and panel blocks sit between them). */
@@ -1666,6 +1674,7 @@ export class Vessels2D {
   /** Windsurf: the rider's two hands on the wishbone (x, y pairs). */
   private readonly hands = new Float32Array(4);
   private readonly canopy = new Float32Array(4 * (KITE_SEGMENTS + 1));
+  private foilKite = false;
   private readonly canopyFlat = new Float32Array(4 * (KITE_SEGMENTS + 1));
   /** Winter: the iceboats (ice-vessels-2d), and the boards on skates drawn by the board drawers without the water. */
   private iceboats: Iceboats2D | null = null;
@@ -2429,10 +2438,12 @@ export class Vessels2D {
       state.lean = leanDeg;
       state.leanKnown = true;
     }
+    // The rig scales with the sail size (the drawn one is the 5.8 m2 reference).
+    const rigScale = clamp(Math.sqrt((f.gearSize > 0 ? f.gearSize : WS_REF_SAIL) / WS_REF_SAIL), 0.75, 1.3);
     const rakeRad = deg2rad(state.rake * WS_RAKE_MAX_DEG + (drawing ? WS_AFT_PLANING_DEG * state.plane : 0));
     windsurfRigPose(
       rig, WS_FOOT_X, boomDir, state.lean < 0 ? -1 : 1, deg2rad(Math.abs(state.lean)),
-      WS_MAST_LEN, WS_BOOM_LEN, WS_MAST_LEN * WS_BOOM_HEIGHT, rakeRad,
+      WS_MAST_LEN * rigScale, WS_BOOM_LEN * rigScale, WS_MAST_LEN * rigScale * WS_BOOM_HEIGHT, rakeRad,
     );
 
     if (fallen) {
@@ -2602,12 +2613,20 @@ export class Vessels2D {
     // Mast in its luff sleeve, and the mast foot.
     ctx.save();
     ctx.lineCap = 'round';
+    // A cambered sail (7.8 m2 and up) has a fuller luff sleeve and cams on the mast.
+    const cambered = f.gearSize >= WS_CAMBER_FROM;
     ctx.strokeStyle = 'rgba(20, 24, 30, 0.7)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = cambered ? 2.4 : 1.5;
     line(ctx, r.footX, r.footY, r.tipX, r.tipY);
     ctx.strokeStyle = '#f2f4f6';
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = cambered ? 1.5 : 0.9;
     line(ctx, r.footX, r.footY, r.tipX, r.tipY);
+    if (cambered) {
+      ctx.fillStyle = '#20242a';
+      for (const h of [0.38, 0.6, 0.8]) {
+        disc(ctx, r.footX + (r.tipX - r.footX) * h, r.footY + (r.tipY - r.footY) * h, 1.2);
+      }
+    }
     ctx.restore();
     ctx.fillStyle = '#20242a';
     disc(ctx, r.footX, r.footY, 0.75);
@@ -2720,8 +2739,11 @@ export class Vessels2D {
     // Canopy: flying, oriented by the server's azimuth / elevation / heading
     // (older servers: from where it is, a typical elevation, heading up);
     // lying flat with its leading edge toward the rider once down.
-    const radius = KITE_ARC_R * size;
-    const chord = KITE_CHORD * size;
+    // The size: the drawn kite is the 9 m2 reference; the span grows with the square root of the area.
+    const gear = clamp(Math.sqrt((f.gearSize > 0 ? f.gearSize : 9) / 9), 0.5, 1.8);
+    this.foilKite = f.gearFoil;
+    const radius = KITE_ARC_R * size * gear;
+    const chord = KITE_CHORD * size * gear;
     const planAz = signedAngleDelta(windDeg, Math.atan2(ky, kx) * RAD2DEG);
     const pts = this.canopy;
     kiteCanopyPoints(
@@ -2818,7 +2840,8 @@ export class Vessels2D {
     if (riding && air > 0.6) {
       // Front (power) lines from the bar's middle to the bridle under the leading edge.
       ctx.lineWidth = hair * 0.8;
-      for (const i of KITE_FRONT_LINES) {
+      // A foil kite hangs on a bridle of many lines.
+      for (const i of this.foilKite ? KITE_FOIL_FRONT_LINES : KITE_FRONT_LINES) {
         line(ctx, bcx, bcy, pts[2 * i], pts[2 * i + 1]);
       }
     }
@@ -2916,13 +2939,26 @@ export class Vessels2D {
     // Struts: from the leading edge back across the canopy.
     ctx.strokeStyle = design.tube;
     ctx.lineWidth = Math.max(0.5, 0.9 * size);
-    for (const i of KITE_STRUTS) {
+    if (this.foilKite) {
+      // Ram-air kite: a rib between every pair of cells, a thin open leading edge, no tube.
+      ctx.lineWidth = Math.max(0.3, 0.45 * size);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+      for (let i = 1; i < KITE_SEGMENTS; i++) {
+        const x0 = pts[2 * i];
+        const y0 = pts[2 * i + 1];
+        line(ctx, x0, y0, pts[te + 2 * i], pts[te + 2 * i + 1]);
+      }
+      ctx.lineWidth = Math.max(0.5, 1.0 * size);
+      ctx.strokeStyle = design.tube;
+      line(ctx, pts[0], pts[1], pts[2 * KITE_SEGMENTS], pts[2 * KITE_SEGMENTS + 1]);
+    }
+    for (const i of this.foilKite ? [] : KITE_STRUTS) {
       const x0 = pts[2 * i];
       const y0 = pts[2 * i + 1];
       line(ctx, x0, y0, x0 + (pts[te + 2 * i] - x0) * 0.92, y0 + (pts[te + 2 * i + 1] - y0) * 0.92);
     }
     // Leading-edge tube: fat in the middle, tapering to the wingtips.
-    for (let i = 0; i < KITE_SEGMENTS; i++) {
+    for (let i = 0; i < (this.foilKite ? 0 : KITE_SEGMENTS); i++) {
       const t = Math.abs((2 * i + 1) / KITE_SEGMENTS - 1);
       ctx.lineWidth = Math.max(0.9, 2.6 * size) * (1 - 0.6 * Math.pow(t, 1.6));
       line(ctx, pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3]);

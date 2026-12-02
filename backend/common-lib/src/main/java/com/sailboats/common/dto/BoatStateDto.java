@@ -100,6 +100,11 @@ public record BoatStateDto(
     Double pitch,
     Boolean stalled,
     Double heat,
-    Double wing
+    Double wing,
+    // Kites and windsurf rigs: the size picked (Gear table index, area in m2) and whether the
+    // kite is a ram-air foil kite (omitted otherwise).
+    Integer gearIdx,
+    Double gearSize,
+    Boolean gearFoil
 ) {
 }

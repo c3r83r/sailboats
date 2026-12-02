@@ -633,6 +633,7 @@ public class LakeWorld {
             boat.setForesail(foresail);
             boat.setWinged(input.winged() && foresail.poled());
             boat.setSwitchStance(input.switchStance() && boat.getVessel().needsKiteWind());
+            Gear.request(boat, input.gearIdx());
             boat.setSailTrim(clampFinite(input.sailTrim(), 0, foresail.maxTrim()));
             boat.setHeelLoad(clampFinite(input.heelLoad(), 0, foresail.maxHeelLoad()));
             boolean board = boat.getVessel().board();
@@ -1327,7 +1328,8 @@ public class LakeWorld {
         if (kite) {
             boolean flying = !boat.isRigDown();
             double gradient = (0.85 + 0.3 * Math.sin(Math.toRadians(boat.getKiteElevation()))) / 1.02;
-            double needed = flying ? v.minWindKnots() * KITE_KEEP_FRACTION / gradient : v.minWindKnots();
+            double minWind = Gear.launchKnots(boat, v.minWindKnots());
+            double needed = flying ? minWind * KITE_KEEP_FRACTION / gradient : minWind;
             if (localKnots >= needed) {
                 boat.setLowWindSince(0);
             } else if (!flying) {
@@ -1350,7 +1352,9 @@ public class LakeWorld {
             if (kite) {
                 relaunchKite(boat, now, heading, localDir);
             } else if (boat.getRigUpAt() == 0) {
-                boat.setRigUpAt(now + RIG_RAISE_MS);
+                // A big sail, and the cambered ones above all, is heavy to waterstart.
+                double heavy = Math.max(0.7, Gear.ratio(boat)) * (Gear.cambered(boat) ? 1.4 : 1.0);
+                boat.setRigUpAt(now + Math.round(RIG_RAISE_MS * heavy));
             } else if (now >= boat.getRigUpAt()) {
                 boat.setRigDown(false);
                 boat.setRigUpAt(0);
@@ -1412,7 +1416,7 @@ public class LakeWorld {
                     boat.setKiteLaunching(false);
                 } else {
                     // A kite in light wind is lazier.
-                    double pace = kitePace(windUnits);
+                    double pace = kitePace(windUnits) * Gear.pace(boat);
                     boolean handsOn = Math.abs(boat.getKiteSteer()) > KITE_TAKEOVER_STEER;
                     if (handsOn) {
                         boat.setKiteLaunching(false);
@@ -1431,7 +1435,7 @@ public class LakeWorld {
                         // In a blow the autopilot flies higher, out of the power zone,
                         // before the pull gets dangerous.
                         double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
-                        double load = windUnits * bar / VesselClass.KITE_OVERPOWER;
+                        double load = windUnits * bar * Gear.power(boat) / VesselClass.KITE_OVERPOWER;
                         double rideEl = KITE_RIDE_ELEVATION + 35 * clampFinite((load - 0.7) / 0.35, 0, 1);
                         // Safety: deep in the power zone near the overpower limit, take it up.
                         if (boat.getKitePull() > 0.85 * VesselClass.KITE_OVERPOWER) {
@@ -1469,8 +1473,8 @@ public class LakeWorld {
             double bar = 0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1);
             double rel = signedDelta(heading, localDir); // heading vs. downwind
             double match = Math.max(0, Math.cos(az - Math.toRadians(rel * KITE_LEAD)));
-            drive = windowPower * bar * match;
-            double power = windUnits * windowPower * bar;
+            drive = windowPower * bar * match * Gear.driveGain(boat);
+            double power = windUnits * windowPower * bar * Gear.power(boat);
             // A loop's surge through the power zone passes; a pull that stays too strong does not.
             boat.setKitePull(boat.getKitePull() + (power - boat.getKitePull()) * Math.min(1, DELTA_SECONDS / KITE_PULL_LAG));
             if (boat.getKitePull() > VesselClass.KITE_OVERPOWER) {
@@ -1484,7 +1488,7 @@ public class LakeWorld {
                 return;
             }
             if (boat.isKiteSending() && boat.getKiteElevation() >= BoardJumps.POP_ELEVATION
-                && BoardJumps.kitePop(boat, now, windUnits, bar)) {
+                && BoardJumps.kitePop(boat, now, windUnits * Gear.power(boat), bar)) {
                 boat.setKiteSending(false);
                 return; // airborne from the next tick
             }
@@ -1508,20 +1512,25 @@ public class LakeWorld {
         }
         if (!kite && rigUp) {
             drive = clampFinite(boat.getSailTrim(), 0, 1);
-            // On skates nothing planes: the blades just glide.
-            planing = v.planes() && localKnots >= v.planingKnots() && beta >= 60 && beta <= 160 && drive >= 0.45;
+            boolean camber = Gear.cambered(boat);
+            // On skates nothing planes: the blades just glide. A big sail gets up on the plane in less wind.
+            planing = v.planes() && localKnots >= Gear.planingKnots(boat, v.planingKnots())
+                && beta >= 60 && beta <= 160 && drive >= 0.45;
+            drive *= Gear.driveGain(boat);
             if (planing) {
-                drive *= v.planingBoost();
+                // A cambered sail is the more powerful one once planing.
+                drive *= v.planingBoost() * (camber ? 1.06 : 1.0);
             }
             // Rig rake: to the stern (+) luffs toward the wind, to the bow (-) bears away.
             double towardWind = Math.signum(signedDelta(windFrom, heading));
             // Tilting the rig turns the board even with the sail flagging (uphauled).
             turn += RAKE_TURN_RATE * boat.getRake() * Math.max(RAKE_MIN_DRIVE, clampFinite(boat.getSailTrim(), 0, 1))
-                * (planing ? 0.5 : 1.0) * towardWind;
+                * (planing ? 0.5 : 1.0) * towardWind * (camber ? 0.8 : 1.0);
             // The rider hangs off the boom and holds the rig up to a point; past
             // that (sheeted in too hard for the wind) the rig wins: catapult.
             double lateral = Math.sin(Math.toRadians(signedDelta(windFrom, heading)));
-            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral);
+            // A bigger sail loads the rider more (a cambered one sits steadier in the gusts).
+            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral) * Gear.power(boat) * (camber ? 0.9 : 1.0);
             double lean = RIDER_LEAN_DEG * Math.min(1, load / RIDER_HOLD)
                 + v.heelGain() * 2 * Math.max(0, load - RIDER_HOLD);
             heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, lean);
@@ -1539,7 +1548,8 @@ public class LakeWorld {
         double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
         double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
         double carve = kite || frozen ? 1.0 : (planing ? 1.0 : 0.35); // blades carve at any speed
-        turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve;
+        // A cambered sail is heavy to gybe.
+        turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve * (Gear.cambered(boat) ? 0.85 : 1.0);
         // Slow or stopped, the rider pivots the board with the feet (or swims it
         // round): never stuck head to wind.
         turn += BOARD_PIVOT_RATE * clampFinite(boat.getRudder(), -1, 1) * (1 - flow);
@@ -1719,13 +1729,13 @@ public class LakeWorld {
         boolean crashed;
         if (boat.isZenith() || boat.isKiteAuto() || boat.isKiteLaunching()) {
             // On land: park it overhead (a launch on the beach ends at 12).
-            crashed = KiteFlight.flyTo(boat, boat.getKiteAngle(), 90, 0, boat.getKiteEdge(), kitePace(windUnits),
-                DELTA_SECONDS);
+            crashed = KiteFlight.flyTo(boat, boat.getKiteAngle(), 90, 0, boat.getKiteEdge(),
+                kitePace(windUnits) * Gear.pace(boat), DELTA_SECONDS);
             if (boat.getKiteElevation() >= 78) {
                 boat.setKiteLaunching(false);
             }
         } else {
-            crashed = KiteFlight.fly(boat, boat.getKiteSteer(), 0, boat.getKiteEdge(), kitePace(windUnits), DELTA_SECONDS);
+            crashed = KiteFlight.fly(boat, boat.getKiteSteer(), 0, boat.getKiteEdge(), kitePace(windUnits) * Gear.pace(boat), DELTA_SECONDS);
         }
         if (crashed) {
             boat.setRigDown(true);
@@ -1734,7 +1744,7 @@ public class LakeWorld {
             return;
         }
         double power = kiteWindowPower(boat.getKiteAngle() - boat.getKiteShift(), boat.getKiteElevation());
-        double pull = windUnits * power * (0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1));
+        double pull = windUnits * power * Gear.power(boat) * (0.3 + 0.7 * clampFinite(boat.getSailTrim(), 0, 1));
         if (pull > BEACH_DRAG_PULL) {
             double rad = Math.toRadians(localDir + boat.getKiteAngle());
             double drag = 0.3 * (pull - BEACH_DRAG_PULL);
@@ -1831,6 +1841,7 @@ public class LakeWorld {
         boat.setKiteAngle(0);
         boat.setKiteElevation(0);
         BoardJumps.reset(boat);
+        Gear.pickIfNeeded(boat, weather.headlineKnots());
         boat.setWalking(false);
         boat.setAshore(false);
         boat.setSwimming(false);
@@ -2089,6 +2100,9 @@ public class LakeWorld {
                     .foresail(boat.getForesail() == Foresail.JIB ? null : boat.getForesail().id())
                     .winged(boat.isWinged() ? Boolean.TRUE : null)
                     .switchStance(boat.isSwitchStance() ? Boolean.TRUE : null)
+                    .gearIdx(Gear.has(boat.getVessel()) ? Gear.indexOf(boat) : null)
+                    .gearSize(Gear.has(boat.getVessel()) ? Gear.area(boat) : null)
+                    .gearFoil(Gear.foilKite(boat) ? Boolean.TRUE : null)
                     // Aircraft: height above what is below them, climb, airspeed, flight state.
                     .altitude(flier ? round1(Math.max(0, boat.getAltitude() - air.ground(boat.getX(), boat.getY())))
                         : null)

@@ -46,6 +46,9 @@ public class BoatState {
     private boolean winged;
     // Kite: riding switch (toeside, back to the kite) instead of the usual heelside.
     private boolean switchStance;
+    // Gear: index into the kite / sail size table of the rig (-1 = none picked yet) and the rig kind it was picked for.
+    private int gearIdx = -1;
+    private int gearKind;
     // Capsize (knockdown): true while the boat is laid flat by an over-heel; it
     // lies dead in the water until it rights itself after CAPSIZE_RECOVER_MS.
     private boolean capsized;
