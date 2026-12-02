@@ -13,6 +13,10 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 | **Mgła w 2D: czysta strefa wokół gracza** | **Mgła w 3D** |
 | ![Mgła 2D](docs/screenshots/fog-2d.jpg) | ![Mgła 3D](docs/screenshots/fog-3d.jpg) |
 
+**Kamera 3D** podąża za łodzią od rufy. Strzałki albo przeciąganie myszą z wciśniętym lewym przyciskiem
+(na ekranie dotykowym palcem) obracają ją wokół łodzi i pochylają, kółko myszy przybliża i oddala,
+a **C** wraca do widoku zza rufy.
+
 ## Jednostki
 
 Jednostkę można zmienić w każdej chwili przyciskiem ⛵ w nagłówku. Wyjątek: 10 s po otrzymaniu

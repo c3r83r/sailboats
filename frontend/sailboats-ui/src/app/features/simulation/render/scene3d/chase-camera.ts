@@ -37,8 +37,8 @@ const LAND_Y = 0.05;
 /**
  * Third-person chase camera locked astern of the player and turning WITH the
  * boat's heading (so steering swings the world, the boat stays centred). Keys
- * orbit/tilt it, the wheel zooms, and everything is eased frame-rate
- * independently so the view never snaps (which read as jitter).
+ * or a left-button drag orbit/tilt it, the wheel zooms, and everything is
+ * eased frame-rate independently so the view never snaps (which read as jitter).
  */
 export class ChaseCamera {
   readonly camera = new THREE.PerspectiveCamera(FOV, 16 / 9, NEAR, FAR);
@@ -101,6 +101,20 @@ export class ChaseCamera {
       this.subject.set(x, y, z);
     }
     this.subjectOn = active;
+  }
+
+  /**
+   * Mouse drag (left button): orbits round the boat by `dOrbit` and tilts by
+   * `dElevation` (rad), at once - as the arrow keys do, so dragging right
+   * swings it like the right arrow, dragging down raises it.
+   */
+  drag(dOrbit: number, dElevation: number): void {
+    if (Number.isFinite(dOrbit)) {
+      this.orbit += dOrbit;
+    }
+    if (Number.isFinite(dElevation)) {
+      this.elevation = clamp(this.elevation + dElevation, MIN_ELEVATION, MAX_ELEVATION);
+    }
   }
 
   /** Back to the default astern view (orbit and tilt), keeping the zoom. */
