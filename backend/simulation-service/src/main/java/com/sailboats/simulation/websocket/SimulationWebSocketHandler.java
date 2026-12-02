@@ -181,7 +181,8 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
                     payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
                     payload.kiteSteer(), payload.kiteAuto(), payload.engineDown(), payload.engineOn(),
-                    payload.throttle(), payload.lift(), payload.foresail(), payload.winged(), payload.switchStance()));
+                    payload.throttle(), payload.lift(), payload.foresail(), payload.winged(), payload.switchStance(),
+                    payload.gearIdx() == null ? -1 : payload.gearIdx()));
             default -> connection.recordDroppedMessage();
         }
     }
@@ -415,6 +416,6 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
                           boolean shared, Double x, Double y, String id, String season, boolean accept,
-                          double lift, String foresail, boolean winged, boolean switchStance) {
+                          double lift, String foresail, boolean winged, boolean switchStance, Integer gearIdx) {
     }
 }

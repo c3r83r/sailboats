@@ -97,10 +97,13 @@ describe('foiling craft in 3D', () => {
 
   it('gives the windfoil the windsurf rig and the wingfoil a hand-held wing instead of mast, sail and wishbone', () => {
     const factory = new BoatModelFactory();
-    const rigOf = (v: BoatVisual) => (v.driver as unknown as { inner?: { rigPivot?: THREE.Group }; rigPivot?: THREE.Group });
+    const rigOf = (v: BoatVisual) =>
+      v.driver as unknown as { inner?: { rigPivot?: THREE.Group }; rigPivot?: THREE.Group; camRig?: THREE.Group };
     const windfoil = factory.createBoat('w', false, 'windfoil');
     const mast = rigOf(windfoil).rigPivot!;
-    expect(mast.children.every((c) => c.visible)).toBe(true);
+    // Mast, sail and wishbone all shown; only the camber cams wait for a cambered (big) sail.
+    const cams = rigOf(windfoil).camRig;
+    expect(mast.children.filter((c) => c !== cams).every((c) => c.visible)).toBe(true);
     const wing = factory.createBoat('w', false, 'wingfoil');
     const pivot = rigOf(wing).inner!.rigPivot!;
     const shown = pivot.children.filter((c) => c.visible);

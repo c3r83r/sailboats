@@ -298,6 +298,7 @@
     <span><b>A</b>/<b>D</b> pochyl deskę (skręt{{ winter ? ': łyżwy tną lód' : '; w ślizgu mocniej' }})</span>
     <span><b>W</b>/<b>S</b> szot: dociągnij / luzuj &middot; <b>X</b> puść żagiel</span>
     <span><b>Q</b>/<b>E</b> maszt do dziobu (odpadanie) / do rufy (ostrzenie)</span>
+    <span><b>,</b> mniejszy / <b>.</b> większy żagiel (tylko na postoju; od 7,8 m² kamberowy: mocny, ale ciężki w halsie i na starcie)</span>
     @if (winter) {
       <span><b>G</b> postaw / połóż pędnik &middot; na lodzie nie ma fali do wybicia</span>
     } @else if (vessel.foil) {
@@ -315,6 +316,7 @@
     <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec skręca i leci tam, gdzie ma nos (trzymane = pętla); puszczony leci prosto i staje na krawędzi okna &middot; <b>T</b> autopilot</span>
     <span><b>W</b>/<b>S</b> bar: więcej / mniej mocy &middot; <b>X</b> pełny depower</span>
     <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca &middot; <b>M</b> switch (toeside) / heelside</span>
+    <span><b>,</b> mniejszy / <b>.</b> większy latawiec (tylko na postoju; poniżej ~13 kn komorowy)</span>
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie{{ winter ? ' (lód jest twardy!)' : '' }}</span>
     <span>latawiec położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span *ngIf="vessel.foil">na foilu deska leci nad wodą: skręcaj łagodnie; pętla albo podmuch wynosi za wysoko &mdash; odpuść bar (S)</span>
@@ -354,6 +356,14 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
+  <div class="kbd-help" *ngIf="vessel.surf as surf">
+    <span><b>W</b> wiosłuj (leżąc) &middot; <b>S</b> przestań &middot; <b>A</b>/<b>D</b> skręt (na fali: dolny skręt, cutback)</span>
+    <span><b>Spacja</b> wstań na fali &mdash; gdy fala podnosi ci tył deski, nie za wcześnie i nie za późno; potrzebna prędkość i fala powyżej 0,4 m</span>
+    <span *ngIf="surf === 'foil'"><b>Shift</b> pompuj co ok. 0,8 s &mdash; foil trzyma się w powietrzu między falami, a za wolno siada na wodzie</span>
+    <span>prosto w dół kończy zjazd &middot; przez grzbiet tracisz falę &middot; za stromy zjazd to wywrotka &middot; największe, czyste fale łamią się na rafach</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
+  </div>
   <div class="kbd-help" *ngIf="vessel.air as air">
     @switch (air) {
       @case ('helicopter') {
@@ -381,7 +391,7 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
-  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor && !vessel.iceboat && !vessel.air">
+  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor && !vessel.iceboat && !vessel.air && !vessel.surf">
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
@@ -568,8 +578,17 @@
       [windDirection]="helmWindDir"
       [hint]="vesselHint">
     </app-aircraft-panel>
+    <app-surf-panel
+      *ngIf="!aboardBoat && vessel.surf"
+      [overlay]="fullscreen"
+      [hud]="surfHud"
+      [vesselName]="vessel.name"
+      [speedKnots]="speedKnots"
+      [health]="playerHealth"
+      [hint]="vesselHint">
+    </app-surf-panel>
     <app-control-panel
-      *ngIf="!aboardBoat && !vessel.air"
+      *ngIf="!aboardBoat && !vessel.air && !vessel.surf"
       [overlay]="fullscreen"
       [controls]="controls"
       [mainThrust]="mainThrust"

@@ -4,7 +4,8 @@
 // water canvas calls them every frame and they cull everything off-screen
 // themselves.
 
-import { Lagoon, Landmark, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
+import { Lagoon, Landmark, SurfSpot, Waterway, WaterwayMark } from '../../../../store/simulation/simulation.models';
+import { spotKindName } from '../surf-spots';
 import { hashId } from '../../shared/sim-math';
 import { lateralMarkCharacter, lateralMarkPhase, lightIntensity, lightPhase, lighthouseCharacter } from '../light-character';
 import { isRedCan } from '../sim-render-utils';
@@ -545,6 +546,77 @@ export function drawLagoonNames(ctx: CanvasRenderingContext2D, lagoons: readonly
       ctx.font = 'italic 10px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = `rgba(226, 250, 246, ${alpha * 0.7})`;
       ctx.fillText('płycizna — tylko deski', x, y + 14);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Surf spots: a sunlit reef / sand bar tint under the water and a ring of
+ * whitewater along the rim where the swell breaks (it shimmers with the clock),
+ * drawn under the boats. Skipped when the spot is a speck on screen.
+ */
+export function drawSurfSpots(ctx: CanvasRenderingContext2D, spots: readonly SurfSpot[], v: WorldView2D): void {
+  if (!spots.length) {
+    return;
+  }
+  ctx.save();
+  for (const s of spots) {
+    const r = s.radius * v.ppu;
+    if (!(r >= 6) || !onScreen(v, s.x, s.y, s.radius * 1.2, 4)) {
+      continue;
+    }
+    const x = sx(v, s.x);
+    const y = sy(v, s.y);
+    const grad = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 1.05);
+    grad.addColorStop(0, 'rgba(150, 232, 196, 0.5)');
+    grad.addColorStop(0.7, 'rgba(96, 200, 180, 0.3)');
+    grad.addColorStop(1, 'rgba(70, 170, 170, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    // Whitewater where the swell breaks: broken dashes crawling round the rim.
+    ctx.setLineDash([r * 0.22, r * 0.12, r * 0.07, r * 0.16]);
+    ctx.lineDashOffset = -v.time * 6;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = Math.max(1.2, r * 0.045);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = Math.max(1, r * 0.03);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Surf spot names with their kind ("rafa", "cypel", "plaża") and a note on the waves, like the lagoon labels. */
+export function drawSurfSpotNames(ctx: CanvasRenderingContext2D, spots: readonly SurfSpot[], v: WorldView2D): void {
+  const alpha = Math.max(0, Math.min(0.85, (PORT_LABEL_MAX_ZOOM - v.zoom) * 0.75));
+  if (alpha <= 0.02 || !spots.length || v.zoom < FAR_LABEL_ZOOM) {
+    return;
+  }
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 30, 40, 0.7)';
+  ctx.shadowBlur = 3;
+  for (const s of spots) {
+    if (!s.name || !onScreen(v, s.x, s.y, s.radius, 80)) {
+      continue;
+    }
+    const x = sx(v, s.x);
+    const y = sy(v, s.y);
+    ctx.font = 'italic 600 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = `rgba(236, 255, 250, ${alpha})`;
+    ctx.fillText(s.name, x, y);
+    if (s.radius * v.ppu >= 40) {
+      ctx.font = 'italic 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = `rgba(236, 255, 250, ${alpha * 0.75})`;
+      ctx.fillText(`spot surfingowy — ${spotKindName(s.kind)}, fale łamią się`, x, y + 14);
     }
   }
   ctx.restore();

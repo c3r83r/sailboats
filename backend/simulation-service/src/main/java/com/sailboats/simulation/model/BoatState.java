@@ -46,6 +46,9 @@ public class BoatState {
     private boolean winged;
     // Kite: riding switch (toeside, back to the kite) instead of the usual heelside.
     private boolean switchStance;
+    // Gear: index into the kite / sail size table of the rig (-1 = none picked yet) and the rig kind it was picked for.
+    private int gearIdx = -1;
+    private int gearKind;
     // Capsize (knockdown): true while the boat is laid flat by an over-heel; it
     // lies dead in the water until it rights itself after CAPSIZE_RECOVER_MS.
     private boolean capsized;
@@ -155,11 +158,28 @@ public class BoatState {
     private double groundVx;
     private double groundVy;
     private long idleSince;
+    // Surfers (service/Surfing): paddle / riding / wipeout, since when, the wave
+    // window position (0 crest .. 1 trough, NaN = no swell), the swell's height
+    // (m), the foil's lift (0..1), the last pop-up verdict and when, the pump key
+    // and its last stroke, a pop-up retry lock.
+    private String surfState = "paddle";
+    private long surfSince;
+    private double surfWave = Double.NaN;
+    private double surfHeightM;
+    private double surfCatch;
+    private double foilLift;
+    private String surfNote;
+    private long surfNoteAt;
+    private boolean pumpHeld;
+    private long pumpAt;
+    private double pumpEfficiency;
+    private long surfLockUntil;
     // Foiling craft (service/Foils): up on the foil, the hull's / board's height
     // above the water (m), the speed the flight control (rider, wand) is trimmed
     // for (units/s), still climbing out after the take-off, how far a hard turn
-    // has ventilated the foil (0..1), the last splash-down (what ended the
-    // flight, and when) and the last pump stroke.
+    // has ventilated the foil (0..1) and the last splash-down (what ended the
+    // flight, and when). The last pump stroke is the surfers' pumpAt above: a
+    // boat is either a surfer or a foiling craft, and both reset it at spawn.
     private boolean foiling;
     private double rideHeight;
     private double foilTrimSpeed;
@@ -167,7 +187,6 @@ public class BoatState {
     private double foilVent;
     private String splashdown;
     private long splashdownAt;
-    private long pumpAt;
     // Wingfoil: the wing the rider has in hand (m2, 3..7; 0 = not chosen yet).
     private double wingSize;
 }

@@ -56,6 +56,8 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   paraglider: { radius: 1.35, look: 1.15, wake: 1 },
   paramotor: { radius: 1.4, look: 1.15, wake: 1 },
   balloon: { radius: 2.6, look: 2.4, wake: 1 },
+  surfing: { radius: 0.6, look: 0.8, wake: 0.8 },
+  foilsurfing: { radius: 0.62, look: 0.8, wake: 0.7 },
   // Foiling craft: framed like their siblings, a little higher (they fly over the water).
   windfoil: { radius: 0.8, look: 1.05, wake: 1 },
   kitefoil: { radius: 0.9, look: 1.25, wake: 1 },
@@ -83,6 +85,9 @@ export interface RigParams {
   extraLuff: boolean;
   /** Kite: riding switch (toeside, back to the kite) instead of heelside. */
   switchStance: boolean;
+  /** Kite / sail size in m2 (0 = unknown: the reference rig) and a ram-air foil kite. */
+  gearSize: number;
+  gearFoil: boolean;
   /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
   lee: number;
   gust: number;
@@ -154,6 +159,9 @@ export interface RigParams {
   wingSize?: number;
   airFlying: boolean;
   airAfloat: boolean;
+  /** Surfers: paddling, riding or wiped out (null = not sent) and the foil's lift 0..1. */
+  surf: 'paddle' | 'riding' | 'wipeout' | null;
+  foilLift: number;
 }
 
 export function createRigParams(): RigParams {
@@ -170,6 +178,8 @@ export function createRigParams(): RigParams {
     extraSheet: 0,
     extraLuff: false,
     switchStance: false,
+    gearSize: 0,
+    gearFoil: false,
     lee: 1,
     gust: 0,
     camberScale: 1,
@@ -212,6 +222,8 @@ export function createRigParams(): RigParams {
     airWing: 0,
     airFlying: false,
     airAfloat: false,
+    surf: null,
+    foilLift: 0,
   };
 }
 

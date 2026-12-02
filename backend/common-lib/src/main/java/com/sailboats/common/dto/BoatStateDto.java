@@ -101,6 +101,22 @@ public record BoatStateDto(
     Boolean stalled,
     Double heat,
     Double wing,
+    // Kites and windsurf rigs: the size picked (Gear table index, area in m2) and whether the
+    // kite is a ram-air foil kite (omitted otherwise).
+    Integer gearIdx,
+    Double gearSize,
+    Boolean gearFoil,
+    // Surfers only: paddle, riding or wipeout; the position on the wave face (0 crest .. 1 trough,
+    // omitted without a swell); the swell's height (m); how ready the pop-up is (0..1); the foil's
+    // ride height (m); the last pop-up verdict (small, early, late, slow, wipeout) for a moment;
+    // the last pump stroke's quality (0..1, for a moment).
+    String surf,
+    Double surfWave,
+    Double surfHeight,
+    Double surfCatch,
+    Double foilHeight,
+    String surfNote,
+    Double surfPump,
     // Foiling craft only: up on the foil (omitted when not), the hull's / board's
     // height above the water (m, omitted at 0), the splash-down that just ended a
     // flight while it is shown ("breach": too high, "ventilated": too hard a turn,

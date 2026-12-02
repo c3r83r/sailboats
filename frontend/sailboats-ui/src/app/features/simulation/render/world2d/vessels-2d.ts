@@ -9,7 +9,7 @@
 // frame: +x = bow, +y = starboard, SPRITE_UNITS_PER_WORLD_UNIT units per world
 // unit, so every hull comes out at its catalogue length and beam.
 
-import { ForesailKind, SailControl, VesselClass } from '../../../../store/simulation/simulation.models';
+import { ForesailKind, SailControl, SurfState, VesselClass } from '../../../../store/simulation/simulation.models';
 import type { SailVisualState } from '../../helm/helm-model';
 import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingFactor } from '../../shared/sim-math';
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
@@ -146,10 +146,16 @@ export interface VesselFrame2D {
   kiteHeading: number;
   /** Bar tilt -1 (left end pulled) .. +1 (right end pulled). */
   kiteSteer: number;
+  /** Kite / sail size in m2 (0 = the reference rig) and a ram-air foil kite. */
+  gearSize: number;
+  gearFoil: boolean;
   /** Keelboat outboard: lowered into the water / running, throttle -1 (astern) .. 1 (ahead), as the jet ski's. */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;
+  /** Surfers: paddling, riding or wiped out (null for the others) and the foil's lift 0..1. */
+  surf: SurfState | null;
+  foilLift: number;
   /** Animation phase (rad, ~2.4 per second). */
   phase: number;
   /** Frame time (s). */
@@ -201,9 +207,13 @@ export function createVesselFrame2D(): VesselFrame2D {
     stowed: false,
     kiteHeading: NaN,
     kiteSteer: 0,
+    gearSize: 0,
+    gearFoil: false,
     engineDown: false,
     engineOn: false,
     throttle: 0,
+    surf: null,
+    foilLift: 0,
     phase: 0,
     dt: 0.016,
     scale: 1,
@@ -340,6 +350,8 @@ const WS_L = halfLength(VESSELS.windsurf);
 const WS_B = halfBeam(VESSELS.windsurf);
 const WS_FOOT_X = WS_L * 0.12;
 /** Rig sizes in board lengths: 4.6 m mast, 1.9 m wishbone on a 2.4 m board. */
+const WS_REF_SAIL = 5.8;
+const WS_CAMBER_FROM = 7.8;
 const WS_MAST_LEN = VESSELS.windsurf.length * SU * 1.9;
 const WS_BOOM_LEN = VESSELS.windsurf.length * SU * 0.78;
 const WS_BOOM_HEIGHT = 0.3; // fraction of the mast
@@ -352,6 +364,11 @@ const WS_AFT_PLANING_DEG = 6;
 const WS_ARM = 3;
 /** Control-point offset of each wishbone tube (gives a ~1.6 unit half-width). */
 const WISHBONE_CTRL = 3.2;
+
+const SURF_L = halfLength(VESSELS.surfing);
+const SURF_B = halfBeam(VESSELS.surfing);
+const FOIL_L = halfLength(VESSELS.foilsurfing);
+const FOIL_B = halfBeam(VESSELS.foilsurfing);
 
 const KB_L = halfLength(VESSELS.kite);
 const KB_B = halfBeam(VESSELS.kite);
@@ -387,6 +404,7 @@ export const KITE_SEGMENTS = 12;
 const KITE_STRUTS: readonly number[] = [2, 4, 6, 8, 10];
 /** Samples where the two front lines meet the bridle under the leading edge. */
 const KITE_FRONT_LINES: readonly number[] = [4, 8];
+const KITE_FOIL_FRONT_LINES: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 /** How far the trailing edge is cut back between struts (share of the chord there). */
 const KITE_SCALLOP = 0.2;
 /** The canopy's wingtips and struts as the rider's design sees them (its wingtip panels and panel blocks sit between them). */
@@ -418,6 +436,8 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   omega: layoutFor(VESSELS.omega, OM_BOW),
   windsurf: layoutFor(VESSELS.windsurf, WS_L),
   kite: layoutFor(VESSELS.kite, KB_L),
+  surfing: layoutFor(VESSELS.surfing, SURF_L),
+  foilsurfing: layoutFor(VESSELS.foilsurfing, FOIL_L),
   // A powered deep-V: a wake like a boat half again its size (as in 3D).
   jetski: { ...layoutFor(VESSELS.jetski, JS_L), wake: clamp((1.5 * VESSELS.jetski.beam) / VESSELS.sloop.beam, 0.4, 1.6) },
   catamaran: layoutFor(VESSELS.catamaran, halfLength(VESSELS.catamaran)),
@@ -1685,6 +1705,7 @@ export class Vessels2D {
   /** Windsurf: the rider's two hands on the wishbone (x, y pairs). */
   private readonly hands = new Float32Array(4);
   private readonly canopy = new Float32Array(4 * (KITE_SEGMENTS + 1));
+  private foilKite = false;
   private readonly canopyFlat = new Float32Array(4 * (KITE_SEGMENTS + 1));
   /** Winter: the iceboats (ice-vessels-2d), and the boards on skates drawn by the board drawers without the water. */
   private iceboats: Iceboats2D | null = null;
@@ -1732,6 +1753,10 @@ export class Vessels2D {
         break;
       case 'jetski':
         this.drawJetSki(ctx, f);
+        break;
+      case 'surfing':
+      case 'foilsurfing':
+        drawSurfer2D(ctx, f);
         break;
       case 'catamaran':
       case 'luxcat':
@@ -2456,10 +2481,12 @@ export class Vessels2D {
       state.lean = leanDeg;
       state.leanKnown = true;
     }
+    // The rig scales with the sail size (the drawn one is the 5.8 m2 reference).
+    const rigScale = clamp(Math.sqrt((f.gearSize > 0 ? f.gearSize : WS_REF_SAIL) / WS_REF_SAIL), 0.75, 1.3);
     const rakeRad = deg2rad(state.rake * WS_RAKE_MAX_DEG + (drawing ? WS_AFT_PLANING_DEG * state.plane : 0));
     windsurfRigPose(
       rig, WS_FOOT_X, boomDir, state.lean < 0 ? -1 : 1, deg2rad(Math.abs(state.lean)),
-      WS_MAST_LEN, WS_BOOM_LEN, WS_MAST_LEN * WS_BOOM_HEIGHT, rakeRad,
+      WS_MAST_LEN * rigScale, WS_BOOM_LEN * rigScale, WS_MAST_LEN * rigScale * WS_BOOM_HEIGHT, rakeRad,
     );
 
     if (fallen) {
@@ -2637,12 +2664,20 @@ export class Vessels2D {
     // Mast in its luff sleeve, and the mast foot.
     ctx.save();
     ctx.lineCap = 'round';
+    // A cambered sail (7.8 m2 and up) has a fuller luff sleeve and cams on the mast.
+    const cambered = f.gearSize >= WS_CAMBER_FROM;
     ctx.strokeStyle = 'rgba(20, 24, 30, 0.7)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = cambered ? 2.4 : 1.5;
     line(ctx, r.footX, r.footY, r.tipX, r.tipY);
     ctx.strokeStyle = '#f2f4f6';
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = cambered ? 1.5 : 0.9;
     line(ctx, r.footX, r.footY, r.tipX, r.tipY);
+    if (cambered) {
+      ctx.fillStyle = '#20242a';
+      for (const h of [0.38, 0.6, 0.8]) {
+        disc(ctx, r.footX + (r.tipX - r.footX) * h, r.footY + (r.tipY - r.footY) * h, 1.2);
+      }
+    }
     ctx.restore();
     ctx.fillStyle = '#20242a';
     disc(ctx, r.footX, r.footY, 0.75);
@@ -2755,8 +2790,11 @@ export class Vessels2D {
     // Canopy: flying, oriented by the server's azimuth / elevation / heading
     // (older servers: from where it is, a typical elevation, heading up);
     // lying flat with its leading edge toward the rider once down.
-    const radius = KITE_ARC_R * size;
-    const chord = KITE_CHORD * size;
+    // The size: the drawn kite is the 9 m2 reference; the span grows with the square root of the area.
+    const gear = clamp(Math.sqrt((f.gearSize > 0 ? f.gearSize : 9) / 9), 0.5, 1.8);
+    this.foilKite = f.gearFoil;
+    const radius = KITE_ARC_R * size * gear;
+    const chord = KITE_CHORD * size * gear;
     const planAz = signedAngleDelta(windDeg, Math.atan2(ky, kx) * RAD2DEG);
     const pts = this.canopy;
     kiteCanopyPoints(
@@ -2853,7 +2891,8 @@ export class Vessels2D {
     if (riding && air > 0.6) {
       // Front (power) lines from the bar's middle to the bridle under the leading edge.
       ctx.lineWidth = hair * 0.8;
-      for (const i of KITE_FRONT_LINES) {
+      // A foil kite hangs on a bridle of many lines.
+      for (const i of this.foilKite ? KITE_FOIL_FRONT_LINES : KITE_FRONT_LINES) {
         line(ctx, bcx, bcy, pts[2 * i], pts[2 * i + 1]);
       }
     }
@@ -2951,13 +2990,26 @@ export class Vessels2D {
     // Struts: from the leading edge back across the canopy.
     ctx.strokeStyle = design.tube;
     ctx.lineWidth = Math.max(0.5, 0.9 * size);
-    for (const i of KITE_STRUTS) {
+    if (this.foilKite) {
+      // Ram-air kite: a rib between every pair of cells, a thin open leading edge, no tube.
+      ctx.lineWidth = Math.max(0.3, 0.45 * size);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+      for (let i = 1; i < KITE_SEGMENTS; i++) {
+        const x0 = pts[2 * i];
+        const y0 = pts[2 * i + 1];
+        line(ctx, x0, y0, pts[te + 2 * i], pts[te + 2 * i + 1]);
+      }
+      ctx.lineWidth = Math.max(0.5, 1.0 * size);
+      ctx.strokeStyle = design.tube;
+      line(ctx, pts[0], pts[1], pts[2 * KITE_SEGMENTS], pts[2 * KITE_SEGMENTS + 1]);
+    }
+    for (const i of this.foilKite ? [] : KITE_STRUTS) {
       const x0 = pts[2 * i];
       const y0 = pts[2 * i + 1];
       line(ctx, x0, y0, x0 + (pts[te + 2 * i] - x0) * 0.92, y0 + (pts[te + 2 * i + 1] - y0) * 0.92);
     }
     // Leading-edge tube: fat in the middle, tapering to the wingtips.
-    for (let i = 0; i < KITE_SEGMENTS; i++) {
+    for (let i = 0; i < (this.foilKite ? 0 : KITE_SEGMENTS); i++) {
       const t = Math.abs((2 * i + 1) / KITE_SEGMENTS - 1);
       ctx.lineWidth = Math.max(0.9, 2.6 * size) * (1 - 0.6 * Math.pow(t, 1.6));
       line(ctx, pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3]);
@@ -3280,4 +3332,97 @@ function drawRiderOnFoot(
     ctx.restore();
   }
   drawRider(ctx, x, y);
+}
+
+/**
+ * A surfer seen from above (local frame, bow toward +x): the board with a
+ * stringer and the identity colour on the nose; prone and paddling, the rider
+ * lies along it with an arm stroking each side; popped up, he stands across it
+ * in a surf stance (crouching into turns); wiped out, the board floats loose
+ * with the surfer in the water beside it. The foil board shows its wing and a
+ * shadow while it flies.
+ */
+export function drawSurfer2D(ctx: CanvasRenderingContext2D, f: VesselFrame2D): void {
+  const foil = f.vessel === 'foilsurfing';
+  const hl = foil ? FOIL_L : SURF_L;
+  const hb = foil ? FOIL_B : SURF_B;
+  const state: SurfState = f.sunk ? 'wipeout' : f.surf ?? 'paddle';
+  const lift = foil && state === 'riding' ? clamp(f.foilLift, 0, 1) : 0;
+  const rudder = Number.isFinite(f.rudder) ? clamp(f.rudder, -1, 1) : 0;
+  const speed = Number.isFinite(f.speed) ? f.speed : 0;
+  if (state === 'wipeout') {
+    drawSwimmer(ctx, -hl * 0.3, hb * 3.2, f.phase);
+    ctx.save();
+    ctx.translate(hl * 0.25, -hb * 1.4);
+    ctx.rotate(0.35);
+  }
+  if (lift > 0.05) {
+    // The flying board throws a shadow on the water below it.
+    ctx.fillStyle = 'rgba(0, 20, 30, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(hl * 0.05, hb * 0.6, hl * 0.95, hb * 0.9, 0, 0, TAU);
+    ctx.fill();
+  } else if (state === 'riding' && speed > 1.2) {
+    drawSpray(ctx, -hl * 0.5, hb * 0.9, 4, rudder >= 0 ? 1 : -1, f.phase, clamp(speed / 5, 0.2, 0.8));
+  }
+  // The board: a pointed oval.
+  ctx.fillStyle = foil ? '#e8f0f4' : '#f4efe2';
+  ctx.beginPath();
+  ctx.moveTo(hl, 0);
+  ctx.quadraticCurveTo(hl * 0.55, hb * 1.05, -hl * 0.6, hb);
+  ctx.quadraticCurveTo(-hl * 1.02, hb * 0.8, -hl * 1.02, 0);
+  ctx.quadraticCurveTo(-hl * 1.02, -hb * 0.8, -hl * 0.6, -hb);
+  ctx.quadraticCurveTo(hl * 0.55, -hb * 1.05, hl, 0);
+  ctx.fill();
+  ctx.strokeStyle = '#1c2228';
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(40, 50, 60, 0.45)';
+  ctx.lineWidth = 0.35;
+  line(ctx, -hl * 0.85, 0, hl * 0.85, 0);
+  ctx.fillStyle = f.color.flag;
+  ctx.beginPath();
+  ctx.moveTo(hl, 0);
+  ctx.quadraticCurveTo(hl * 0.8, hb * 0.6, hl * 0.52, hb * 0.78);
+  ctx.lineTo(hl * 0.52, -hb * 0.78);
+  ctx.quadraticCurveTo(hl * 0.8, -hb * 0.6, hl, 0);
+  ctx.fill();
+  if (foil && lift > 0.05) {
+    // The wing under the board, a thin bar across it.
+    ctx.fillStyle = 'rgba(30, 40, 50, 0.7)';
+    ctx.fillRect(hl * 0.1, -hb * 2.6, hl * 0.16, hb * 5.2);
+  }
+  if (state === 'paddle') {
+    // Prone: head up, arms stroking alternately.
+    const stroke = Math.sin(f.phase * 7 * clamp(speed / 1.2, 0.2, 1));
+    ctx.fillStyle = RIDER_SUIT;
+    ctx.beginPath();
+    ctx.ellipse(-hl * 0.1, 0, hl * 0.42, hb * 0.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = RIDER_SUIT;
+    ctx.lineWidth = 0.55;
+    line(ctx, hl * 0.18, hb * 0.35, hl * 0.4 + stroke * 0.6, hb * 1.3);
+    line(ctx, hl * 0.18, -hb * 0.35, hl * 0.4 - stroke * 0.6, -hb * 1.3);
+    ctx.fillStyle = RIDER_HEAD;
+    disc(ctx, hl * 0.3, 0, 0.9);
+  } else if (state === 'riding') {
+    // Standing across the board, crouching into the turn: wider and lower on the inside rail.
+    const crouch = clamp(Math.abs(rudder), 0, 1);
+    ctx.fillStyle = RIDER_SUIT;
+    ctx.beginPath();
+    ctx.ellipse(-hl * 0.05, rudder * hb * 0.3, 1.0 + crouch * 0.4, hb * 0.95 + crouch * 0.5, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = RIDER_SUIT;
+    ctx.lineWidth = 0.5;
+    line(ctx, -hl * 0.05, hb * 0.6, hl * 0.12, hb * (1.5 + crouch * 0.4));
+    line(ctx, -hl * 0.05, -hb * 0.6, -hl * 0.18, -hb * (1.5 + crouch * 0.4));
+    ctx.fillStyle = RIDER_HEAD;
+    disc(ctx, -hl * 0.05, rudder * hb * 0.3, 0.85);
+  }
+  if (state === 'wipeout') {
+    ctx.restore();
+  }
+  if (f.isPlayer) {
+    drawPlayerMark(ctx, hl * 0.95, 0.9);
+  }
 }

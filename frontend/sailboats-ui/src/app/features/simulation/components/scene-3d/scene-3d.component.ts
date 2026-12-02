@@ -735,6 +735,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     if (this.world?.sync(this.map, this.islands, winter)) {
       this.water?.setTerrain(this.world.terrain);
       this.water?.setLagoons(this.map?.lagoons);
+      this.water?.setSurfSpots(this.map?.surfSpots);
+      this.waves.setSurfSpots(this.map?.surfSpots);
       this.ice?.setTerrain(this.world.terrain);
       this.syncPlaceLabels();
     }
@@ -1054,6 +1056,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.extraSheet = c ? clamp01(extra?.sheet ?? 0) : remote?.control.sheet ?? 0;
     p.extraLuff = c ? this.extraState === 'luff' : p.extraKind !== null && remote?.state === 'luff';
     p.switchStance = c ? !!c.switchStance : !!boat.switchStance;
+    p.gearSize = boat.gearSize ?? 0;
+    p.gearFoil = !!boat.gearFoil;
     p.gust = gust;
     // Sails are fuller the deeper the course and flatter close to the wind.
     p.camberScale = 0.35 + 0.85 * (pointOfSailBeta(boat.heading, windDir) / 180);
@@ -1103,6 +1107,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.airWing = clamp01(finiteOr(boat.wing, 0));
     p.airFlying = boat.flying === true;
     p.airAfloat = boat.onWater === true && boat.flying !== true;
+    p.surf = boat.surf ?? null;
+    p.foilLift = clamp01(finiteOr(boat.foilHeight, 0) / 0.5);
     // Light sectors: where the camera stands, as a bearing off this boat's bow
     // (+ toward starboard; last frame's camera, a frame of lag is invisible).
     const cam = this.chase?.camera.position;

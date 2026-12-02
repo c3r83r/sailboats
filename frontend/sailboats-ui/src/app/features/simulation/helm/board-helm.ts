@@ -299,6 +299,10 @@ export interface BoardDeckInfo {
   kiteSteer: number;
   /** Window turned by the apparent wind (deg, + = right). */
   windowShift: number;
+  /** Size picked (Gear table index, area m2) and whether the kite is a ram-air foil kite. */
+  gearIdx: number;
+  gearSize: number;
+  gearFoil: boolean;
 }
 
 export const EMPTY_BOARD_INFO: BoardDeckInfo = {
@@ -324,4 +328,7 @@ export const EMPTY_BOARD_INFO: BoardDeckInfo = {
   kiteHeading: 0,
   kiteSteer: 0,
   windowShift: 0,
+  gearIdx: -1,
+  gearSize: 0,
+  gearFoil: false,
 };

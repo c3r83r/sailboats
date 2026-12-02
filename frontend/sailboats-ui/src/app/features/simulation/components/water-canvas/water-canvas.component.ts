@@ -24,6 +24,7 @@ import {
   Projectile,
   SailControl,
   Season,
+  SurfState,
   VesselClass,
   WeatherState,
   WorldMap,
@@ -51,6 +52,8 @@ import {
   drawChannelMarks,
   drawLagoonNames,
   drawLagoonRims,
+  drawSurfSpotNames,
+  drawSurfSpots,
   drawLighthouseCharacters,
   drawLighthouseLights,
   drawLighthouses,
@@ -162,10 +165,14 @@ interface BoatDrawSpec {
   /** Kite flight heading on the window (deg; NaN = not sent) and bar tilt -1..1. */
   kiteHeading: number;
   kiteSteer: number;
+  gearSize: number;
+  gearFoil: boolean;
   /** Keelboat outboard: lowered / running, throttle -1 (astern) .. 1 (ahead). */
   engineDown: boolean;
   engineOn: boolean;
   throttle: number;
+  surf?: SurfState | null;
+  foilLift?: number;
 }
 
 /** World units shown across the canvas width at zoom 1 (= small lake width). */
@@ -1092,6 +1099,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     if (map) {
       drawWaterways(ctx, map.waterways ?? [], view);
       drawLagoonRims(ctx, map.lagoons ?? NO_LAGOONS, view);
+      drawSurfSpots(ctx, map.surfSpots ?? [], view);
     }
     drawTowns(ctx, this.towns, view);
     if (map?.airfields?.length) {
@@ -1150,6 +1158,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     drawPortNames(ctx, this.towns, view);
     if (map) {
       drawLagoonNames(ctx, map.lagoons ?? NO_LAGOONS, view);
+      drawSurfSpotNames(ctx, map.surfSpots ?? [], view);
       drawLighthouseCharacters(ctx, map.landmarks ?? [], view, map.seed);
     }
     for (const boat of this.boats) {
@@ -1298,9 +1307,13 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       ashore: boat.ashore === true,
       kiteHeading,
       kiteSteer: finiteOr(boat.kiteSteer, 0),
+      gearSize: finiteOr(boat.gearSize, 0),
+      gearFoil: boat.gearFoil === true,
       engineDown: boat.engineDown === true,
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
+      surf: boat.surf ?? null,
+      foilLift: finiteOr(boat.foilHeight, 0) / 0.5,
       pumping: boat.pumping === true,
       wingSize: boat.wingSize,
     });
@@ -1484,6 +1497,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     f.engineDown = spec.engineDown;
     f.engineOn = spec.engineOn;
     f.throttle = spec.throttle;
+    f.surf = spec.surf ?? null;
+    f.foilLift = spec.foilLift ?? 0;
     f.phase = this.phase;
     f.dt = this.frameDt;
     f.scale = scale;
@@ -1974,6 +1989,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       ashore: false,
       kiteHeading: NaN,
       kiteSteer: 0,
+      gearSize: 0,
+      gearFoil: false,
       engineDown: false,
       engineOn: false,
       throttle: 0,

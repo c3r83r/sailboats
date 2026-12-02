@@ -1,4 +1,6 @@
 import { WaveSystem } from '../../../../store/simulation/simulation.models';
+import { SurfSpot } from '../../../../store/simulation/simulation.models';
+import { SpotEffect, spotEffect } from '../surf-spots';
 import { deg2rad } from '../../shared/sim-math';
 import { windGust } from '../sim-render-utils';
 
@@ -161,6 +163,31 @@ export class WaveField {
   private shoal: Float32Array | null = null;
   private revision = 0;
 
+  /** Surf spots: the swell is boosted over them (the reef's depth is baked into the bathymetry, see buildBathymetry). */
+  private spots: readonly SurfSpot[] = [];
+  private readonly fx: SpotEffect = { boost: 1, boostX: 0, boostY: 0, reefDepth: Infinity };
+
+  /** The map's surf spots (server: SeaState.spotAt). */
+  setSurfSpots(spots: readonly SurfSpot[] | null | undefined): void {
+    this.spots = spots ?? [];
+  }
+
+  /** Boosts a surface sample (height in pos[o + 1], normal in nrm[o..]) over a surf spot. */
+  private boostSpot(wx: number, wz: number, pos: Float32Array, nrm: Float32Array, o: number): void {
+    const fx = spotEffect(this.spots, wx, wz, this.fx);
+    if (fx.boost <= 1) {
+      return;
+    }
+    const y = pos[o + 1];
+    const hx = (-nrm[o] / nrm[o + 1]) * fx.boost + y * fx.boostX;
+    const hz = (-nrm[o + 2] / nrm[o + 1]) * fx.boost + y * fx.boostY;
+    pos[o + 1] = y * fx.boost;
+    const inv = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
+    nrm[o] = -hx * inv;
+    nrm[o + 1] = inv;
+    nrm[o + 2] = -hz * inv;
+  }
+
   // Shoal state of the last `shoalAt` call (no allocation per sample).
   private sF = 1;
   private sBeta = 0;
@@ -309,7 +336,8 @@ export class WaveField {
       return open;
     }
     this.shoalAt(this.shoalDepth(wx, wz) * this.perDepth);
-    return this.sF * (open - this.sBeta * peaked);
+    const boost = this.spots.length ? spotEffect(this.spots, wx, wz, this.fx).boost : 1;
+    return boost * this.sF * (open - this.sBeta * peaked);
   }
 
   // Server sea: one surface sample (height + normal) from the trains' sines / cosines in gS / gC.
@@ -615,6 +643,9 @@ export class WaveField {
         const depthX = (this.shoalDepth(wx + e, wz) - this.shoalDepth(wx - e, wz)) / (2 * e);
         const depthZ = (this.shoalDepth(wx, wz + e) - this.shoalDepth(wx, wz - e)) / (2 * e);
         this.writeServer(pos, nrm, i, this.shoalDepth(wx, wz), depthX, depthZ, true);
+        if (this.spots.length) {
+          this.boostSpot(wx, wz, pos, nrm, i);
+        }
       } else {
         this.writeServer(pos, nrm, i, DEEP_WATER, 0, 0, false);
       }
@@ -794,6 +825,9 @@ export class WaveField {
       for (let i = 0; i < cols; i++, o += 3) {
         if (shoal) {
           this.writeServer(pos, nrm, o, shoal[o], shoal[o + 1], shoal[o + 2], true);
+          if (this.spots.length) {
+            this.boostSpot(x0 + i * step, z, pos, nrm, o);
+          }
         } else {
           this.writeServer(pos, nrm, o, DEEP_WATER, 0, 0, false);
         }

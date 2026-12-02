@@ -123,6 +123,23 @@ export interface BoatState {
   stalled?: boolean;
   heat?: number;
   wing?: number;
+  /** Kites and windsurf rigs: the size picked (Gear table index, area in m2) and a ram-air foil kite. */
+  gearIdx?: number;
+  gearSize?: number;
+  gearFoil?: boolean;
+  /**
+   * Surfers: paddle | riding | wipeout, the position on the wave face (0 crest .. 1 trough;
+   * missing without a swell), the swell's height (m), how ready the pop-up is (0..1), the
+   * foil's ride height (m), the last verdict (small, early, late, slow, wipeout, up, lost, back,
+   * down) and the last pump stroke's quality (0..1).
+   */
+  surf?: SurfState;
+  surfWave?: number;
+  surfHeight?: number;
+  surfCatch?: number;
+  foilHeight?: number;
+  surfNote?: string;
+  surfPump?: number;
   /**
    * Foiling craft only: up on the foil (omitted when not), the hull's / board's
    * height above the water (m, omitted at 0), the splash-down that just ended a
@@ -138,6 +155,9 @@ export interface BoatState {
 
 /** What ended a flight on the foil: too high, too hard a turn, the bottom, the big trimaran's bows dug in. */
 export type SplashdownKind = 'breach' | 'ventilated' | 'grounded' | 'nosedive';
+
+
+export type SurfState = 'paddle' | 'riding' | 'wipeout';
 
 /** A player riding another player's boat; their own boat is out of the water meanwhile. */
 export interface CrewMember {
@@ -191,6 +211,9 @@ export type VesselClass =
   | 'paraglider'
   | 'paramotor'
   | 'balloon'
+  // Surfers (open water): a surfboard and a foil board; paddle, catch a wave, ride it.
+  | 'surfing'
+  | 'foilsurfing'
   // Foiling craft (summer): they rise on a hydrofoil and fly over the water.
   | 'windfoil'
   | 'kitefoil'
@@ -420,6 +443,8 @@ export interface WorldMap {
   lagoons?: Lagoon[];
   /** The aircraft's landing sites (missing from an older server). */
   airfields?: Airfield[];
+  /** Surf spots: reefs where the swell grows and breaks (missing from an older server). */
+  surfSpots?: SurfSpot[];
 }
 
 /**
@@ -440,6 +465,15 @@ export interface Airfield {
 }
 
 export type AirfieldKind = 'helipad' | 'field' | 'launch' | 'seaplane';
+
+export interface SurfSpot {
+  id: string;
+  name: string;
+  kind: 'reef' | 'point' | 'beach';
+  x: number;
+  y: number;
+  radius: number;
+}
 
 export interface Lagoon {
   id: string;
@@ -477,6 +511,8 @@ export interface HelmControlState {
   winged?: boolean;
   /** Kite: riding switch (toeside, back to the kite) instead of heelside (M). */
   switchStance?: boolean;
+  /** Kite / windsurf: the wanted size (Gear table index); applied by the server only while stopped. */
+  gearIdx?: number;
   /** Windsurf: rig rake -1..1 (+ aft = luff up, - forward = bear away). */
   rake?: number;
   /** Kite: target position across the wind window -1..1 (- = left edge, + = right edge, seen downwind). */

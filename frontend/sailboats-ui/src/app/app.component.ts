@@ -67,7 +67,10 @@ import {
 } from './features/simulation/helm/board-helm';
 import { gameKey } from './features/simulation/helm/game-keys';
 import { stepJetSki } from './features/simulation/helm/jetski-helm';
+import { SurfHud, stepSurf, surfHint, surfHud } from './features/simulation/helm/surf-helm';
+import { SurfPanelComponent } from './features/simulation/components/surf-panel/surf-panel.component';
 import { stepMotorYacht } from './features/simulation/helm/motoryacht-helm';
+import { GEAR_STOPPED_SPEED, GearRig, gearHint, gearLabel, stepGear } from './features/simulation/helm/gear';
 import { stepOutboardThrottle } from './features/simulation/helm/outboard-helm';
 import { markCommand, markKeyAction } from './features/simulation/marks/mark-keys';
 import { visibleMarks } from './features/simulation/marks/player-marks';
@@ -134,6 +137,7 @@ type ConnectionState = 'offline' | 'connecting' | 'live';
     RouterLink,
     ControlPanelComponent,
     AircraftPanelComponent,
+    SurfPanelComponent,
     WaterCanvasComponent,
     Scene3dComponent,
     WeatherPanelComponent,
@@ -211,6 +215,9 @@ export class AppComponent implements OnInit, OnDestroy {
   foilInfo: FoilDeckInfo | null = null;
   // A quick Space tap is held this long, so it reaches the server's tick.
   private jumpUntil = 0;
+  private pumpUntil = 0;
+  /** Surfers: the deck's numbers from the server's surf state. */
+  surfHud: SurfHud | null = null;
   private readonly JUMP_TAP_MS = 220;
   publicStats$ = this.publicStats.stats$;
   // Shown on the login card (e.g. after the session expired while reconnecting).
@@ -494,6 +501,9 @@ export class AppComponent implements OnInit, OnDestroy {
     if (v.air) {
       return this.airHud ? aircraftHint(v.air, this.airHud) : '';
     }
+    if (v.surf) {
+      return this.surfHud ? surfHint(this.surfHud, v.surf === 'foil') : '';
+    }
     if (v.motor) {
       const throttle = this.controls.throttle ?? 0;
       if (v.id === 'motoryacht') {
@@ -534,6 +544,9 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (kind === 'kite' && this.playerCapsized) {
       return 'Latawcem rzuciło — w szkwale odpuść bar (S) albo trzymaj latawiec bliżej krawędzi okna.';
+    }
+    if (kind && performance.now() < this.gearNoteUntil) {
+      return 'Najpierw się zatrzymaj — rozmiar latawca / żagla zmienisz tylko na postoju (jak na plaży).';
     }
     if (kind && b.swimming) {
       const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
@@ -627,7 +640,8 @@ export class AppComponent implements OnInit, OnDestroy {
     if (v.engine && this.controls.engineOn && lever === 0) {
       return 'Silnik pracuje na luzie — R: naprzód, V: wsteczny.';
     }
-    return '';
+    const rig = this.gearRig;
+    return rig && b.gearIdx >= 0 ? gearHint(rig, b.gearIdx, this.deckWindKnots) : '';
   }
 
   private motorYachtHint(throttle: number): string {
@@ -713,10 +727,51 @@ export class AppComponent implements OnInit, OnDestroy {
     return v === 'kite' || v === 'ice_kite' ? 'kite' : v === 'windsurf' || v === 'ice_windsurf' ? 'windsurf' : null;
   }
 
+  /** The rig whose size the rider picks (kite, windsurf sail; their foil boards too). The wing has its own sizes. */
+  get gearRig(): GearRig | null {
+    const kind = this.boardKind;
+    return kind === 'kite' || kind === 'windsurf' ? kind : null;
+  }
+
+  /** The kite / sail size picked, e.g. "Latawiec 12 m²" (empty until the server reports one). */
+  get gearText(): string {
+    const rig = this.gearRig;
+    const idx = this.boardInfo.gearIdx;
+    return rig && idx >= 0 ? gearLabel(rig, idx) : '';
+  }
+
+  /** Smaller / bigger kite or sail: only for a stopped rider, else the deck says to stop first. */
+  private changeGear(dir: -1 | 1, kind: GearRig): void {
+    const idx = this.boardInfo.gearIdx;
+    if (idx < 0 || this.boardInfo.airborne) {
+      return;
+    }
+    if (this.playerSpeed > GEAR_STOPPED_SPEED) {
+      this.gearNoteUntil = performance.now() + 3000;
+      return;
+    }
+    const next = stepGear(kind, idx, dir);
+    if (next === null) {
+      return;
+    }
+    this.controls = { ...this.controls, gearIdx: next };
+    this.recomputeAndDispatch();
+    // The server applies it on the next tick; do not keep asking (it would swap again once stopped later).
+    setTimeout(() => {
+      this.controls = { ...this.controls, gearIdx: undefined };
+      this.recomputeAndDispatch();
+    }, 600);
+  }
+
+  private gearNoteUntil = 0;
+
   get mainSailLabel(): string {
     const kind = this.boardKind;
     if (kind === 'wing') {
       return 'Skrzydło';
+    }
+    if (kind && this.gearText) {
+      return this.gearText;
     }
     return kind === 'kite' ? 'Latawiec' : kind === 'windsurf' || this.vessel.iceboat ? 'Żagiel' : 'Grot';
   }
@@ -896,6 +951,15 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerWasSunk = sunk;
     this.playerBoat = player;
     this.updateAirHud();
+    this.updateSurfHud();
+  }
+
+  /** The surfer panel's numbers: the server's wave, state and foil. */
+  private updateSurfHud(): void {
+    const b = this.playerBoat;
+    this.surfHud = this.vessel.surf && b
+      ? surfHud(b.surf, b.surfHeight, b.surfWave, b.surfCatch, b.foilHeight, b.surfNote, this.vessel.surf === 'foil')
+      : null;
   }
 
   /** The aircraft panel's numbers: the server's flight state and our own levers. */
@@ -956,6 +1020,9 @@ export class AppComponent implements OnInit, OnDestroy {
       kiteHeading: p.kiteHeading ?? 0,
       kiteSteer: p.kiteSteer ?? 0,
       windowShift: p.kiteWindowShift ?? 0,
+      gearIdx: p.gearIdx ?? -1,
+      gearSize: p.gearSize ?? 0,
+      gearFoil: p.gearFoil ?? false,
     };
   }
 
@@ -1069,6 +1136,14 @@ export class AppComponent implements OnInit, OnDestroy {
             this.recomputeAndDispatch();
           }
           return;
+        case ',': // smaller kite / sail (only when stopped)
+        case '.': { // bigger kite / sail (the wingfoil's wing has no size keys)
+          const rig = this.gearRig;
+          if (!event.repeat && rig) {
+            this.changeGear(key === ',' ? -1 : 1, rig);
+          }
+          return;
+        }
         case 'k': // no anchor on a board
           return;
       }
@@ -1095,6 +1170,36 @@ export class AppComponent implements OnInit, OnDestroy {
         case 'r':
         case 'v':
         case 'z':
+          return;
+      }
+    }
+
+    if (this.vessel.surf) {
+      switch (key) {
+        case ' ': // pop up
+          if (!event.repeat) {
+            this.jumpUntil = performance.now() + this.JUMP_TAP_MS;
+          }
+          this.pressed.add(key);
+          return;
+        case 'shift': // pump the foil: held a moment so a tap reaches the 20 Hz server
+          if (!event.repeat) {
+            this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
+          }
+          this.pressed.add(key);
+          return;
+        case 'g': // no sails, no anchor, no motor
+        case 'f':
+        case 'e':
+        case 'q':
+        case 'o':
+        case 'p':
+        case 'r':
+        case 'v':
+        case 'z':
+        case 't':
+        case 'm':
+        case 'k':
           return;
       }
     }
@@ -1712,6 +1817,26 @@ export class AppComponent implements OnInit, OnDestroy {
       this.recomputeAndDispatch();
       return;
     }
+    if (this.vessel.surf) {
+      const now = performance.now();
+      this.controls = stepSurf(
+        this.controls,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          paddle: this.pressed.has('w'),
+          stop: this.pressed.has('s'),
+          pump: this.pressed.has('shift') || now < this.pumpUntil,
+        },
+        dt,
+      );
+      const jump = this.pressed.has(' ') || now < this.jumpUntil;
+      if (jump !== !!this.controls.jump) {
+        this.controls = { ...this.controls, jump };
+      }
+      this.recomputeAndDispatch();
+      return;
+    }
     if (this.vessel.motor) {
       const left = this.pressed.has('a');
       const right = this.pressed.has('d');
@@ -1799,7 +1924,7 @@ export class AppComponent implements OnInit, OnDestroy {
     let sailTrim: number;
     let heelLoad: number;
     const board = this.boardKind;
-    if (this.vessel.motor || this.vessel.air) {
+    if (this.vessel.motor || this.vessel.air || this.vessel.surf) {
       // Engine only (or an aircraft): no sails to read out, nothing for the wind to do.
       this.mainThrust = 0;
       this.jibThrust = 0;
@@ -1925,6 +2050,7 @@ function boardKey(c: HelmControlState): string {
     c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : '-',
     c.winged ? 1 : 0,
     c.switchStance ? 1 : 0,
+    c.gearIdx ?? -1,
   ].join('|');
 }
 

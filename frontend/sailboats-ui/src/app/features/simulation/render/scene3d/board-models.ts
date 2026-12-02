@@ -157,6 +157,11 @@ const WS_MAST = WS_LENGTH * 1.9;
 const WS_BOOM = WS_LENGTH * 0.78;
 const WS_BOOM_H = WS_MAST * 0.3;
 const WS_FOOT_X = 0.07;
+/** Cam heights up the mast (share of its length) on a cambered sail. */
+const WS_CAM_HEIGHTS = [0.38, 0.6, 0.8];
+/** The reference sail (5.8 m2) is the rig as modelled; the others scale from it (luff and boom, mildly). */
+const WS_REF_SAIL = 5.8;
+const WS_CAMBER_FROM = 7.8;
 /**
  * A drawing sail is raked to WINDWARD, over the rider (the opposite of a
  * yacht's mast, which heels to leeward): a few degrees while slogging along,
@@ -220,6 +225,8 @@ class WindsurfDriver implements VesselDriver {
     readonly board: THREE.Group,
     /** The sail's design (its texture is shared with every rider flying the same one). */
     readonly design: BoardDesign,
+    /** Luff sleeve and cams of a cambered sail (hidden on the small ones). */
+    readonly camRig: THREE.Group,
   ) {}
 
   update(p: RigParams): void {
@@ -251,6 +258,9 @@ export class WindsurfKit implements VesselKit {
   private readonly tubeGeo: THREE.BufferGeometry[] = [];
   private readonly decalGeo: THREE.BufferGeometry;
   private readonly sparMat: THREE.Material;
+  private readonly sleeveGeo: THREE.BufferGeometry;
+  private readonly sleeveMat: THREE.Material;
+  private readonly camGeo: THREE.BufferGeometry;
   private readonly shape = createSailShape();
   private readonly sailUv: Float32Array;
   private readonly qYaw = new THREE.Quaternion();
@@ -282,6 +292,11 @@ export class WindsurfKit implements VesselKit {
     const mastGeo = new THREE.CylinderGeometry(0.016, 0.022, WS_MAST, 8);
     mastGeo.translate(0, WS_MAST / 2, 0);
     this.mastGeo = res.geo(mastGeo);
+    const sleeve = new THREE.CylinderGeometry(0.03, 0.04, WS_MAST * 0.82, 10);
+    sleeve.translate(-0.012, WS_MAST * 0.41, 0);
+    this.sleeveGeo = res.geo(sleeve);
+    this.sleeveMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#2b3038'), roughness: 0.6 }), 0.7);
+    this.camGeo = res.geo(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 10).rotateZ(Math.PI / 2));
     for (const s of [1, -1]) {
       const curve = new THREE.QuadraticBezierCurve3(
         new THREE.Vector3(0.02, WS_BOOM_H, 0),
@@ -318,6 +333,16 @@ export class WindsurfKit implements VesselKit {
     const rigPivot = new THREE.Group();
     rigPivot.position.set(WS_FOOT_X, WS_DECK, 0);
     rigPivot.add(new THREE.Mesh(this.mastGeo, this.sparMat), sail);
+    // Cambered sails (7.8 m2 and up): a fuller luff sleeve over the mast and cams on it.
+    const camRig = new THREE.Group();
+    camRig.add(new THREE.Mesh(this.sleeveGeo, this.sleeveMat));
+    for (const h of WS_CAM_HEIGHTS) {
+      const cam = new THREE.Mesh(this.camGeo, this.sparMat);
+      cam.position.set(-0.03, WS_MAST * h, 0);
+      camRig.add(cam);
+    }
+    camRig.visible = false;
+    rigPivot.add(camRig);
     for (const g of this.tubeGeo) {
       rigPivot.add(new THREE.Mesh(g, this.sparMat));
     }
@@ -326,7 +351,7 @@ export class WindsurfKit implements VesselKit {
     const spray = new PlaningSpray(this.sprayKit, WS_SPRAY, (hashId(boatId) % 100) * 0.37);
     const jump = new JumpFx(this.sprayKit, WS_LENGTH * BOAT_SCALE * 1.1);
     visual.group.add(spray.group, jump.group);
-    visual.driver = new WindsurfDriver(this, rigPivot, sail, sailMat, decalMat, rider, spray, jump, board, design);
+    visual.driver = new WindsurfDriver(this, rigPivot, sail, sailMat, decalMat, rider, spray, jump, board, design, camRig);
     return visual;
   }
 
@@ -369,6 +394,10 @@ export class WindsurfKit implements VesselKit {
     // Rake (steering): + tilts the mast toward the tail (luff up), - toward the nose.
     d.rake += ((fallen ? 0 : clamp(p.rake, -1, 1)) - d.rake) * smoothingFactor(WS_RAKE_RATE, p.dt);
     const pivot = d.rigPivot;
+    const rigSize = p.gearSize > 0 ? p.gearSize : WS_REF_SAIL;
+    pivot.scale.setScalar(clamp(Math.sqrt(rigSize / WS_REF_SAIL), 0.75, 1.3));
+    const cambered = rigSize >= WS_CAMBER_FROM;
+    d.camRig.visible = cambered;
     // On foot the rig lies in the water (or on the sand) beside the rider - unless it is packed away.
     pivot.visible = !(walking && p.stowed);
     pivot.position.set(walking ? WS_FOOT_X - 0.25 : WS_FOOT_X, walking && p.ashore ? 0.02 : fallen ? 0.01 : WS_DECK, walking ? -0.3 : 0);
@@ -379,7 +408,7 @@ export class WindsurfKit implements VesselKit {
 
     const shape = this.shape;
     shape.leewardSign = luffing ? 1 : L;
-    shape.belly = fallen ? 0 : luffing ? 0.03 : (0.06 + 0.14 * power) * p.camberScale;
+    shape.belly = fallen ? 0 : luffing ? 0.03 : (0.06 + 0.14 * power) * p.camberScale * (cambered ? 1.2 : 1);
     shape.flutter = luffing ? 0.07 * (0.5 + p.gust) : 0.006;
     shape.phase = p.t;
     shape.twist = 0.08;
@@ -467,7 +496,7 @@ export class WindsurfKit implements VesselKit {
     const x = it * it * 0.02 + 2 * it * t * (-WS_BOOM * 0.45) + t * t * -WS_BOOM;
     const y = it * it * WS_BOOM_H + 2 * it * t * (WS_BOOM_H + 0.01) + t * t * (WS_BOOM_H - 0.02);
     const z = 2 * it * t * side * WS_WISHBONE_BOW * 2;
-    out.set(x, y, z).applyQuaternion(pivot.quaternion).add(pivot.position);
+    out.set(x, y, z).multiply(pivot.scale).applyQuaternion(pivot.quaternion).add(pivot.position);
   }
 
   private buildBoard(hw: (t: number) => number, top: (t: number) => number, bottom: (t: number) => number): THREE.Group {
