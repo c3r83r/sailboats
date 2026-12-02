@@ -28,6 +28,44 @@ export const COMPASS_BUOY_RANGE = 400;
 export const COMPASS_HARBOURS = 3;
 export const COMPASS_HARBOUR_MIN = 45;
 const HARBOUR_COLOR = '#f4f1e6';
+/** Compass points on the strip: the four cardinal letters bigger, north in red as on a compass card. */
+const CARDINAL_FONT = '700 12px "Segoe UI", system-ui, sans-serif';
+const INTERCARDINAL_FONT = '600 9px "Segoe UI", system-ui, sans-serif';
+const NORTH_COLOR = '#ff8f80';
+const POINT_COLOR = '#ffffff';
+/** The bow of the player's boat (it differs from the view when the camera is turned round it). */
+const BOW_COLOR = '#7fd4ff';
+
+/** The eight compass points by geographic bearing (0 = north, clockwise); the international letters. */
+export const COMPASS_POINTS: readonly { label: string; bearing: number }[] = [
+  { label: 'N', bearing: 0 },
+  { label: 'NE', bearing: 45 },
+  { label: 'E', bearing: 90 },
+  { label: 'SE', bearing: 135 },
+  { label: 'S', bearing: 180 },
+  { label: 'SW', bearing: 225 },
+  { label: 'W', bearing: 270 },
+  { label: 'NW', bearing: 315 },
+];
+
+/**
+ * Simulation heading (deg) of a geographic bearing: headings run from east
+ * (0, +x) through south (90, +y, down the 2D map; see windFromName), so north
+ * is 270, i.e. -90.
+ */
+export function bearingToHeading(bearing: number): number {
+  return bearing - 90;
+}
+
+/** Signed angle (deg, -180..180) from the strip's centre heading to `headingDeg`. */
+export function stripOffset(headingDeg: number, centreDeg: number): number {
+  return ((((headingDeg - centreDeg + 180) % 360) + 360) % 360) - 180;
+}
+
+/** Heading (deg, simulation convention) the camera looks along, from its world direction (scene x, z = world x, y). */
+export function viewHeadingDeg(dirX: number, dirZ: number): number {
+  return dirX === 0 && dirZ === 0 ? 0 : Math.atan2(dirZ, dirX) * RAD2DEG;
+}
 
 /** The `n` harbours nearest to (x, y) that lie beyond COMPASS_HARBOUR_MIN, nearest first. */
 export function compassHarbours<T extends { x: number; y: number }>(ports: readonly T[], x: number, y: number, n = COMPASS_HARBOURS): T[] {
@@ -48,16 +86,20 @@ export function compassFade(distance: number): { alpha: number; size: number } {
 export interface CompassViewer {
   x: number;
   y: number;
+  /** Heading at the strip's centre: where the camera looks (deg, simulation convention). */
   headingDeg: number;
+  /** The boat's heading, marked on the strip (none = not marked). */
+  bowDeg?: number;
 }
 
 /**
- * Top compass strip: a 2D overlay canvas marking bearings to other boats (red
- * dots), health buoys (orange with a white cross, as on the water), the
+ * Top compass strip: a 2D overlay canvas centred on where the camera looks,
+ * with the compass points (N, NE, E, ... W, NW) turning past as the view
+ * turns, the boat's bow (a small blue mark), and the bearings to other boats
+ * (red dots), health buoys (orange with a white cross, as on the water), the
  * player marks (yellow / violet diamonds with their numeral) and, on mega /
- * giga lakes, the nearest harbours (light diamonds), relative to the player's
- * heading (dead ahead = centre). Far boats, buoys and harbours fade.
- * Plain 2D canvas, no three.js — it just sits over the WebGL canvas.
+ * giga lakes, the nearest harbours (light diamonds). Far boats, buoys and
+ * harbours fade. Plain 2D canvas, no three.js — it just sits over the WebGL canvas.
  */
 export class CompassOverlay {
   private readonly canvas: HTMLCanvasElement;
@@ -117,16 +159,46 @@ export class CompassOverlay {
     const usable = W / 2 - 22;
     const midY = BAR_Y + BAR_H / 2;
 
-    // Faint tick marks every 45°.
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    const headingX = (headingDeg: number): number => cxBar + (stripOffset(headingDeg, viewer.headingDeg) / half) * usable;
+
+    // Faint ticks every 15° of bearing between the compass points.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1;
-    for (let d = -180; d <= 180; d += 45) {
-      const x = cxBar + (d / half) * usable;
-      const big = d === 0;
+    for (let b = 15; b < 360; b += 15) {
+      if (b % 45 === 0) {
+        continue;
+      }
+      const x = headingX(bearingToHeading(b));
       ctx.beginPath();
-      ctx.moveTo(x, BAR_Y + (big ? 3 : 6));
-      ctx.lineTo(x, BAR_Y + BAR_H - (big ? 3 : 6));
+      ctx.moveTo(x, BAR_Y + 4);
+      ctx.lineTo(x, BAR_Y + 8);
+      ctx.moveTo(x, BAR_Y + BAR_H - 8);
+      ctx.lineTo(x, BAR_Y + BAR_H - 4);
       ctx.stroke();
+    }
+    // The compass points, dimmer toward the ends of the strip (behind the camera).
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const point of COMPASS_POINTS) {
+      const rel = stripOffset(bearingToHeading(point.bearing), viewer.headingDeg);
+      const cardinal = point.label.length === 1;
+      ctx.globalAlpha = (cardinal ? 0.95 : 0.6) * (1 - 0.45 * (rel / half) * (rel / half));
+      ctx.font = cardinal ? CARDINAL_FONT : INTERCARDINAL_FONT;
+      ctx.fillStyle = point.bearing === 0 ? NORTH_COLOR : POINT_COLOR;
+      ctx.fillText(point.label, cxBar + (rel / half) * usable, midY + 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // The bow: a small mark on the bar's lower edge (at the centre unless the camera is turned).
+    if (viewer.bowDeg !== undefined && Number.isFinite(viewer.bowDeg)) {
+      const x = headingX(viewer.bowDeg);
+      ctx.beginPath();
+      ctx.moveTo(x, BAR_Y + BAR_H - 5);
+      ctx.lineTo(x + 4.5, BAR_Y + BAR_H + 1);
+      ctx.lineTo(x - 4.5, BAR_Y + BAR_H + 1);
+      ctx.closePath();
+      ctx.fillStyle = BOW_COLOR;
+      ctx.fill();
     }
 
     // Strip position of a world point, or null right on top of the viewer.
@@ -136,9 +208,7 @@ export class CompassOverlay {
       if (dx === 0 && dy === 0) {
         return null;
       }
-      let rel = Math.atan2(dy, dx) * RAD2DEG - viewer.headingDeg;
-      rel = ((((rel + 180) % 360) + 360) % 360) - 180;
-      return cxBar + (rel / half) * usable;
+      return headingX(Math.atan2(dy, dx) * RAD2DEG);
     };
 
     // The player's own marks stay fully visible at any distance.

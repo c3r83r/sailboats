@@ -8,8 +8,17 @@ const FAR = 400;
 const ORBIT_SPEED = 1.8; // rad/s while an orbit key is held
 const PITCH_SPEED = 1.1; // rad/s while up/down is held
 const DEFAULT_ELEVATION = 0.42; // rad above the boat (low enough to see the sky)
+/** The lowest orbit: just above the water astern. */
 const MIN_ELEVATION = 0.12;
 const MAX_ELEVATION = 1.4;
+/**
+ * Tilting on below the lowest orbit raises the view instead (rad, on top of
+ * the low orbit's own slight upward look), up to MAX_VIEW_PITCH above the
+ * horizon: with the 52° field of view the zenith is then well inside the
+ * frame, and the view never turns exactly vertical (lookAt would spin).
+ */
+const MAX_LOOK_UP = 1.25;
+const MAX_VIEW_PITCH = 1.38;
 const DEFAULT_RADIUS = 5.83;
 const MIN_RADIUS = 2.6;
 const MAX_RADIUS = 24;
@@ -47,7 +56,10 @@ export class ChaseCamera {
   /** -1 / 0 / +1 while a pitch key is held. */
   pitchDir = 0;
   private orbit = 0; // azimuth offset (rad) added to the astern view
+  /** Tilt (rad): the orbit's elevation, below MIN_ELEVATION also how far the view looks up. */
   private elevation = DEFAULT_ELEVATION;
+  /** Eased upward look (rad) while tilted below the lowest orbit. */
+  private lookUp = 0;
   private radius = DEFAULT_RADIUS;
   /** Per-vessel framing (radius factor, look height), eased toward the target. */
   private framing = 1;
@@ -64,6 +76,7 @@ export class ChaseCamera {
   private readonly look = new THREE.Vector3();
   private readonly desired = new THREE.Vector3();
   private readonly lookTarget = new THREE.Vector3();
+  private readonly lookPoint = new THREE.Vector3();
 
   constructor() {
     this.camera.position.set(0, 24, 20);
@@ -106,14 +119,15 @@ export class ChaseCamera {
   /**
    * Mouse drag (left button): orbits round the boat by `dOrbit` and tilts by
    * `dElevation` (rad), at once - as the arrow keys do, so dragging right
-   * swings it like the right arrow, dragging down raises it.
+   * swings it like the right arrow, dragging down raises it. Dragging up past
+   * the lowest orbit looks up into the sky, up to near the zenith.
    */
   drag(dOrbit: number, dElevation: number): void {
     if (Number.isFinite(dOrbit)) {
       this.orbit += dOrbit;
     }
     if (Number.isFinite(dElevation)) {
-      this.elevation = clamp(this.elevation + dElevation, MIN_ELEVATION, MAX_ELEVATION);
+      this.elevation = clampTilt(this.elevation + dElevation);
     }
   }
 
@@ -148,8 +162,10 @@ export class ChaseCamera {
     groundAt?: (x: number, z: number) => number | null,
     crest = 0,
   ): void {
-    this.elevation = clamp(this.elevation + this.pitchDir * PITCH_SPEED * dt, MIN_ELEVATION, MAX_ELEVATION);
+    this.elevation = clampTilt(this.elevation + this.pitchDir * PITCH_SPEED * dt);
     this.orbit += this.orbitDir * ORBIT_SPEED * dt;
+    const lookUp = Math.max(0, MIN_ELEVATION - this.elevation);
+    this.lookUp += (lookUp - this.lookUp) * (this.ready ? smoothingFactor(LOOK_RATE, dt) : 1);
     const fk = this.ready ? smoothingFactor(FRAMING_RATE, dt) : 1;
     this.framing += (this.framingTarget - this.framing) * fk;
     this.lookHeight += (this.lookHeightTarget - this.lookHeight) * fk;
@@ -159,7 +175,7 @@ export class ChaseCamera {
     const sHorizNow = Math.hypot(this.subject.x - boatX, this.subject.z - boatZ);
     const high = sw * clamp((Math.atan2(this.subject.y - boatY, sHorizNow) - 0.7) / 0.8, 0, 1);
     const radius = this.radius * this.framing * (1 + SUBJECT_BACKOFF * sw + SUBJECT_HIGH_BACKOFF * high);
-    const elevation = Math.max(MIN_ELEVATION, this.elevation - SUBJECT_DIP * sw);
+    const elevation = Math.max(MIN_ELEVATION, Math.max(MIN_ELEVATION, this.elevation) - SUBJECT_DIP * sw);
     const camDist = radius * Math.cos(elevation);
     const camHeight = radius * Math.sin(elevation);
     const fov = FOV + SUBJECT_FOV * sw;
@@ -206,8 +222,33 @@ export class ChaseCamera {
       this.camera.position.lerp(this.desired, smoothingFactor(POSITION_RATE, dt));
       this.look.lerp(this.lookTarget, smoothingFactor(LOOK_RATE, dt));
     }
-    this.camera.lookAt(this.look);
+    this.camera.lookAt(raiseLook(this.camera.position, this.look, this.lookUp, MAX_VIEW_PITCH, this.lookPoint));
   }
+}
+
+/** The tilt range: the orbit from the lowest elevation to nearly overhead, plus the look up below it. */
+function clampTilt(elevation: number): number {
+  return clamp(elevation, MIN_ELEVATION - MAX_LOOK_UP, MAX_ELEVATION);
+}
+
+/**
+ * The point to look at from `eye` so that the view is `lookUp` rad steeper
+ * than toward `look` (as far as `look`, never past `maxPitch` above the
+ * horizon, never lower than toward `look`); `look` itself when not looking up.
+ */
+export function raiseLook(eye: THREE.Vector3, look: THREE.Vector3, lookUp: number, maxPitch: number, out: THREE.Vector3): THREE.Vector3 {
+  const dx = look.x - eye.x;
+  const dy = look.y - eye.y;
+  const dz = look.z - eye.z;
+  const horiz = Math.hypot(dx, dz);
+  if (!(lookUp > 0) || horiz < 1e-6) {
+    return out.copy(look);
+  }
+  const base = Math.atan2(dy, horiz);
+  const pitch = Math.max(base, Math.min(maxPitch, base + lookUp));
+  const dist = Math.hypot(horiz, dy);
+  const k = (Math.cos(pitch) * dist) / horiz;
+  return out.set(eye.x + dx * k, eye.y + Math.sin(pitch) * dist, eye.z + dz * k);
 }
 
 /** Boats further than this from the player can't be seen through the fog. */
