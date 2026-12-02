@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnDestroy, Output } from '@angular/core';
-import { foresailOf } from '../../helm/foresails';
-import { FireSide, HelmControlState } from '../../../../store/simulation/simulation.models';
+import { HEADSAIL_KEYS, foresailOf } from '../../helm/foresails';
+import { FireSide, ForesailKind, HelmControlState } from '../../../../store/simulation/simulation.models';
 import {
   BoardDeckInfo,
   BoardKind,
@@ -289,16 +289,20 @@ const WIN_LABEL_R = 93;
 
         <article class="card sail" *ngIf="hasJib && !motor">
           <div class="top">
-            <span class="ct">{{ foresailName }}<span class="wing" *ngIf="controls.winged"> · na motyla</span></span>
+            <span class="ct">Fok<span class="wing" *ngIf="controls.winged"> · na motyla</span></span>
+            <span class="badge" [ngClass]="'st-' + jibState">{{ stateText(jibState) }}</span>
+          </div>
+          <div class="extra" *ngIf="foresails.length">
             <button
               type="button"
-              class="sail-change"
-              *ngIf="foresails"
-              (click)="changeForesail.emit()"
-              title="Zmień żagiel przedni (Z): fok, genua, code zero, gennaker, spinaker">
-              Z ↻
+              *ngFor="let k of foresails"
+              class="sail-key"
+              [class.on]="extraOn(k)"
+              (click)="toggleHeadsail.emit(k)"
+              [title]="'F+' + keyOf(k) + ': ' + sailName(k) + ' obok foka (ponownie: zrzuć)'">
+              {{ keyOf(k) }} {{ sailName(k) }}
             </button>
-            <span class="badge" [ngClass]="'st-' + jibState">{{ stateText(jibState) }}</span>
+            <span class="extra-state" *ngIf="extraLabel">{{ extraLabel }}</span>
           </div>
           <div class="ms">
             <ng-container
@@ -466,8 +470,11 @@ const WIN_LABEL_R = 93;
     .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; }
     .ct { font-size: 0.74rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #cfe9ff; }
     .ct .wing { color: #ffd166; text-transform: none; letter-spacing: 0; }
-    .sail-change { margin-left: auto; margin-right: 6px; padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(207, 233, 255, 0.35); background: rgba(255, 255, 255, 0.08); color: #cfe9ff; font-size: 0.66rem; font-weight: 800; cursor: pointer; }
-    .sail-change:hover { background: rgba(255, 255, 255, 0.18); }
+    .extra { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 0 4px; }
+    .sail-key { padding: 1px 6px; border-radius: 6px; border: 1px solid rgba(207, 233, 255, 0.3); background: rgba(255, 255, 255, 0.06); color: #cfe9ff; font-size: 0.62rem; font-weight: 700; cursor: pointer; }
+    .sail-key:hover { background: rgba(255, 255, 255, 0.16); }
+    .sail-key.on { background: rgba(255, 209, 102, 0.28); border-color: #ffd166; color: #fff3cf; }
+    .extra-state { font-size: 0.62rem; color: #ffd166; }
     .ct small { font-size: 0.68rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: #b5cbdc; }
     .meta { font-size: 0.76rem; font-weight: 700; color: #dbeaf5; }
     .meta.air { color: #9dffd0; font-weight: 800; }
@@ -616,10 +623,12 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() vesselName = '';
   @Input() vesselHint = '';
   @Input() hasJib = true;
-  /** The boat carries more headsails than the jib (genoa, code zero, gennaker, spinnaker). */
-  @Input() foresails = false;
-  /** Z / the deck button: the next headsail goes up. */
-  @Output() changeForesail = new EventEmitter<void>();
+  /** The big headsails the boat carries besides the jib (F+1..4). */
+  @Input() foresails: readonly ForesailKind[] = [];
+  /** The big headsail's state ('down' when none is set). */
+  @Input() extraState: SailStateLabel = 'down';
+  /** A deck button: set that big headsail beside the jib, or take it down. */
+  @Output() toggleHeadsail = new EventEmitter<ForesailKind>();
   @Input() armed = true;
   @Input() mainLabel = 'Grot';
   @Input() mainSheetLabel = 'Talia';
@@ -998,11 +1007,33 @@ export class ControlPanelComponent implements OnDestroy {
     return Math.abs(this.jibThrust);
   }
 
-  /** The headsail set and, while it is being changed, the one going up. */
-  get foresailName(): string {
-    const jib = this.controls.jib;
-    const set = foresailOf(jib.kind).name;
-    return jib.next && jib.next !== jib.kind ? `${set} → ${foresailOf(jib.next).name}` : set;
+  sailName(kind: ForesailKind): string {
+    return foresailOf(kind).name;
+  }
+
+  keyOf(kind: ForesailKind): string {
+    return Object.entries(HEADSAIL_KEYS).find(([, k]) => k === kind)?.[0] ?? '';
+  }
+
+  /** The sail is set, or going up. */
+  extraOn(kind: ForesailKind): boolean {
+    const e = this.controls.extra;
+    return !!e && ((e.kind === kind && e.next !== null && (e.next === undefined || e.next === kind)) || e.next === kind);
+  }
+
+  /** The big headsail's line on the deck: what is set, how far up, how it draws. */
+  get extraLabel(): string {
+    const e = this.controls.extra;
+    if (!e || (!e.kind && !e.next)) {
+      return '';
+    }
+    if (e.next === null) {
+      return `${foresailOf(e.kind).name}: w dół`;
+    }
+    if (e.next && e.next !== e.kind) {
+      return `${e.kind ? foresailOf(e.kind).name + ' w dół, ' : ''}${foresailOf(e.next).name} w górę`;
+    }
+    return `${foresailOf(e.kind).name} ${this.pct(e.deploy)} · ${this.stateText(this.extraState)}`;
   }
 
   get jibSideLabel(): string {

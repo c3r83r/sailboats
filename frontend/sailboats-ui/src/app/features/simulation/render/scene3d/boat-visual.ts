@@ -61,8 +61,12 @@ export interface RigParams {
   jibLuff: boolean;
   /** Side the jib is sheeted to (+1 / -1). */
   jibSide: number;
-  /** The headsail set: the working jib, a genoa, a code zero, a gennaker or a spinnaker. */
-  foresail: ForesailKind;
+  /** The big headsail set beside the jib (genoa, code zero, gennaker, spinnaker), null = none. */
+  extraKind: ForesailKind | null;
+  /** How far it is hoisted (0..1), its sheet (0 eased .. 1 hard in) and whether it flogs. */
+  extraDeploy: number;
+  extraSheet: number;
+  extraLuff: boolean;
   /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
   lee: number;
   gust: number;
@@ -136,7 +140,10 @@ export function createRigParams(): RigParams {
     mainLuff: true,
     jibLuff: true,
     jibSide: 1,
-    foresail: 'jib',
+    extraKind: null,
+    extraDeploy: 0,
+    extraSheet: 0,
+    extraLuff: false,
     lee: 1,
     gust: 0,
     camberScale: 1,

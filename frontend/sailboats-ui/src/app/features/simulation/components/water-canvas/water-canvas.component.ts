@@ -85,7 +85,6 @@ import {
   windGust,
 } from '../../render/sim-render-utils';
 import { BUTTERFLY_BETA } from '../../helm/helm-model';
-import { foresailOf } from '../../helm/foresails';
 import { RAD2DEG, clamp, deg2rad, hashId, hueFromId, smoothingFactor, windVector } from '../../shared/sim-math';
 
 type LakeRect = { x: number; y: number; width: number; height: number; radius: number };
@@ -119,6 +118,9 @@ interface BoatDrawSpec {
   speed: number;
   main: SailControl;
   jib: SailControl;
+  /** The big headsail beside the jib (kind = which one), null = none. */
+  extra?: SailControl | null;
+  extraState?: SailVisualState;
   /** Wing on wing: the jib poled out opposite the main. */
   winged?: boolean;
   rudder: number;
@@ -276,6 +278,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() controls: HelmControlState | null = null;
   @Input() mainState: SailVisualState = 'down';
   @Input() jibState: SailVisualState = 'down';
+  /** Our big headsail's state ('down' when none is set). */
+  @Input() extraState: SailVisualState = 'down';
   /** Local player heel estimate (-1..1), used only until the server sends one. */
   @Input() heel = 0;
   @Input() worldWidth = 28;
@@ -1182,7 +1186,16 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       windDirection: windDir,
       speed: boat.speed,
       main: helm ? helm.main : remote!.control,
-      jib: helm ? helm.jib : boat.foresail ? { ...remote!.control, kind: boat.foresail } : remote!.control,
+      jib: helm ? helm.jib : remote!.control,
+      // The big headsail beside the jib: ours from the helm, the others' from the server (set = full).
+      extra: helm
+        ? helm.extra?.kind && helm.extra.deploy > 0.02
+          ? helm.extra
+          : null
+        : boat.foresail
+          ? { deploy: 1, sheet: remote!.control.sheet, side: 0, kind: boat.foresail }
+          : null,
+      extraState: helm ? this.extraState : remote!.state,
       winged: helm ? !!helm.winged : !!boat.winged,
       rudder: helm ? helm.rudder : boat.rudder,
       isPlayer,
@@ -1317,8 +1330,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     // server tells everyone who sails winged.
     const runZone = Math.cos(windAngleLocal) > Math.cos(BUTTERFLY_ARC);
     const jibDeployed = renderJib.deploy >= 0.05;
-    const poled = foresailOf(renderJib.kind).poled;
-    const butterfly = !sailsDown && jibDeployed && runZone && poled && !!spec.winged;
+    const butterfly = !sailsDown && jibDeployed && runZone && !!spec.winged;
 
     let jibToDraw = renderJib;
     let jibStateToDraw = renderJibState;
@@ -1328,15 +1340,13 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       jibToDraw.deploy = renderJib.deploy;
       jibToDraw.sheet = 0.22;
       jibToDraw.side = -leewardSign;
-      jibToDraw.kind = renderJib.kind;
       jibStateToDraw = 'trim';
-    } else if (!sailsDown && jibDeployed && runZone && poled) {
+    } else if (!sailsDown && jibDeployed && runZone) {
       // Blanketed by the main on a run: luff on the leeward side, don't furl.
       jibToDraw = this.jibScratch;
       jibToDraw.deploy = renderJib.deploy;
       jibToDraw.sheet = renderJib.sheet;
       jibToDraw.side = leewardSign;
-      jibToDraw.kind = renderJib.kind;
       jibStateToDraw = 'luff';
     }
 
@@ -1355,6 +1365,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     f.jib = jibToDraw;
     f.mainState = renderMainState;
     f.jibState = jibStateToDraw;
+    f.extra = sailsDown ? null : (spec.extra ?? null);
+    f.extraState = spec.extraState ?? 'trim';
     f.butterfly = butterfly;
     f.sailsDown = sailsDown;
     f.sunk = spec.sunk;
