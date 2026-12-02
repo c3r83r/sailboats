@@ -85,6 +85,7 @@ public enum Foresail {
             case SCHOONER -> EnumSet.of(JIB, GENOA, CODE_ZERO, SPINNAKER);
             case LUXCAT -> EnumSet.of(JIB, GENOA, CODE_ZERO, GENNAKER);
             case TRIMARAN -> EnumSet.of(JIB, CODE_ZERO, GENNAKER);
+            case FOILTRI -> EnumSet.of(JIB, CODE_ZERO, GENNAKER);
             default -> EnumSet.of(JIB);
         };
     }

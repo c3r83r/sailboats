@@ -60,9 +60,25 @@ export interface VesselSpec {
   surf?: 'board' | 'foil';
   /** Aircraft: wingspan / rotor diameter / envelope diameter (world units). */
   span?: number;
+  /** Foiling craft (server: Foils): it rises on a hydrofoil and flies over the water. */
+  foil?: FoilSpec;
 }
 
 export type AircraftKind = 'helicopter' | 'floatplane' | 'paraglider' | 'paramotor' | 'balloon';
+
+/** A craft's hydrofoil, as the server's Foils has it. */
+export interface FoilSpec {
+  /** Speed (world units/s, x4 = HUD knots) from which the foil lifts it clear, and below which it lands again. */
+  takeoff: number;
+  touchdown: number;
+  /** Height (m) of the board / hull above the water flying level, and where the foil breaks the surface. */
+  rideHeightM: number;
+  breachM: number;
+  /** Waves lower than this (m) pass under it while it flies. */
+  clearanceM: number;
+  /** Pumped onto the foil (Space): the windfoil and the wingfoil. */
+  pumps?: boolean;
+}
 
 export const VESSELS: Record<VesselClass, VesselSpec> = {
   sloop: {
@@ -497,11 +513,154 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
     surf: 'foil',
   },
+  // ---- foiling craft: they rise on a hydrofoil (summer) ----
+  windfoil: {
+    id: 'windfoil',
+    noGoDeg: 36,
+    capsizeDeg: 50,
+    name: 'Windsurfing z foilem',
+    short: 'Windfoil',
+    description:
+      'Deska windsurfingowa na foilu: pod deską maszt z kadłubkiem i skrzydłami. Od ok. 4,5 kn prędkości foil wynosi deskę nad wodę i leci ona nad mniejszymi falami — dużo szybciej niż zwykły windsurfing, i to już przy słabym wietrze. Spacja: pompowanie na start. Za ostry skręt w locie albo dziób za długo w górze (E) i foil wypada z wody. Bez uzbrojenia.',
+    length: 0.6,
+    beam: 0.18,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'w górę od ok. 8 kn wiatru, do 24 kn',
+    stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
+    foil: { takeoff: 1.1, touchdown: 0.8, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true },
+  },
+  kitefoil: {
+    id: 'kitefoil',
+    noGoDeg: 30,
+    capsizeDeg: 55,
+    name: 'Kitesurfing z foilem',
+    short: 'Kitefoil',
+    description:
+      'Latawiec i mała deska na długim foilu. Latawiec poleci już od ok. 8 kn wiatru, a od ok. 4 kn prędkości deska unosi się nad wodę: cicho, gładko i bardzo szybko, najostrzej na wiatr ze wszystkich desek. Pętla latawcem albo podmuch potrafią wynieść za wysoko — foil wyskakuje z wody i lądujesz w niej. Bez uzbrojenia.',
+    length: 0.55,
+    beam: 0.16,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 8,
+    planingKnots: 0,
+    meta: 'do 26 kn',
+    stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
+    foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.7, breachM: 1.05, clearanceM: 0.7 },
+  },
+  wingfoil: {
+    id: 'wingfoil',
+    noGoDeg: 40,
+    capsizeDeg: 55,
+    name: 'Wingfoil',
+    short: 'Wing',
+    description:
+      'Deska na foilu i trzymane w rękach pompowane skrzydło (3–7 m², dobierane do wiatru: im słabiej wieje, tym większe) — bez masztu i bez linek. W/S przyciągasz / luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu. Na start trzeba pompować: krótko, kilka razy Spacja. W górze leci nad falami i trzyma się foila nawet w słabnącym wietrze. Bez uzbrojenia.',
+    length: 0.6,
+    beam: 0.18,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'skrzydło 3–7 m², w górę od ok. 8 kn wiatru z pompowaniem',
+    stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
+    foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true },
+  },
+  moth: {
+    id: 'moth',
+    noGoDeg: 34,
+    capsizeDeg: 40,
+    name: 'Moth',
+    short: 'Moth',
+    description:
+      'Wąska, jednoosobowa łódka na foilach (International Moth): kadłub szeroki na dłoń, „skrzydła” do wychylania się, grot i mały fok. Od ok. 5 kn prędkości wynurza się metr nad wodę i leci dwa, trzy razy szybciej niż Omega. Wysokość trzyma sama (różdżka na dziobie), ale silny podmuch albo ostry skręt w locie kończą się kąpielą. Bez silnika i bez dział.',
+    length: 0.68,
+    beam: 0.45,
+    masts: 1,
+    hasJib: true,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 30 kn',
+    stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
+    foil: { takeoff: 1.2, touchdown: 0.85, rideHeightM: 1.0, breachM: 1.5, clearanceM: 1.0 },
+  },
+  foilcat: {
+    id: 'foilcat',
+    noGoDeg: 33,
+    capsizeDeg: 28,
+    hulls: 2,
+    // Server Multihulls: flat 3 deg + 0.5.
+    flyHeelDeg: 3.5,
+    heelWarnDeg: 18,
+    name: 'Katamaran z foilem',
+    short: 'Foil-kat',
+    description:
+      'Regatowy katamaran na foilach (jak Nacra 17 czy F50): pod kadłubami zakrzywione miecze-skrzydła i stery w kształcie litery T. Od ok. 10 kn prędkości oba kadłuby wychodzą z wody i katamaran leci ponad metr nad falą — dwa razy szybciej niż zwykły. W locie skręcaj łagodnie; za wysoko foil wyskakuje z wody i katamaran koziołkuje. Bez silnika i bez dział.',
+    length: 1.05,
+    beam: 0.5,
+    masts: 1,
+    hasJib: true,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 36 kn',
+    stats: { speed: 5, agility: 3, toughness: 1, firepower: 0 },
+    foil: { takeoff: 2.4, touchdown: 1.7, rideHeightM: 1.2, breachM: 1.8, clearanceM: 1.2 },
+  },
+  foiltri: {
+    id: 'foiltri',
+    noGoDeg: 36,
+    capsizeDeg: 16,
+    hulls: 3,
+    flyHeelDeg: 2.5,
+    heelWarnDeg: 11,
+    name: 'Trimaran z foilem',
+    short: 'Foil-trimaran',
+    description:
+      'Ultim na foilach: 32-metrowy trimaran oceaniczny, który od ok. 14 kn prędkości wstaje na foilach pływaków i steru i leci 2,5 m nad wodą, ponad falami. Najszybsza jednostka pod żaglami, ponad 50 kn, ale długo się rozpędza i skręca szerokim łukiem; za ostry skręt w locie i foil wypada z wody. Silnik stacjonarny do manewrów w porcie. Bez dział.',
+    length: 6.4,
+    beam: 4.6,
+    masts: 1,
+    hasJib: true,
+    engine: true,
+    inboard: true,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 56 kn',
+    stats: { speed: 5, agility: 1, toughness: 4, firepower: 0 },
+    foil: { takeoff: 3.5, touchdown: 2.6, rideHeightM: 2.5, breachM: 3.6, clearanceM: 2.5 },
+  },
 };
 
 /** Surfers (surfboard, foil board): they paddle onto waves instead of sailing. */
 export function isSurfer(spec: VesselSpec | undefined | null): boolean {
   return !!spec?.surf;
+}
+
+/** Foiling craft (server: Foils): they rise on a hydrofoil above their take-off speed. */
+export function isFoil(spec: VesselSpec | undefined | null): boolean {
+  return !!spec?.foil;
+}
+
+/** Share of the weight the foil carries at `speed` (units/s): 1 at the take-off speed, 0 without a foil. */
+export function foilLift(spec: VesselSpec, speed: number | undefined | null): number {
+  if (!spec.foil || !Number.isFinite(speed)) {
+    return 0;
+  }
+  const u = Math.max(0, speed as number) / spec.foil.takeoff;
+  return u * u;
 }
 
 /** Aircraft (helicopter, floatplane, paragliders, balloon): they fly instead of floating. */
@@ -524,6 +683,13 @@ export const VESSEL_ORDER: VesselClass[] = [
   'paraglider',
   'paramotor',
   'balloon',
+  // Foiling craft: a group of their own in the picker too.
+  'windfoil',
+  'kitefoil',
+  'wingfoil',
+  'moth',
+  'foilcat',
+  'foiltri',
   'catamaran',
   'luxcat',
   'trimaran',
@@ -567,6 +733,12 @@ const ON_ICE: Partial<Record<VesselClass, VesselClass>> = {
   kite: 'ice_kite',
   surfing: 'ice_windsurf',
   foilsurfing: 'ice_kite',
+  // The foils are summer craft: on the ice their sailors take the nearest sibling.
+  windfoil: 'ice_windsurf',
+  wingfoil: 'ice_windsurf',
+  kitefoil: 'ice_kite',
+  moth: 'iceboat_dn',
+  foiltri: 'iceboat_classic',
 };
 const ON_WATER: Partial<Record<VesselClass, VesselClass>> = {
   iceboat_dn: 'omega',

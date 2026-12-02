@@ -169,6 +169,29 @@
             </button>
           }
         </div>
+        @if (foilOptions.length) {
+          <h3 class="vessel-group">Na foilu &middot; wynurzają się i lecą nad wodą: szybsze i pływają przy słabszym wietrze</h3>
+          <div class="vessel-grid">
+            @for (v of foilOptions; track v.id) {
+              <button type="button" class="foil-option" [class.current]="v.id === playerVessel"
+                [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+                <span class="vo-name">{{ v.name }}</span>
+                <span class="vo-desc">{{ v.description }}</span>
+                <span class="vo-stats">
+                  <span>Prędkość <i *ngFor="let d of statDots(v.stats.speed)" [class.on]="d"></i></span>
+                  <span>Zwrotność <i *ngFor="let d of statDots(v.stats.agility)" [class.on]="d"></i></span>
+                  <span>Wytrzymałość <i *ngFor="let d of statDots(v.stats.toughness)" [class.on]="d"></i></span>
+                </span>
+                <span class="vo-meta">
+                  bez dział
+                  @if (v.minWindKnots) { · latawiec od {{ v.minWindKnots }} kn wiatru }
+                  @if (v.foil) { · na foil od ok. {{ v.foil.takeoff * 4 | number: '1.0-1' }} kn prędkości, {{ v.foil.rideHeightM | number: '1.0-1' }} m nad wodą }
+                  @if (v.meta) { · {{ v.meta }} }
+                </span>
+              </button>
+            }
+          </div>
+        }
         @if (aircraftOptions.length) {
           <h3 class="vessel-group">W powietrzu &middot; startują z własnych lądowisk, mają pływaki</h3>
           <div class="vessel-grid">
@@ -278,6 +301,9 @@
     <span><b>,</b> mniejszy / <b>.</b> większy żagiel (tylko na postoju; od 7,8 m² kamberowy: mocny, ale ciężki w halsie i na starcie)</span>
     @if (winter) {
       <span><b>G</b> postaw / połóż pędnik &middot; na lodzie nie ma fali do wybicia</span>
+    } @else if (vessel.foil) {
+      <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> pompowanie (krótko, kilka razy) na start</span>
+      <span>na foilu: <b>Q</b> dziób w dół, <b>E</b> w górę (za wysoko = foil wyskakuje) &middot; skręcaj łagodnie &middot; w podmuchu luzuj (S)</span>
     } @else {
       <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
     }
@@ -293,7 +319,17 @@
     <span><b>,</b> mniejszy / <b>.</b> większy latawiec (tylko na postoju; poniżej ~13 kn komorowy)</span>
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie{{ winter ? ' (lód jest twardy!)' : '' }}</span>
     <span>latawiec położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+    <span *ngIf="vessel.foil">na foilu deska leci nad wodą: skręcaj łagodnie; pętla albo podmuch wynosi za wysoko &mdash; odpuść bar (S)</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
+  </div>
+  <div class="kbd-help" *ngIf="boardKind === 'wing'">
+    <span><b>A</b>/<b>D</b> pochyl deskę (skręt; na foilu łagodnie)</span>
+    <span><b>W</b>/<b>S</b> skrzydło: przyciągnij / luzuj &middot; <b>X</b> puść skrzydło</span>
+    <span><b>Q</b>/<b>E</b> skrzydło do przodu (odpadanie, dziób w dół) / do tyłu (ostrzenie, dziób w górę)</span>
+    <span><b>Spacja</b> pompowanie (krótko, kilka razy) &middot; <b>G</b> podnieś / połóż skrzydło</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <span><b>T</b> auto-szot &middot; skrzydło położone na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <div class="kbd-help" *ngIf="vessel.id === 'motoryacht'">
@@ -365,7 +401,8 @@
     <span *ngIf="hasForesails">Duży żagiel obok foka: <b>{{ headsailKeys }}</b> (ta sama kombinacja zrzuca; trymują go E/Q albo auto-trym)</span>
     <span *ngIf="vessel.engine && !vessel.inboard"><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz naprzód / wstecz</span>
     <span *ngIf="vessel.inboard"><b>P</b> silniki start / stop &middot; <b>R</b>/<b>V</b> manetka naprzód / wstecz</span>
-    <span *ngIf="vessel.hulls">w bryzie unosi nawietrzny {{ vessel.hulls === 3 ? 'pływak' : 'kadłub' }} &mdash; przeciążony się wywraca: luzuj szoty</span>
+    <span *ngIf="vessel.hulls && !vessel.foil">w bryzie unosi nawietrzny {{ vessel.hulls === 3 ? 'pływak' : 'kadłub' }} &mdash; przeciążony się wywraca: luzuj szoty</span>
+    <span *ngIf="vessel.foil">foil: od ok. {{ vessel.foil.takeoff * 4 | number: '1.0-1' }} kn prędkości wynurza się i leci {{ vessel.foil.rideHeightM | number: '1.0-1' }} m nad wodą &mdash; w locie skręcaj łagodnie, w podmuchu luzuj grota (S)</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   </ng-container>
@@ -581,6 +618,7 @@
       [windStrength]="deckWindKnots"
       [heel]="playerHeelDeg"
       [board]="boardKind"
+      [foil]="foilInfo"
       [boardInfo]="boardInfo"
       [engine]="vessel.engine"
       [capsizeDeg]="vessel.capsizeDeg ?? null"

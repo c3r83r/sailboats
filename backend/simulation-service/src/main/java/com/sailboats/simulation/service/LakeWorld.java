@@ -209,6 +209,8 @@ public class LakeWorld {
     // motion), up to this far, following the board's speed with this lag (s).
     private static final double APPARENT_WINDOW_MAX = 70;
     private static final double APPARENT_LAG = 1.0;
+    // Foiling boats fly only while their sails draw at least this much (or the engine drives them).
+    private static final double FOIL_MIN_TRIM = 0.1;
     // Windsurf: the rider counters the rig up to this load (wind x sheet), leaning this much.
     private static final double RIDER_HOLD = 2.6;
     private static final double RIDER_LEAN_DEG = 14;
@@ -829,6 +831,9 @@ public class LakeWorld {
         applyLightning(now);
         double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight());
         for (BoatState boat : boats.values()) {
+            if (boat.isSunk() || boat.isCapsized() || boat.isAnchored()) {
+                Foils.drop(boat); // nothing flies sunk, capsized or at anchor
+            }
             if (boat.isSunk()) {
                 boat.setSpeed(0);
                 boat.setReversing(false);
@@ -925,6 +930,8 @@ public class LakeWorld {
             // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
             double into = Math.max(0, Math.cos(Math.toRadians(beta)));
             double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight()) * (0.3 + 1.7 * into);
+            // Flying on a foil, the smaller waves pass underneath.
+            courseDrag = 1.0 - (1.0 - courseDrag) * Foils.waveShare(boat, waveHeight());
             // A big headsail's extra drive counts only on the courses where it can draw:
             // its window is in the apparent wind, which the helm trims it to.
             double drive = Math.min(boat.getSailTrim(), boat.getForesail().trimCap(apparentBeta(windUnits, localDir, boat)));
@@ -945,6 +952,8 @@ public class LakeWorld {
             }
             // A multihull is fastest with its windward hull just clear of the water.
             targetSpeed *= Multihulls.driveFactor(vessel, boat.getHeel());
+            // A foil: little drag once flying, its own drag before (service/Foils).
+            targetSpeed *= Foils.drive(boat, boat.getSpeed());
             // Outboard: a small engine to motor home or through a calm. A lowered,
             // idle propeller drags a little; running ahead, its push adds to the
             // sails'. Astern it pulls the other way, far more weakly; the sails
@@ -1031,6 +1040,15 @@ public class LakeWorld {
                 double closeness = Math.max(0.0, Math.cos(Math.toRadians(offIrons)));
                 double push = FALL_OFF_TORQUE * blow * closeness;
                 nextHeading = normalizeHeading(nextHeading + sideSign * push * DELTA_SECONDS);
+            }
+
+            // Foils (service/Foils): take-off, ride height, landing, splash-downs.
+            String splash = null;
+            if (vessel.foil()) {
+                boolean sailing = (boat.getSailTrim() > FOIL_MIN_TRIM || motorShare > 0) && nextSpeed > 0;
+                splash = Foils.fly(boat, Math.max(0, nextSpeed), turn, 0, sailing,
+                    !terrain.inShoal(boat.getX(), boat.getY()), DELTA_SECONDS, now);
+                nextSpeed *= Foils.kept(vessel, splash);
             }
 
             double headingRad = Math.toRadians(nextHeading);
@@ -1127,6 +1145,19 @@ public class LakeWorld {
                 boat.setSailTrim(0);
                 boat.setHeelLoad(0);
             }
+            if (splash != null && !boat.isCapsized()) {
+                if (Foils.capsizes(vessel, splash)) {
+                    // Breached: the foil let go at full height - the Moth goes over, the cat pitchpoles.
+                    boat.setCapsized(true);
+                    boat.setCapsizedAt(now);
+                    boat.setSpeed(0);
+                    boat.setReversing(false);
+                    boat.setSailTrim(0);
+                    boat.setHeelLoad(0);
+                } else if (Foils.BREACH.equals(splash)) {
+                    Foils.nosedive(boat); // the big trimaran only buries its bows
+                }
+            }
         }
 
         repairInHarbours();
@@ -1162,13 +1193,20 @@ public class LakeWorld {
      * her over the ground, in waveCarry[0..1].
      */
     private double rideWaves(BoatState boat, double headingRad, double speed) {
-        if (boat.isAirborne() || !Double.isFinite(speed)) {
+        // Flying on a foil the smaller waves pass under the hull: no push, no carry (service/Foils).
+        double share = Foils.waveShare(boat, waveHeight());
+        if (boat.isAirborne() || !Double.isFinite(speed) || share <= 0) {
             waveCarry[0] = 0;
             waveCarry[1] = 0;
             return 0;
         }
         double length = Math.max(0.3, 2 * boat.getVessel().collisionRadius());
         sea.carry(boat.getX(), boat.getY(), headingRad, length, speed, tickNow, seaDepths, waveCarry);
+        if (share < 1) {
+            waveCarry[0] *= share;
+            waveCarry[1] *= share;
+            waveCarry[2] *= share;
+        }
         return waveCarry[2] * DELTA_SECONDS;
     }
 
@@ -1383,6 +1421,10 @@ public class LakeWorld {
             } else if (now >= boat.getRigUpAt()) {
                 boat.setRigDown(false);
                 boat.setRigUpAt(0);
+                if (v.wing() && (boat.getWingSize() <= 0 || boardStands(boat.getX(), boat.getY()))) {
+                    // Launching (or back in the shallows by the beach): a wing for the wind.
+                    boat.setWingSize(Foils.wingFor(localKnots));
+                }
             }
         }
         boolean rigUp = !boat.isRigDown();
@@ -1395,6 +1437,7 @@ public class LakeWorld {
             boat.setSwimming(false);
         }
         if (onFoot) {
+            Foils.drop(boat);
             walkBoard(boat, ashore, kite, localDir, windUnits);
             return;
         }
@@ -1538,6 +1581,9 @@ public class LakeWorld {
         if (!kite && rigUp) {
             drive = clampFinite(boat.getSailTrim(), 0, 1);
             boolean camber = Gear.cambered(boat);
+            if (v.wing()) {
+                drive *= Foils.wingDrive(boat.getWingSize()); // the wing's size (3..7 m2)
+            }
             // On skates nothing planes: the blades just glide. A big sail gets up on the plane in less wind.
             planing = v.planes() && localKnots >= Gear.planingKnots(boat, v.planingKnots())
                 && beta >= 60 && beta <= 160 && drive >= 0.45;
@@ -1554,14 +1600,18 @@ public class LakeWorld {
             // The rider hangs off the boom and holds the rig up to a point; past
             // that (sheeted in too hard for the wind) the rig wins: catapult.
             double lateral = Math.sin(Math.toRadians(signedDelta(windFrom, heading)));
-            // A bigger sail loads the rider more (a cambered one sits steadier in the gusts).
-            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral) * Gear.power(boat) * (camber ? 0.9 : 1.0);
+            // A bigger sail loads the rider more (a cambered one sits steadier in the gusts); so does a bigger wing.
+            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral) * Gear.power(boat) * (camber ? 0.9 : 1.0)
+                * (v.wing() ? Foils.wingLoad(boat.getWingSize()) : 1.0);
             double lean = RIDER_LEAN_DEG * Math.min(1, load / RIDER_HOLD)
                 + v.heelGain() * 2 * Math.max(0, load - RIDER_HOLD);
             heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, lean);
         }
 
-        double targetSpeed = windUnits * v.polar(beta) * v.speedScale() * drive * waveDrag;
+        // A foil board flies over the smaller waves, with little drag once up (service/Foils).
+        waveDrag = 1 - (1 - waveDrag) * Foils.waveShare(boat, waves);
+        double targetSpeed = windUnits * v.polar(beta) * v.speedScale() * drive * waveDrag
+            * Foils.drive(boat, boat.getSpeed());
         // A board glides on when the pull eases (a kite passing over the top in a
         // change of side, a lull), instead of stopping dead - on skates far longer.
         double coast = frozen ? ICE_BOARD_COAST_RESPONSE : BOARD_COAST_RESPONSE;
@@ -1572,8 +1622,8 @@ public class LakeWorld {
         // Board steering: carving needs speed; a windsurfer carves mainly when planing.
         double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
         double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
-        double carve = kite || frozen ? 1.0 : (planing ? 1.0 : 0.35); // blades carve at any speed
-        // A cambered sail is heavy to gybe.
+        // Blades carve at any speed; a board flying on its foil banks into the turn. A cambered sail is heavy to gybe.
+        double carve = kite || frozen ? 1.0 : (planing || boat.isFoiling() ? 1.0 : 0.35);
         turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve * (Gear.cambered(boat) ? 0.85 : 1.0);
         // Slow or stopped, the rider pivots the board with the feet (or swims it
         // round): never stuck head to wind.
@@ -1609,11 +1659,35 @@ public class LakeWorld {
             nextSpeed *= 0.8; // standing next to the board
         }
         nextSpeed *= lakeEdgeBrake(nextX, nextY, headingRad);
+        // Foil boards: pumped up (windfoil, wingfoil: the jump key), then take-off,
+        // ride height, landing and splash-downs (service/Foils).
+        String splash = null;
+        if (v.foil()) {
+            if (v.pumps() && rigUp && boat.getJumpLatch() > 0) {
+                boat.setJumpLatch(0);
+                nextSpeed = Math.min(v.maxSpeed(), nextSpeed + Foils.pump(boat, now, drive));
+            }
+            double pitch = v.pumps() ? boat.getRake() : 0;
+            splash = Foils.fly(boat, nextSpeed, turn, pitch, rigUp && !frozen, !standing, DELTA_SECONDS, now);
+            nextSpeed *= Foils.kept(v, splash);
+        }
         boat.setHeading(nextHeading);
         boat.setSpeed(nextSpeed);
         boat.setX(clampAxis(nextX, worldWidth));
         boat.setY(clampAxis(nextY, worldHeight));
-        boat.setPlaning(!frozen && (planing || (kite && rigUp && nextSpeed > 2.0)));
+        boat.setPlaning(!frozen && (planing || (kite && rigUp && nextSpeed > 2.0)) && !boat.isFoiling());
+        if (Foils.capsizes(v, splash)) {
+            // Breached: the foil let go at full height and the rider is thrown off.
+            boat.setCapsized(true);
+            boat.setCapsizedAt(now);
+            boat.setSpeed(0);
+            boat.setRigDown(true);
+            if (kite) {
+                boat.setKiteUp(false);
+                boat.setKitePull(0);
+            }
+            return;
+        }
 
         double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
         boat.setHeel(newHeel);
@@ -1626,7 +1700,7 @@ public class LakeWorld {
             return;
         }
         if (!kite && !frozen && rigUp && boat.getJumpLatch() > 0 && nextSpeed >= BoardJumps.WS_MIN_SPEED
-            && drive > 0.2) { // (no wave to pop off on the ice)
+            && drive > 0.2 && !v.pumps()) { // (no wave to pop off on the ice; a foil board pumps instead)
             // Pop the tail: off the wave face if there is one, else a chop hop.
             boat.setJumpLatch(0);
             BoardJumps.windsurfPop(boat, now, slope, waves, heading, localDir);
@@ -1870,6 +1944,7 @@ public class LakeWorld {
         BoardJumps.reset(boat);
         Gear.pickIfNeeded(boat, weather.headlineKnots());
         Surfing.reset(boat);
+        Foils.reset(boat);
         boat.setWalking(false);
         boat.setAshore(false);
         boat.setSwimming(false);
@@ -2152,6 +2227,13 @@ public class LakeWorld {
                     .foilHeight(v == VesselClass.FOILSURFING ? round2(boat.getFoilLift() * Surfing.FOIL_HEIGHT_M) : null)
                     .surfNote(surfNote ? boat.getSurfNote() : null)
                     .surfPump(v == VesselClass.FOILSURFING && now - boat.getPumpAt() < 700 ? round2(boat.getPumpEfficiency()) : null)
+                    // Foiling craft: up on the foil, the height it flies at, a splash-down, a pump stroke.
+                    .foiling(v.foil() && boat.isFoiling() ? Boolean.TRUE : null)
+                    .rideHeight(v.foil() && boat.getRideHeight() > 0.005 ? round2(boat.getRideHeight()) : null)
+                    .splashdown(v.foil() && boat.getSplashdown() != null
+                        && now - boat.getSplashdownAt() < Foils.SPLASH_SHOW_MS ? boat.getSplashdown() : null)
+                    .pumping(v.pumps() && now - boat.getPumpAt() < Foils.PUMP_SHOW_MS ? Boolean.TRUE : null)
+                    .wingSize(v.wing() && boat.getWingSize() > 0 ? round1(boat.getWingSize()) : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
@@ -2896,7 +2978,9 @@ public class LakeWorld {
                 // Boards just run up the beach; a light dinghy scrapes less than a keelboat.
                 double ground = switch (boat.getVessel()) {
                     case WINDSURF, KITE, ICE_WINDSURF, ICE_KITE, SURFING, FOILSURFING -> 0.0;
+                    case WINDFOIL, KITEFOIL, WINGFOIL -> 0.0;
                     case OMEGA, JETSKI, CATAMARAN -> GROUND_DAMAGE * 0.5;
+                    case MOTH, FOILCAT -> GROUND_DAMAGE * 0.5;
                     default -> GROUND_DAMAGE;
                 } * (sand ? 0.5 : 1.0) // a sand bar scrapes less than a rocky shore
                     // and a hull driven ashore at speed more (an iceboat's runners at their own pace)

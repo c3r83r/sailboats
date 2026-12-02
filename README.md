@@ -194,6 +194,41 @@ Dwie klasy letnie: **Surfing** (deska surfingowa) i **Foilsurfing** (deska z hyd
 - **Foil**: po złapaniu fali, powyżej ok. 1,3 jedn./s skrzydło unosi deskę ok. 0,5 m nad wodę przy bardzo małym oporze. `Shift` pompuje (najlepiej co ok. 0,8 s) i pozwala lecieć między falami; za wolno (poniżej ok. 0,9 jedn./s) i foil siada na wodzie.
 - **Spoty surfingowe**: każda mapa ma od jednego do kilku okrągłych raf (rafa, cypel, plaża; etykiety na mapie jak laguny). Nad rafą fala rośnie, piętrzy się i łamie się czysto wokół jej brzegu, więc nawet w umiarkowany dzień są tam czyste, ok. 1,5–3 m zestawy. Surfer startuje obok spotu, jeśli mapa go ma. Zima: deska to łyżwy windsurfingowe, foil to łyżwy z latawcem.
 
+## Jednostki z foilem
+
+W wyborze jednostki osobna grupa **Na foilu**: **Windsurfing z foilem**, **Kitesurfing z foilem**,
+**Wingfoil**, **Moth** (wąska jednoosobowa łódka z grotem i małym fokiem), **Katamaran z foilem**
+(jak Nacra 17 / F50) i **Trimaran z foilem** (Ultim). Pod deską albo kadłubami jest hydrofoil:
+maszt (miecz, ster) zakończony skrzydłami. Fizyka jest wspólna dla wszystkich (`Foils.java`):
+
+- **Start:** siła nośna foila rośnie z kwadratem prędkości. W wodzie foil tylko hamuje, coraz
+  mniej, im bardziej odciąża kadłub, więc przy dość mocnym wietrze (albo z pompowaniem) jednostka
+  sama się rozpędza i powyżej prędkości startu w ciągu sekundy–kilku wynurza się na swoją
+  wysokość: deski ok. 0,6–0,7 m, Moth 1 m, katamaran 1,2 m, trimaran 2,5 m.
+- **Lot:** opór spada, więc foil jest dużo szybszy od swojej zwykłej wersji i leci dalej przy
+  wietrze, w którym nie dałby rady wystartować. Ląduje dopiero poniżej niższej prędkości
+  (histereza) i dalej płynie w wodzie. Fale niższe niż prześwit przechodzą pod spodem (żadnego
+  hamowania ani pchania przez fale), wyższe wciąż uderzają.
+- **Błędy:** sterowanie lotem (stopy zawodnika, różdżka Motha, sterowanie foili na dużych
+  łodziach) nadąża za prędkością z opóźnieniem. Nagły przyrost prędkości (podmuch, gwałtowne
+  odpadnięcie, pętla latawcem, dziób za długo w górze) wynosi za wysoko i foil wyskakuje z wody:
+  zawodnik spada z deski, Moth się wywraca, katamaran koziołkuje, a trimaran tylko wbija dziób
+  (traci prędkość i trochę kadłuba). Za ostry skręt w locie zrywa przepływ (foil „łapie
+  powietrze”) i jednostka siada na wodzie z dużą stratą prędkości. Na płyciźnie foil uderza w dno.
+- **Sterowanie:** windfoil i kitefoil jak windsurfing i kite (te same pędniki i latawce). Na
+  windfoilu Spacja to pompowanie, a Q/E na foilu opuszcza / podnosi dziób. **Wingfoil** to deska na
+  foilu i trzymane w rękach pompowane skrzydło, bez masztu i linek (3–7 m²: przy wodowaniu i na
+  płyciźnie zawodnik bierze skrzydło do wiatru — do 10 kn największe, od 30 kn najmniejsze): W/S przyciągasz /
+  luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu, a na start trzeba
+  pompować — krótko, kilka razy Spacja. Moth i oba wielokadłubowce mają ster jak łódki (grot i fok).
+- **Zima:** foile są tylko na lato; na lodzie ich żeglarze dostają najbliższy odpowiednik
+  (deski na łyżwach, DN, bojer dwuosobowy, bojer klasyczny).
+
+Panel pokazuje kartę **Foil**: unoszenie (jaką część ciężaru niesie już foil), wysokość lotu na tle
+wysokości, przy której foil wyskakuje z wody, i podpowiedzi, co zrobić. W 3D deska albo kadłub
+unosi się nad wodą na maszcie foila, w 2D jest przesunięty w stronę słońca, a pod nim widać przez
+wodę skrzydła foila i cień.
+
 ## Statki powietrzne
 
 W wyborze jednostki osobna grupa **W powietrzu**: **Helikopter**, **Hydroplan**, **Paralotnia**,

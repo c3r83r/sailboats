@@ -58,6 +58,13 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   balloon: { radius: 2.6, look: 2.4, wake: 1 },
   surfing: { radius: 0.6, look: 0.8, wake: 0.8 },
   foilsurfing: { radius: 0.62, look: 0.8, wake: 0.7 },
+  // Foiling craft: framed like their siblings, a little higher (they fly over the water).
+  windfoil: { radius: 0.8, look: 1.05, wake: 1 },
+  kitefoil: { radius: 0.9, look: 1.25, wake: 1 },
+  wingfoil: { radius: 0.8, look: 1.05, wake: 1 },
+  moth: { radius: 0.9, look: 1.2, wake: 1 },
+  foilcat: { radius: 1.0, look: 1.4, wake: 1 },
+  foiltri: { radius: 3.4, look: 3.8, wake: 0.85 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */
@@ -146,6 +153,10 @@ export interface RigParams {
   /** Aircraft: rotor / engine / burner power 0..1, the paraglider wing's inflation 0..1, in the air, sitting on the water. */
   airPower: number;
   airWing: number;
+  /** Windfoil / wingfoil: a pump stroke in progress (the rig / wing is pumped). */
+  pumping?: boolean;
+  /** Wingfoil: the wing's size (m2, 3..7; missing = the 5 m2 one). */
+  wingSize?: number;
   airFlying: boolean;
   airAfloat: boolean;
   /** Surfers: paddling, riding or wiped out (null = not sent) and the foil's lift 0..1. */

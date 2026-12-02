@@ -12,6 +12,7 @@ import {
   kiteWindowXY,
   landingText,
 } from '../../helm/board-helm';
+import { FoilControl, FoilDeckInfo, foilHint, foilTooHigh } from '../../helm/foil-helm';
 import { throttleText } from '../../helm/jetski-helm';
 import { outboardThrottleShort, outboardThrottleText } from '../../helm/outboard-helm';
 import { WindowVec, kiteNoseVector } from '../../render/sim-render-utils';
@@ -88,6 +89,8 @@ const WIN_LABEL_R = 93;
             <span class="chip green" *ngIf="planing">ŚLIZG</span>
             <span class="chip green" *ngIf="flying && !motor">&#10548; {{ flying }}</span>
             <span class="chip green" *ngIf="board && boardInfo.airborne">&#9650; {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
+            <span class="chip green" *ngIf="foil && foil.foiling">&#8679; NA FOILU {{ foil.height | number : '1.1-1' }} m</span>
+            <span class="chip red" *ngIf="foilHigh">&#9888; ZA WYSOKO</span>
             <span class="chip green" *ngIf="board && boardInfo.walking">&#128694; {{ boardInfo.ashore ? 'NA PLAŻY' : 'BRODZISZ' }}</span>
             <span class="chip amber" *ngIf="board && boardInfo.rigDown && !boardInfo.airborne && !boardInfo.ashore">{{ board === 'kite' ? 'LATAWIEC' : 'PĘDNIK' }} W WODZIE</span>
             <span class="chip green" *ngIf="repairing">&#128295; NAPRAWA W PORCIE</span>
@@ -230,9 +233,9 @@ const WIN_LABEL_R = 93;
           <small class="hint">{{ kiteHint }}</small>
         </article>
 
-        <article class="card rig" *ngIf="board === 'windsurf'">
+        <article class="card rig" *ngIf="board === 'windsurf' || board === 'wing'">
           <div class="top">
-            <span class="ct">Pędnik</span>
+            <span class="ct">{{ rigTitle }}</span>
             <span class="badge" [ngClass]="boardInfo.rigDown ? 'st-down' : 'st-' + mainState">{{ boardInfo.rigDown ? 'W WODZIE' : stateText(mainState) }}</span>
           </div>
           <div class="ms">
@@ -251,7 +254,20 @@ const WIN_LABEL_R = 93;
           <small class="hint">{{ rakeHint }}</small>
         </article>
 
-        <article class="card jump" *ngIf="board">
+        <article class="card foil" *ngIf="foil">
+          <div class="top">
+            <span class="ct">Foil</span>
+            <span class="badge" [ngClass]="foil.splashdown ? 'st-back' : foil.foiling ? 'st-trim' : 'st-down'">{{ foilBadge }}</span>
+          </div>
+          <div class="ms">
+            <ng-container *ngTemplateOutlet="meter; context: { l: 'Unoszenie', v: foilLiftShare, c: 'charge', t: pct(foilLiftShare) }"></ng-container>
+            <ng-container
+              *ngTemplateOutlet="meter; context: { l: 'Wysokość', v: foil.height / foil.breach, c: foilHigh ? 'main stall' : 'main', t: foilHeightText }"></ng-container>
+          </div>
+          <small class="hint">{{ foilText }}</small>
+        </article>
+
+        <article class="card jump" *ngIf="board && !foil?.pumps">
           <div class="top">
             <span class="ct">Skoki</span>
             <span class="meta air" *ngIf="boardInfo.airborne">W POWIETRZU {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
@@ -641,6 +657,8 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() heel = 0;
   /** Windsurf / kite: board cards replace the sails, jib, anchor and guns. */
   @Input() board: BoardKind | null = null;
+  /** Foiling craft: the foil's readouts (null for any other craft). */
+  @Input() foil: FoilDeckInfo | null = null;
   @Input() boardInfo: BoardDeckInfo = EMPTY_BOARD_INFO;
   /** Keelboat outboard card. */
   @Input() engine = false;
@@ -886,6 +904,59 @@ export class ControlPanelComponent implements OnDestroy {
   }
 
   /** Kite: edge tension; windsurf: wave face ahead (when to pop). */
+  /** How a foiling craft takes power off (its rig, the kite's bar, the sails). */
+  get foilControl(): FoilControl {
+    return this.board === 'kite' ? 'kite' : this.board ? 'rig' : 'sails';
+  }
+
+  /** The windsurf rig's card title: the wingfoil's wing with its size. */
+  get rigTitle(): string {
+    if (this.board !== 'wing') {
+      return 'Pędnik';
+    }
+    const size = this.foil?.wingSize;
+    return size ? `Skrzydło ${String(size).replace('.', ',')} m²` : 'Skrzydło';
+  }
+
+  get foilHigh(): boolean {
+    return !!this.foil && foilTooHigh(this.foil);
+  }
+
+  get foilLiftShare(): number {
+    return this.foil ? (this.foil.foiling ? 1 : Math.min(1, this.foil.lift)) : 0;
+  }
+
+  get foilBadge(): string {
+    const f = this.foil;
+    if (!f) {
+      return '';
+    }
+    if (f.splashdown) {
+      return f.splashdown === 'ventilated' ? 'ZERWANY' : f.splashdown === 'grounded' ? 'DNO' : 'WYSKOCZYŁ';
+    }
+    if (f.foiling) {
+      return 'W LOCIE';
+    }
+    return f.pumps && f.pumping ? 'POMPOWANIE' : 'W WODZIE';
+  }
+
+  get foilHeightText(): string {
+    const f = this.foil;
+    return f ? `${f.height.toFixed(1)} m z ${f.rideHeight.toFixed(1)} (max ${f.breach.toFixed(1)})` : '';
+  }
+
+  get foilText(): string {
+    const f = this.foil;
+    if (!f) {
+      return '';
+    }
+    const hint = foilHint(f, this.foilControl);
+    if (hint) {
+      return hint;
+    }
+    return `Na foilu: skręcaj łagodnie, w podmuchu odpuść moc. Ląduje poniżej ok. ${f.touchdownKnots.toFixed(1)} kn.`;
+  }
+
   get jumpTiming(): number {
     return this.board === 'kite' ? this.boardInfo.edge : this.boardInfo.ramp;
   }

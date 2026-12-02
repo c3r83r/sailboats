@@ -1,4 +1,4 @@
-// Board helm (windsurf, kite): turns keys into the control payload. Boards have
+// Board helm (windsurf, kite, the wingfoil's wing): turns keys into the control payload. Boards have
 // no rudder, no jib and no anchor:
 //  - both: A/D tilt / edge the board (sent as `rudder`), G raise / drop the rig
 //    (or relaunch / drop the kite), Space jump;
@@ -16,7 +16,8 @@ import { HelmControlState, LandingKind } from '../../../store/simulation/simulat
 import { approach, clamp, deg2rad } from '../shared/sim-math';
 import { betaOf, classifyPointOfSail, evaluateSail, optimalSheet, PointOfSail, SailVisualState } from './helm-model';
 
-export type BoardKind = 'windsurf' | 'kite';
+/** The board's rig: a windsurf rig, a kite, or the wingfoil's hand-held wing (worked like the windsurf rig). */
+export type BoardKind = 'windsurf' | 'kite' | 'wing';
 
 /** Must match the server (LakeWorld): kite window edge and power-zone lead. */
 export const KITE_EDGE_DEG = 85;

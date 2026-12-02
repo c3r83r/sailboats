@@ -51,6 +51,10 @@ final class Multihulls {
     private static final Spec CATAMARAN = new Spec(4.0, 0.85, 1.06, 3.5, 15.0);
     private static final Spec LUXCAT = new Spec(3.0, 2.2, 1.0, 1.6, 4.0);
     private static final Spec TRIMARAN = new Spec(2.0, 0.8, 1.04, 1.3, 8.0);
+    // On foils (service/Foils): the foils' own lift keeps them flatter, and flying
+    // a hull adds nothing - the foil is what makes them fast.
+    private static final Spec FOILCAT = new Spec(3.0, 1.1, 1.0, 3.0, 12.0);
+    private static final Spec FOILTRI = new Spec(2.0, 0.9, 1.0, 1.3, 8.0);
 
     private Multihulls() {
     }
@@ -61,6 +65,8 @@ final class Multihulls {
             case CATAMARAN -> CATAMARAN;
             case LUXCAT -> LUXCAT;
             case TRIMARAN -> TRIMARAN;
+            case FOILCAT -> FOILCAT;
+            case FOILTRI -> FOILTRI;
             default -> null;
         };
     }

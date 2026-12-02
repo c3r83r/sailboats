@@ -101,7 +101,36 @@ public enum VesselClass {
         new double[] {0, 0}),
     FOILSURFING( "foilsurfing", 8.0, 0.05, 70,   0,       90,     3000,     30,  0,    0,    0.35,  0.30, 1.00,      0,      0,      1.0,
         new double[] {0, 180},
-        new double[] {0, 0});
+        new double[] {0, 0}),
+    // Foiling craft (service/Foils): above its take-off speed a hydrofoil lifts
+    // the board or the hull clear of the water and it flies on with little drag
+    // over the smaller waves, much faster and on in lighter wind. maxSpd is the
+    // top speed on the foil; the polar is the speed in the water, which Foils
+    // scales up while flying. Summer only (on the ice they take their siblings).
+    // Windsurfing on a foil: the windsurf rig (and its sizes); Space pumps.
+    WINDFOIL(    "windfoil",  6.0,  0.100,  110,  30,      50,     2500,     40,  0,    0,    0.40,  0.35, 0.70,      0,      0,      1.0,
+        new double[] {0, 36, 44, 52, 66, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.45, 0.75, 1.02, 1.22, 1.25, 1.02, 0.72, 0.55}),
+    // Kitesurfing on a foil: the kite (and its sizes) on a foil board; it flies from lighter wind.
+    KITEFOIL(    "kitefoil",  6.5,  0.140,  120,  26,      55,     3000,     40,  0,    0,    0.40,  0.35, 2.20,      3.2,    0,      1.0,
+        new double[] {0, 30, 36, 44, 58, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.55, 0.88, 1.08, 1.15, 1.10, 0.90, 0.65, 0.50}),
+    // Wingfoil: a hand-held inflatable wing (no mast foot, no lines) on a foil board, pumped onto the foil.
+    WINGFOIL(    "wingfoil",  5.2,  0.100,  100,  24,      55,     2500,     40,  0,    0,    0.40,  0.35, 0.62,      0,      0,      1.0,
+        new double[] {0, 40, 48, 55, 70, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.42, 0.70, 1.00, 1.20, 1.25, 1.05, 0.78, 0.62}),
+    // Moth: the narrow one-person foiling dinghy (3.4 m, wing racks) with a main and a small jib.
+    MOTH(        "moth",      7.5,  0.080,  95,   24,      40,     3000,     45,  0,    0,    0.45,  0.40, 0.90,      0,      0,      1.0,
+        new double[] {0, 34, 42, 50, 65, 90, 120, 150, 170, 180},
+        new double[] {0, 0, 0.62, 0.92, 1.12, 1.25, 1.20, 1.00, 0.85, 0.80}),
+    // Foiling catamaran (Nacra 17 / F50 style, 5.3 m): flies both hulls on its curved foils.
+    FOILCAT(     "foilcat",   9.0,  0.060,  60,   10,      28,     6000,     60,  0,    0,    0.55,  0.48, 1.00,      0,      0,      1.0,
+        new double[] {0, 33, 40, 48, 62, 90, 110, 135, 155, 170, 180},
+        new double[] {0, 0, 0.80, 1.25, 1.75, 2.15, 2.30, 1.95, 1.40, 1.05, 0.95}),
+    // Foiling Ultim (32 m x 23 m): the ocean trimaran up on its foils, the fastest thing under sail.
+    FOILTRI(     "foiltri",   14.0, 0.012,  22,   4.0,     16,     15000,    200, 0,    0,    3.10,  2.80, 1.00,      0,      0,      1.0,
+        new double[] {0, 36, 44, 54, 70, 90, 110, 130, 150, 165, 180},
+        new double[] {0, 0, 1.35, 2.25, 3.15, 3.60, 3.80, 3.40, 2.60, 1.90, 1.50});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
     public static final double KITE_OVERPOWER = 3.6;
@@ -229,9 +258,29 @@ public enum VesselClass {
         return this == HELICOPTER || this == FLOATPLANE || this == PARAGLIDER || this == PARAMOTOR || this == BALLOON;
     }
 
-    /** Boards (windsurf, kite; on water or on ice): a rider, a rig that can lie down, no anchor. */
+    /** Boards (windsurf, kite, wing; on water or on ice): a rider, a rig that can lie down, no anchor. */
     public boolean board() {
-        return windsurf() || kite();
+        return windsurf() || kite() || wing();
+    }
+
+    /**
+     * Foiling craft (service/Foils): the windfoil, the kitefoil, the wingfoil,
+     * the Moth, the foiling catamaran and the foiling trimaran. They fly on a
+     * hydrofoil above their take-off speed; summer only.
+     */
+    public boolean foil() {
+        return this == WINDFOIL || this == KITEFOIL || this == WINGFOIL || this == MOTH || this == FOILCAT
+            || this == FOILTRI;
+    }
+
+    /** The wingfoil's hand-held wing: no mast foot, no lines; the board code otherwise as a windsurf's. */
+    public boolean wing() {
+        return this == WINGFOIL;
+    }
+
+    /** Pumped onto the foil (windfoil, wingfoil): the jump key is a pump stroke instead. */
+    public boolean pumps() {
+        return this == WINDFOIL || this == WINGFOIL;
     }
 
     /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran; on ice the iceboats too). */
@@ -241,7 +290,7 @@ public enum VesselClass {
 
     /** Sailing multihulls (catamarans, the trimaran): heel and capsize follow service/Multihulls. */
     public boolean multihull() {
-        return this == CATAMARAN || this == LUXCAT || this == TRIMARAN;
+        return this == CATAMARAN || this == LUXCAT || this == TRIMARAN || this == FOILCAT || this == FOILTRI;
     }
 
     /** Runs up a sandy beach unhurt and stops at the water's edge (boards, the beach catamaran). */
@@ -271,6 +320,10 @@ public enum VesselClass {
             case PARAGLIDER, PARAMOTOR -> 0.1;
             case BALLOON -> 0.2;
             case HELICOPTER, FLOATPLANE -> 0.5;
+            // The foiling dinghy and cat are as light as the beach cat; the foiling Ultim as heavy as the trimaran.
+            case MOTH -> 0.3;
+            case FOILCAT -> 0.35;
+            case FOILTRI -> 1.5;
             default -> 1.0;
         };
     }
@@ -282,7 +335,7 @@ public enum VesselClass {
 
     /** Inboard engines (cruising cat, trimaran): nothing to lower, they only start and stop. */
     public boolean inboard() {
-        return this == LUXCAT || this == TRIMARAN;
+        return this == LUXCAT || this == TRIMARAN || this == FOILTRI;
     }
 
     /** Speed under the outboard at full throttle, world units/s (HUD knots / 4). */
@@ -293,6 +346,7 @@ public enum VesselClass {
             case OMEGA -> 0.9;
             case LUXCAT -> 2.2;
             case TRIMARAN -> 1.6;
+            case FOILTRI -> 1.6;
             default -> 0;
         };
     }
@@ -309,6 +363,7 @@ public enum VesselClass {
             case OMEGA -> 0.38;
             case LUXCAT -> 0.9;
             case TRIMARAN -> 0.6;
+            case FOILTRI -> 0.6;
             default -> 0;
         };
     }
@@ -397,9 +452,9 @@ public enum VesselClass {
         return iceboat() || this == ICE_WINDSURF || this == ICE_KITE;
     }
 
-    /** A kite (on water or on skates): the kite flight and its wind window. */
+    /** A kite (on water, on skates or on a foil): the kite flight and its wind window. */
     public boolean kite() {
-        return this == KITE || this == ICE_KITE;
+        return this == KITE || this == ICE_KITE || this == KITEFOIL;
     }
 
     /** Surfers (surfboard, foil board): paddling and riding waves, see service/Surfing. */
@@ -407,9 +462,9 @@ public enum VesselClass {
         return this == SURFING || this == FOILSURFING;
     }
 
-    /** A windsurf rig (on water or on skates). */
+    /** A windsurf rig (on water, on skates or on a foil). */
     public boolean windsurf() {
-        return this == WINDSURF || this == ICE_WINDSURF;
+        return this == WINDSURF || this == ICE_WINDSURF || this == WINDFOIL;
     }
 
     /**
@@ -436,6 +491,11 @@ public enum VesselClass {
             case KITE -> ICE_KITE;
             case SURFING -> ICE_WINDSURF;
             case FOILSURFING -> ICE_KITE;
+            // The foils are summer craft: on the ice their sailors take the nearest sibling.
+            case WINDFOIL, WINGFOIL -> ICE_WINDSURF;
+            case KITEFOIL -> ICE_KITE;
+            case MOTH -> ICEBOAT_DN;
+            case FOILTRI -> ICEBOAT_CLASSIC;
             default -> ICEBOAT_DUO;
         };
     }

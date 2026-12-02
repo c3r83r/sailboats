@@ -45,6 +45,9 @@ final class HullFootprint {
             case LUXCAT -> LUXCAT;
             case TRIMARAN -> TRIMARAN;
             case MOTORYACHT -> MOTORYACHT;
+            // The foiling cat and trimaran are their siblings' hulls on foils.
+            case FOILCAT -> CATAMARAN;
+            case FOILTRI -> TRIMARAN;
             default -> null;
         };
     }

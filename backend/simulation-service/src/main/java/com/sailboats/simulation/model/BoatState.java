@@ -174,4 +174,19 @@ public class BoatState {
     private long pumpAt;
     private double pumpEfficiency;
     private long surfLockUntil;
+    // Foiling craft (service/Foils): up on the foil, the hull's / board's height
+    // above the water (m), the speed the flight control (rider, wand) is trimmed
+    // for (units/s), still climbing out after the take-off, how far a hard turn
+    // has ventilated the foil (0..1) and the last splash-down (what ended the
+    // flight, and when). The last pump stroke is the surfers' pumpAt above: a
+    // boat is either a surfer or a foiling craft, and both reset it at spawn.
+    private boolean foiling;
+    private double rideHeight;
+    private double foilTrimSpeed;
+    private boolean foilClimbing;
+    private double foilVent;
+    private String splashdown;
+    private long splashdownAt;
+    // Wingfoil: the wing the rider has in hand (m2, 3..7; 0 = not chosen yet).
+    private double wingSize;
 }

@@ -140,7 +140,22 @@ export interface BoatState {
   foilHeight?: number;
   surfNote?: string;
   surfPump?: number;
+  /**
+   * Foiling craft only: up on the foil (omitted when not), the hull's / board's
+   * height above the water (m, omitted at 0), the splash-down that just ended a
+   * flight (shown for a moment) and a pump stroke in progress (windfoil, wingfoil).
+   */
+  foiling?: boolean;
+  rideHeight?: number;
+  splashdown?: SplashdownKind;
+  pumping?: boolean;
+  /** Wingfoil: the hand-held wing's size (m2, 3..7), picked for the wind. */
+  wingSize?: number;
 }
+
+/** What ended a flight on the foil: too high, too hard a turn, the bottom, the big trimaran's bows dug in. */
+export type SplashdownKind = 'breach' | 'ventilated' | 'grounded' | 'nosedive';
+
 
 export type SurfState = 'paddle' | 'riding' | 'wipeout';
 
@@ -198,7 +213,14 @@ export type VesselClass =
   | 'balloon'
   // Surfers (open water): a surfboard and a foil board; paddle, catch a wave, ride it.
   | 'surfing'
-  | 'foilsurfing';
+  | 'foilsurfing'
+  // Foiling craft (summer): they rise on a hydrofoil and fly over the water.
+  | 'windfoil'
+  | 'kitefoil'
+  | 'wingfoil'
+  | 'moth'
+  | 'foilcat'
+  | 'foiltri';
 
 /**
  * Season of a lake, chosen when it is created. Summer: open water. Winter:

@@ -6,6 +6,7 @@ import { BigSail, BigSailAnchors, BigSailKit } from './big-sail';
 import { WindsurfKit } from './board-models';
 import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
+import { FoilCatKit, FoilTriKit, KitefoilKit, MothKit, WindfoilKit, WingfoilKit } from './foil-models';
 import { OmegaKit } from './dinghy-model';
 import { IceKiteKit, IceWindsurfKit } from './ice-board-models';
 import { IceboatKit } from './iceboat-model';
@@ -187,6 +188,24 @@ export class BoatModelFactory {
         case 'paramotor':
         case 'balloon':
           kit = new AircraftKit(this.res, vessel);
+          break;
+        case 'windfoil':
+          kit = new WindfoilKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'kitefoil':
+          kit = new KitefoilKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'wingfoil':
+          kit = new WingfoilKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'moth':
+          kit = new MothKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'foilcat':
+          kit = new FoilCatKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'foiltri':
+          kit = new FoilTriKit(this.res, this.shaper, this.sprayKit());
           break;
         default:
           kit = this.kits.get('sloop') as VesselKit;
