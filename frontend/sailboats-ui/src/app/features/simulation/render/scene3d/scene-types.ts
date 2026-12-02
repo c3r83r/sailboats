@@ -9,7 +9,6 @@ import { WaveField } from './wave-field';
 
 /** Colour shared by the fog, the sky dome's horizon band and the background. */
 export const HORIZON_COLOR = '#bcd7e8';
-export const SKY_TOP_COLOR = '#5b93c7';
 /** Distance at which the fog turns fully opaque — the circle of visibility. */
 export const VIEW_RADIUS = 66;
 /** Fog starts this fraction of VIEW_RADIUS away from the camera. */

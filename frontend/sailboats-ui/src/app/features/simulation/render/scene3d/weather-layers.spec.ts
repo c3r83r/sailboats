@@ -8,29 +8,6 @@ import { FrameContext } from './scene-types';
 import { SkyDome } from './sky-dome';
 import { WaveField } from './wave-field';
 
-// Jest can't load three's ES-module examples; a stand-in with the same uniforms.
-jest.mock('three/examples/jsm/objects/Sky.js', () => {
-  const T = jest.requireActual('three');
-  class Sky extends T.Mesh {
-    constructor() {
-      super(
-        new T.BoxGeometry(1, 1, 1),
-        new T.ShaderMaterial({
-          uniforms: {
-            turbidity: { value: 2 },
-            rayleigh: { value: 1 },
-            mieCoefficient: { value: 0.005 },
-            mieDirectionalG: { value: 0.8 },
-            sunPosition: { value: new T.Vector3() },
-            up: { value: new T.Vector3(0, 1, 0) },
-          },
-        }),
-      );
-    }
-  }
-  return { Sky };
-});
-
 // Smoke test of the 3D weather modules without a GPU: a thunderstorm right
 // over the player, a few frames, a lightning strike, then dispose.
 describe('3D weather modules', () => {
@@ -125,6 +102,70 @@ describe('3D weather modules', () => {
 
     modules.forEach((m) => m.dispose());
     expect(scene.children.length).toBe(0);
+  });
+
+  it('lays the cloud decks by the weather: an overcast, a low racing deck in a gale, cirrus, nothing in fog', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const decks = scene.children.filter(
+      (o) => (o as THREE.Mesh).isMesh && !!((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms?.['uCover'],
+    ) as THREE.Mesh[];
+    expect(decks.length).toBe(3);
+    const [low, mid, high] = decks; // stratus, altostratus, cirrus
+    const u = (m: THREE.Mesh) => (m.material as THREE.ShaderMaterial).uniforms;
+    const at = (w: WeatherState, quality: GraphicsQuality = 'high') => {
+      const f = { ...frame(0, quality), weather: w, env: computeEnvironment(w, createEnvironment()) };
+      clouds.update(f);
+      return f;
+    };
+
+    const overcast: WeatherState = { ...storm, regime: 'overcast', windKnots: 7, cloudCover: 0.9, rain: 0.5, clouds: [], layers: { stratus: 0.75, altostratus: 0.85, cirrus: 0.15 } };
+    const f = at(overcast);
+    expect(low.visible && mid.visible && high.visible).toBe(true);
+    expect(u(low)['uCover'].value).toBeCloseTo(0.75, 6);
+    expect(u(low)['uScud'].value).toBe(0);
+    // Round the camera, below the higher decks.
+    expect(low.position.x).toBe(f.camera.position.x);
+    expect(low.position.z).toBe(f.camera.position.z);
+    expect(low.position.y).toBeLessThan(mid.position.y);
+    expect(mid.position.y).toBeLessThan(high.position.y);
+    const overcastHeight = low.position.y;
+
+    // A gale: the low deck closes up, hangs lower and carries racing scud.
+    at({ ...overcast, regime: 'gale', windKnots: 14.5, rain: 0.55, layers: { stratus: 0.3, altostratus: 0.6, cirrus: 0 } });
+    expect(u(low)['uCover'].value).toBeGreaterThan(0.65);
+    expect(u(low)['uScud'].value).toBeGreaterThan(0.8);
+    expect(low.position.y).toBeLessThan(overcastHeight);
+    expect(high.visible).toBe(false); // no cirrus cover
+
+    // Low quality skips the cirrus; thick fog hides every deck.
+    at(overcast, 'low');
+    expect(high.visible).toBe(false);
+    at({ ...overcast, regime: 'fog', fog: 0.95, visibility: 6 });
+    expect(decks.every((d) => !d.visible)).toBe(true);
+
+    clouds.dispose();
+    expect(scene.children.length).toBe(0);
+  });
+
+  it('gives every puff its cloud base and top (flat bases) and fades far ones into the haze', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const f = frame(0, 'high');
+    clouds.update(f);
+    const puffs = scene.children.find((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh;
+    const cloud = puffs.geometry.getAttribute('cloud') as THREE.InstancedBufferAttribute;
+    expect(puffs.count).toBeGreaterThan(0);
+    const bases = new Set<number>();
+    for (let i = 0; i < puffs.count; i++) {
+      bases.add(cloud.getX(i));
+      expect(cloud.getY(i)).toBeGreaterThan(cloud.getX(i));
+      expect(cloud.getZ(i)).toBeGreaterThanOrEqual(0);
+      expect(cloud.getZ(i)).toBeLessThanOrEqual(1);
+    }
+    // The cumulonimbus (base 6) and the cumulus (base 9).
+    expect([...bases].sort()).toEqual([6, 9]);
+    clouds.dispose();
   });
 
   it('shows nothing without weather', () => {
