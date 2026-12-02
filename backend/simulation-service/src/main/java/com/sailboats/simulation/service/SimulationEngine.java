@@ -315,6 +315,54 @@ public class SimulationEngine {
         }
     }
 
+    // ---- Crew (see Crew): orders go to the player's lake, answered next tick ----
+
+    /** Ask to come aboard {@code captainId}'s boat. */
+    public void requestBoarding(String boatId, String captainId) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.crew().request(boatId, captainId);
+        }
+    }
+
+    /** The captain's answer to {@code requesterId}. */
+    public void answerBoarding(String boatId, String requesterId, boolean accept) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.crew().answer(boatId, requesterId, accept);
+        }
+    }
+
+    /** Withdraw the player's own request. */
+    public void cancelBoarding(String boatId) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.crew().cancel(boatId);
+        }
+    }
+
+    /** A crew member gets off (their own boat goes back alongside). */
+    public void disembark(String boatId) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.crew().disembark(boatId);
+        }
+    }
+
+    /** The captain puts a crew member off. */
+    public void putOffCrew(String boatId, String crewId) {
+        LakeWorld world = worldOf(boatId);
+        if (world != null) {
+            world.crew().putOff(boatId, crewId);
+        }
+    }
+
+    /** What the player sees of boarding as of the last tick, or null (call on the tick thread: listeners). */
+    public CrewView crewViewOf(String boatId) {
+        LakeWorld world = worldOf(boatId);
+        return world == null ? null : world.crew().viewOf(boatId);
+    }
+
     /** True if this boat is already on a lake (used to resume a reconnecting player). */
     public boolean isAssigned(String boatId) {
         return boatToLake.containsKey(boatId);
