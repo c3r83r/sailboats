@@ -1138,3 +1138,22 @@ p {
 .foil-option.locked {
   opacity: 0.45;
 }
+
+/* The page lost the keyboard focus (another window, the address bar, a system prompt): say so. */
+.focus-lost {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: min(92vw, 560px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(255, 209, 102, 0.96);
+  color: #1b1b1b;
+  font-size: 0.85rem;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}

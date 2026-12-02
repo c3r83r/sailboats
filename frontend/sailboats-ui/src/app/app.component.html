@@ -302,6 +302,9 @@
         ⛵ {{ vessel.short }}
       </button>
     </div>
+    @if (started && !pageFocused) {
+      <div class="focus-lost" role="status">⌨ Okno gry nie ma fokusu — klawisze trafiają gdzie indziej. Kliknij w grę, żeby znów sterować.</div>
+    }
     <span class="status" [class.online]="connectionState === 'live'" [class.connecting]="connectionState === 'connecting'">
       {{ connectionState === 'live' ? 'LIVE' : connectionState === 'connecting' ? 'ŁĄCZENIE…' : 'OFFLINE' }}
     </span>

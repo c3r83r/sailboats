@@ -386,4 +386,16 @@ describe('AppComponent: the pump key', () => {
     expect(lift()).toBe(1);
     expect(inside().pumpUntil).toBeGreaterThan(0);
   });
+
+  it('says so when the window loses the keyboard focus, and forgets the held keys', () => {
+    start('moth');
+    down('KeyW');
+    expect(inside().pressed.has('w')).toBe(true);
+    window.dispatchEvent(new Event('blur'));
+    app.onBlur(); // the listener is the component's (HostListener): call it as Angular would
+    expect(app.pageFocused).toBe(false);
+    expect(inside().pressed.size).toBe(0);
+    app.onFocus();
+    expect(app.pageFocused).toBe(true);
+  });
 });
