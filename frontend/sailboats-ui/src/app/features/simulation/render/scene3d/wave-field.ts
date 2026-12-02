@@ -1,3 +1,4 @@
+import { WaveSystem } from '../../../../store/simulation/simulation.models';
 import { deg2rad } from '../../shared/sim-math';
 import { windGust } from '../sim-render-utils';
 
@@ -67,6 +68,32 @@ const SEA_RATE = 0.25;
 /** Longest frame (s) the wave clock advances in one step (tab in the background). */
 const MAX_STEP_DT = 0.25;
 const TWO_PI = Math.PI * 2;
+
+/**
+ * The server's sea (simulation-service SeaState): wave systems of the same three
+ * trains, each with a fixed direction and wavelengths, so the phase is a pure
+ * function of the server clock. The chop and the ripple start these phases into
+ * each system (the swell 0).
+ */
+const CHOP_PHASE = 2.1;
+const RIPPLE_PHASE = 4.2;
+/** Systems drawn at once: the server's (up to 3) and one more still fading out here. */
+const MAX_SERVER_SYSTEMS = 4;
+const MAX_TRAINS = MAX_SERVER_SYSTEMS * 3;
+/** 1/s: the drawn amplitudes follow the server's, which arrive about once a second. */
+const SERVER_AMP_RATE = 3;
+
+/** One server wave system as drawn: its amplitudes eased toward the latest snapshot. */
+interface DrawnSystem {
+  epoch: number;
+  direction: number;
+  kScale: number;
+  swell: number;
+  ripple: number;
+  targetSwell: number;
+  targetRipple: number;
+  live: boolean;
+}
 
 /**
  * Water depth the waves feel, on a regular grid: node (i, j) sits at world
@@ -141,6 +168,190 @@ export class WaveField {
   private sDbeta = 0;
   /** BREAKER_RATIO / open-water amplitude: depth -> multiples of the breaking depth. */
   private perDepth = BREAKER_RATIO / (SWELL_AMP + CHOP_AMP + RIPPLE_AMP);
+
+  // ---- The server's sea (setServerSea) ----
+  /** True while the surface is the server's wave systems rather than the local sea. */
+  private server = false;
+  private readonly drawn: DrawnSystem[] = [];
+  /** Trains of every drawn system: phase_n = kx_n x + kz_n z + time_n(t). */
+  private trains = 0;
+  private readonly tKx = new Float64Array(MAX_TRAINS);
+  private readonly tKz = new Float64Array(MAX_TRAINS);
+  /** Signed angular frequency: time_n(t) = tTime_n - tW_n (t - tT). */
+  private readonly tW = new Float64Array(MAX_TRAINS);
+  private readonly tTime = new Float64Array(MAX_TRAINS);
+  private readonly tAmp = new Float64Array(MAX_TRAINS);
+  /** 1 for the swell and the chop (their crests sharpen in the shallows), 0 for the ripple. */
+  private readonly tPeak = new Float64Array(MAX_TRAINS);
+  /** Scene time (s) of the train time parts. */
+  private tT = 0;
+  private serverAmplitude = 0;
+  // Per-row sines / cosines and per-column rotations for sampleGrid.
+  private readonly gS = new Float64Array(MAX_TRAINS);
+  private readonly gC = new Float64Array(MAX_TRAINS);
+  private readonly gRc = new Float64Array(MAX_TRAINS);
+  private readonly gRs = new Float64Array(MAX_TRAINS);
+
+  /**
+   * Draws the server's sea from now on: its wave systems (`sea`, the latest
+   * snapshot that carried them) at server time `serverMs`, the moment the boats
+   * are shown at scene time `t`. The amplitudes ease toward the snapshot's over
+   * `dt`; the phases come straight from the server clock. Returns false (and
+   * keeps the local sea) while there is no server clock yet.
+   */
+  setServerSea(sea: readonly WaveSystem[], t: number, serverMs: number, dt: number): boolean {
+    if (!Number.isFinite(serverMs) || !Number.isFinite(t)) {
+      this.server = false;
+      return false;
+    }
+    if (!this.server) {
+      // The first server sea: take it as it is (no fading in from the local one).
+      this.drawn.length = 0;
+    }
+    this.server = true;
+    for (const d of this.drawn) {
+      d.live = false;
+    }
+    for (const s of sea) {
+      if (!Number.isFinite(s.epoch) || !Number.isFinite(s.direction) || !(s.kScale > 0)) {
+        continue;
+      }
+      let d = this.drawn.find((o) => o.epoch === s.epoch && o.direction === s.direction && o.kScale === s.kScale);
+      if (!d) {
+        if (this.drawn.length >= MAX_SERVER_SYSTEMS) {
+          this.drawn.sort((a, b) => b.swell + b.ripple - (a.swell + a.ripple)).pop();
+        }
+        d = { epoch: s.epoch, direction: s.direction, kScale: s.kScale, swell: s.swell, ripple: s.ripple, targetSwell: 0, targetRipple: 0, live: true };
+        this.drawn.push(d);
+      }
+      d.live = true;
+      d.targetSwell = Math.max(0, s.swell || 0);
+      d.targetRipple = Math.max(0, s.ripple || 0);
+    }
+    const k = ease(SERVER_AMP_RATE, Math.max(0, Math.min(MAX_STEP_DT, dt)));
+    for (let i = this.drawn.length - 1; i >= 0; i--) {
+      const d = this.drawn[i];
+      if (!d.live) {
+        d.targetSwell = 0;
+        d.targetRipple = 0;
+      }
+      d.swell += (d.targetSwell - d.swell) * k;
+      d.ripple += (d.targetRipple - d.ripple) * k;
+      if (!d.live && d.swell < 1e-4 && d.ripple < 1e-4) {
+        this.drawn.splice(i, 1);
+      }
+    }
+    this.buildTrains(t, serverMs);
+    return true;
+  }
+
+  /** Back to the local sea (setWind / setSea / step). */
+  clearServerSea(): void {
+    this.server = false;
+    this.drawn.length = 0;
+    this.trains = 0;
+  }
+
+  /** True while the surface is the server's sea. */
+  get serverDriven(): boolean {
+    return this.server;
+  }
+
+  private buildTrains(t: number, serverMs: number): void {
+    let n = 0;
+    let amplitude = 0;
+    for (const d of this.drawn) {
+      const r = deg2rad(d.direction);
+      const dx = Math.cos(r);
+      const dz = Math.sin(r);
+      const k = d.kScale;
+      const w = Math.sqrt(k);
+      const tau = (serverMs - d.epoch) / 1000;
+      // Swell along the direction of travel.
+      n = this.putTrain(n, SWELL_K * k * dx, SWELL_K * k * dz, SWELL_W * w, 0, SWELL_AMP * d.swell, 1, tau);
+      // Chop crossing it (wave vector CHOP_K_ALONG, CHOP_K_CROSS in the along / cross frame).
+      n = this.putTrain(n, (CHOP_K_ALONG * dx - CHOP_K_CROSS * dz) * k, (CHOP_K_ALONG * dz + CHOP_K_CROSS * dx) * k, CHOP_W * w, CHOP_PHASE, CHOP_AMP * d.swell, 1, tau);
+      // Ripple across, running the other way along its wave vector.
+      n = this.putTrain(n, -RIPPLE_K * dz, RIPPLE_K * dx, -RIPPLE_W, RIPPLE_PHASE, RIPPLE_AMP * d.ripple, 0, tau);
+      amplitude += (SWELL_AMP + CHOP_AMP) * d.swell + RIPPLE_AMP * d.ripple;
+    }
+    this.trains = n;
+    this.tT = t;
+    this.serverAmplitude = amplitude;
+    this.perDepth = amplitude > 0 ? BREAKER_RATIO / amplitude : BREAKER_RATIO / (SWELL_AMP + CHOP_AMP + RIPPLE_AMP);
+  }
+
+  private putTrain(n: number, kx: number, kz: number, w: number, phase: number, amp: number, peak: number, tau: number): number {
+    this.tKx[n] = kx;
+    this.tKz[n] = kz;
+    this.tW[n] = w;
+    this.tTime[n] = wrapPhase(phase - w * tau);
+    this.tAmp[n] = amp;
+    this.tPeak[n] = peak;
+    return n + 1;
+  }
+
+  /** Time part of train n's phase at scene time t (server sea). */
+  private trainTime(n: number, t: number): number {
+    return this.tTime[n] - this.tW[n] * (t - this.tT);
+  }
+
+  // Server sea: height at (wx, wz), with the shore when there is a bathymetry.
+  private serverHeight(wx: number, wz: number, t: number): number {
+    let open = 0;
+    let peaked = 0;
+    for (let n = 0; n < this.trains; n++) {
+      const s = Math.sin(this.tKx[n] * wx + this.tKz[n] * wz + this.trainTime(n, t));
+      open += this.tAmp[n] * s;
+      peaked += this.tAmp[n] * this.tPeak[n] * (1 - 2 * s * s);
+    }
+    if (!this.bathymetry) {
+      return open;
+    }
+    this.shoalAt(this.shoalDepth(wx, wz) * this.perDepth);
+    return this.sF * (open - this.sBeta * peaked);
+  }
+
+  // Server sea: one surface sample (height + normal) from the trains' sines / cosines in gS / gC.
+  private writeServer(pos: Float32Array, nrm: Float32Array, o: number, depth: number, depthX: number, depthZ: number, shore: boolean): void {
+    let unit = 0;
+    let peaked = 0;
+    let hx = 0;
+    let hz = 0;
+    if (!shore) {
+      for (let n = 0; n < this.trains; n++) {
+        const a = this.tAmp[n];
+        unit += a * this.gS[n];
+        const d = a * this.gC[n];
+        hx += d * this.tKx[n];
+        hz += d * this.tKz[n];
+      }
+      pos[o + 1] = unit;
+    } else {
+      this.shoalAt(depth * this.perDepth);
+      const f = this.sF;
+      const beta = this.sBeta;
+      for (let n = 0; n < this.trains; n++) {
+        const a = this.tAmp[n];
+        const s = this.gS[n];
+        const q = this.tPeak[n] * (1 - 2 * s * s);
+        unit += a * (s - beta * q);
+        peaked += a * q;
+        const d = a * this.gC[n] * (1 + 4 * beta * this.tPeak[n] * s);
+        hx += d * this.tKx[n];
+        hz += d * this.tKz[n];
+      }
+      pos[o + 1] = f * unit;
+      // The amplitude changes with the depth too (see write()).
+      const along = (unit * this.sDf - f * peaked * this.sDbeta) * this.perDepth;
+      hx = f * hx + along * depthX;
+      hz = f * hz + along * depthZ;
+    }
+    const inv = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
+    nrm[o] = -hx * inv;
+    nrm[o + 1] = inv;
+    nrm[o + 2] = -hz * inv;
+  }
 
   /**
    * Wind for the waves. Applied at once until {@link step} drives the field;
@@ -288,6 +499,9 @@ export class WaveField {
 
   /** Highest possible crest above the mean surface in open water for the current wind and sea. */
   get amplitude(): number {
+    if (this.server) {
+      return this.serverAmplitude;
+    }
     return (SWELL_AMP + CHOP_AMP) * this.gustFactor * this.heightScale + RIPPLE_AMP * this.heightScale;
   }
 
@@ -355,6 +569,9 @@ export class WaveField {
     if (this.frozen) {
       return 0;
     }
+    if (this.server) {
+      return this.serverHeight(wx, wz, t);
+    }
     const along = wx * this.dx + wz * this.dz;
     const cross = -wx * this.dz + wz * this.dx;
     const a = this.gustFactor * this.heightScale;
@@ -385,6 +602,22 @@ export class WaveField {
       nrm[i] = 0;
       nrm[i + 1] = 1;
       nrm[i + 2] = 0;
+      return;
+    }
+    if (this.server) {
+      for (let n = 0; n < this.trains; n++) {
+        const p = this.tKx[n] * wx + this.tKz[n] * wz + this.trainTime(n, t);
+        this.gS[n] = Math.sin(p);
+        this.gC[n] = Math.cos(p);
+      }
+      if (this.bathymetry) {
+        const e = this.reach * 0.5;
+        const depthX = (this.shoalDepth(wx + e, wz) - this.shoalDepth(wx - e, wz)) / (2 * e);
+        const depthZ = (this.shoalDepth(wx, wz + e) - this.shoalDepth(wx, wz - e)) / (2 * e);
+        this.writeServer(pos, nrm, i, this.shoalDepth(wx, wz), depthX, depthZ, true);
+      } else {
+        this.writeServer(pos, nrm, i, DEEP_WATER, 0, 0, false);
+      }
       return;
     }
     const dx = this.dx;
@@ -464,6 +697,10 @@ export class WaveField {
       }
       return;
     }
+    if (this.server) {
+      this.sampleServerGrid(x0, z0, step, cols, rows, t, pos, nrm, shoal);
+      return;
+    }
     const dx = this.dx;
     const dz = this.dz;
     const a = this.gustFactor * this.heightScale;
@@ -522,6 +759,51 @@ export class WaveField {
         n = s3 * r3c + c3 * r3s;
         c3 = c3 * r3c - s3 * r3s;
         s3 = n;
+      }
+    }
+  }
+
+  // sampleGrid for the server's sea: every train's phase advances by a fixed
+  // rotation per column, as in the local sea.
+  private sampleServerGrid(
+    x0: number,
+    z0: number,
+    step: number,
+    cols: number,
+    rows: number,
+    t: number,
+    pos: Float32Array,
+    nrm: Float32Array,
+    shoal: Float32Array | null,
+  ): void {
+    const trains = this.trains;
+    const s = this.gS;
+    const c = this.gC;
+    for (let n = 0; n < trains; n++) {
+      this.gRc[n] = Math.cos(this.tKx[n] * step);
+      this.gRs[n] = Math.sin(this.tKx[n] * step);
+    }
+    let o = 0;
+    for (let j = 0; j < rows; j++) {
+      const z = z0 + j * step;
+      for (let n = 0; n < trains; n++) {
+        const p = this.tKx[n] * x0 + this.tKz[n] * z + this.trainTime(n, t);
+        s[n] = Math.sin(p);
+        c[n] = Math.cos(p);
+      }
+      for (let i = 0; i < cols; i++, o += 3) {
+        if (shoal) {
+          this.writeServer(pos, nrm, o, shoal[o], shoal[o + 1], shoal[o + 2], true);
+        } else {
+          this.writeServer(pos, nrm, o, DEEP_WATER, 0, 0, false);
+        }
+        for (let n = 0; n < trains; n++) {
+          const rc = this.gRc[n];
+          const rs = this.gRs[n];
+          const sn = s[n] * rc + c[n] * rs;
+          c[n] = c[n] * rc - s[n] * rs;
+          s[n] = sn;
+        }
       }
     }
   }

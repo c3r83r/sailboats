@@ -78,6 +78,8 @@ public final class LocalWeather {
     private double baseKnots;
     private double gustiness;
     private double waveHeight;
+    /** Wave period (s) of the weather's sea, 0 = unknown. */
+    private double wavePeriod;
     private double temporal;
     private double advX;
     private double advY;
@@ -110,6 +112,7 @@ public final class LocalWeather {
             baseKnots = s.windKnots();
             gustiness = s.windKnots() > 0.1 ? Math.max(0, s.gustKnots() / s.windKnots() - 1) : 0;
             waveHeight = s.waveHeight();
+            wavePeriod = s.wavePeriod();
             cells = s.clouds() == null ? List.of() : s.clouds();
             if (latest.serverTime() != cellsTime) {
                 trackPhases(cells); // a new state: see which storms grow and which decay
@@ -197,6 +200,11 @@ public final class LocalWeather {
 
     public double waveHeight() {
         return waveHeight;
+    }
+
+    /** Wave period (s) of the weather's sea; 0 until the weather says. */
+    public double wavePeriod() {
+        return wavePeriod;
     }
 
     /** Latest state from weather-service, or null while running on the fallback. */

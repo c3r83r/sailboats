@@ -49,8 +49,6 @@ final class BoardJumps {
     private static final double DT = 0.05;
     /** Board speed: game units/s -> m/s (HUD knots x 0.514). */
     private static final double MPS_PER_UNIT = 4.0 * 0.5144;
-    /** One world unit is roughly five metres (a sloop is ~1.5 units). */
-    private static final double M_PER_UNIT = 5.0;
     private static final double MAX_HEIGHT = 22;
     /** How long the landing verdict stays in the snapshot (HUD toast). */
     static final long LANDING_SHOW_MS = 3500;
@@ -70,7 +68,8 @@ final class BoardJumps {
     // Windsurf.
     static final double WS_MIN_SPEED = 1.6; // has to be planing
     private static final double WS_POP = 2.2; // chop hop off flat water
-    private static final double WAVE_STEEPNESS = 3.0;
+    /** The lip a face throws up in front of a fast board: x the drawn sea's own slope. */
+    private static final double RAMP_GAIN = 4.0;
     private static final double MAX_RAMP_SLOPE = 0.7;
     private static final double WAVE_SPREAD = 0.55;
     private static final double RAMP_KICK = 1.2; // ramp + the rider's own pop off the tail
@@ -85,28 +84,19 @@ final class BoardJumps {
     // ---- Waves --------------------------------------------------------------
 
     /**
-     * Slope of the wave face under the board along its heading (rise per metre,
-     * 0 = flat or going down a back). Wind waves travel downwind with a deep
-     * water wavelength from their period; a board heading out meets the faces.
+     * Ramp under the board, from the slope of the lake's sea under it (SeaState,
+     * the waves the client draws): {@code along} = the rise along its heading,
+     * {@code steepest} = the face's own steepness. A wind sea is short-crested
+     * (directions spread by ~35 degrees), so a board climbing a face at an angle
+     * still meets part of it head on. Steepened by the lip a face throws up in
+     * front of a fast board; 0 = flat or going down a back.
      */
-    static double rampSlope(double x, double y, double heading, double windDir, double waveHeight, long now) {
-        double h = Math.max(0, waveHeight);
-        if (h < 0.05) {
+    static double rampSlope(double along, double steepest) {
+        if (!(along > 0)) {
             return 0;
         }
-        double period = wavePeriod(h);
-        double k = 2 * Math.PI / (1.56 * period * period);
-        double omega = 2 * Math.PI / period;
-        double w = Math.toRadians(windDir);
-        double s = (x * Math.cos(w) + y * Math.sin(w)) * M_PER_UNIT; // metres downwind
-        double t = (now % 3_600_000L) / 1000.0;
-        double phase = k * s - omega * t;
-        double along = Math.cos(Math.toRadians(heading - windDir)); // +1 running downwind
-        // A wind sea is short-crested (directions spread by ~35 degrees), so even
-        // a beam reach meets faces at an angle.
-        double crossing = Math.max(Math.abs(along), WAVE_SPREAD);
-        double slope = 0.5 * h * k * Math.cos(phase) * crossing * WAVE_STEEPNESS * (along >= 0 ? 1 : -1);
-        return Math.max(0, Math.min(MAX_RAMP_SLOPE, slope));
+        double rise = Math.max(along, WAVE_SPREAD * steepest);
+        return Math.max(0, Math.min(MAX_RAMP_SLOPE, rise * RAMP_GAIN));
     }
 
     /** Deep-water period of the local wind sea (s), from its height (m). */

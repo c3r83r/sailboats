@@ -111,10 +111,10 @@ class MultihullTest {
     @Test
     void theBeachCatFliesAHullInABreezeAndCapsizesWhenOverpowered() {
         double flat = Multihulls.spec(VesselClass.CATAMARAN).flatHeel();
-        // Light air, sheets hard in: both hulls in the water.
+        // Light air, trimmed for the reach: both hulls in the water.
         LakeWorld light = lake();
         BoatState calm = boat(light, VesselClass.CATAMARAN);
-        sail(light, calm, T0, 400, LIGHT, 90, 1.0);
+        sail(light, calm, T0, 400, LIGHT, 90, sheet(90));
         assertThat(Math.abs(calm.getHeel())).isLessThanOrEqualTo(flat);
         assertThat(Multihulls.flying(VesselClass.CATAMARAN, calm.getHeel())).isFalse();
 
@@ -154,6 +154,50 @@ class MultihullTest {
         BoatState safe = boat(eased, VesselClass.CATAMARAN);
         sail(eased, safe, T0, 400, STRONG, 60, 0.3);
         assertThat(safe.isCapsized()).isFalse();
+    }
+
+    @Test
+    void sailingFastTheMultihullsFlyAHullOverAWideBandOfWind() {
+        // Trimmed as the helm trims, on a close and a beam reach, in 15 to 25 kn of wind.
+        for (VesselClass vessel : new VesselClass[] {VesselClass.CATAMARAN, VesselClass.TRIMARAN}) {
+            for (double knots : new double[] {FAIR, BREEZY, STRONG}) {
+                for (double off : new double[] {65, 90}) {
+                    LakeWorld world = lake();
+                    BoatState boat = boat(world, vessel);
+                    sail(world, boat, T0, 1200, knots, off, sheet(off));
+                    String what = String.format("%s in %s kn, %s deg off", vessel, knots * 2.5, off);
+                    assertThat(boat.isCapsized()).as(what).isFalse();
+                    assertThat(Multihulls.flying(vessel, boat.getHeel())).as(what).isTrue();
+                }
+            }
+        }
+    }
+
+    @Test
+    void aCrashGybeOnARunLurchesAMultihullButNeverCapsizesIt() {
+        for (VesselClass vessel : new VesselClass[] {VesselClass.CATAMARAN, VesselClass.LUXCAT, VesselClass.TRIMARAN}) {
+            LakeWorld world = lake();
+            BoatState boat = boat(world, vessel);
+            // Running in a strong breeze, sheets eased: the boom swings over with nothing to hold it.
+            long now = sail(world, boat, T0, 200, STRONG, 170, 0.1);
+            double before = boat.getSpeed();
+            now = sail(world, boat, now, 1, STRONG, -170, 0.1);
+            assertThat(boat.getSpeed()).as("%s lost way in the gybe", vessel).isLessThan(before * 0.8);
+            assertThat(Math.abs(boat.getHeel())).as("%s lurched", vessel)
+                .isGreaterThan(Multihulls.spec(vessel).flatHeel())
+                .isLessThanOrEqualTo(Multihulls.spec(vessel).gybeLurch());
+            for (int t = 0; t < 200; t++) {
+                now = sail(world, boat, now, 1, STRONG, -170, 0.1);
+                assertThat(boat.isCapsized()).as("%s after the gybe", vessel).isFalse();
+            }
+            assertThat(Multihulls.flying(vessel, boat.getHeel())).as("%s settled on the run", vessel).isFalse();
+        }
+        // The same gybe still lays a dinghy over hard.
+        LakeWorld world = lake();
+        BoatState omega = boat(world, VesselClass.OMEGA);
+        long now = sail(world, omega, T0, 200, STRONG, 170, 0.1);
+        sail(world, omega, now, 1, STRONG, -170, 0.1);
+        assertThat(Math.abs(omega.getHeel())).isGreaterThan(20.0);
     }
 
     /** Puts the helm over from close-hauled on one tack to close-hauled on the other: {seconds, entry speed, slowest}. */
@@ -293,7 +337,13 @@ class MultihullTest {
         assertThat(speedOn(VesselClass.LUXCAT, FAIR, 90, sheet(90)))
             .isLessThan(speedOn(VesselClass.CATAMARAN, FAIR, 90, sheet(90)) * 0.75)
             .isGreaterThan(speedOn(VesselClass.SLOOP, FAIR, 90, sheet(90)));
-        // A gale, sheets hard in on a beam reach: the beach cat goes over at once, the big one sails on.
+        // Trimmed for a reach in a fair breeze, both hulls stay down.
+        LakeWorld fair = lake();
+        BoatState cruising = boat(fair, VesselClass.LUXCAT);
+        sail(fair, cruising, T0, 600, FAIR, 90, sheet(90));
+        assertThat(Multihulls.flying(VesselClass.LUXCAT, cruising.getHeel())).isFalse();
+        // A gale, sheets hard in on a beam reach: the beach cat goes over at once; the big one
+        // lifts her windward hull a few degrees and sails on.
         LakeWorld world = lake();
         BoatState lux = boat(world, VesselClass.LUXCAT);
         long now = T0;
@@ -303,8 +353,8 @@ class MultihullTest {
             maxHeel = Math.max(maxHeel, Math.abs(lux.getHeel()));
             assertThat(lux.isCapsized()).isFalse();
         }
-        assertThat(maxHeel).as("hardly heels").isLessThan(6.0).isGreaterThan(1.0);
-        assertThat(Multihulls.flying(VesselClass.LUXCAT, lux.getHeel())).isFalse();
+        assertThat(maxHeel).as("a few degrees").isLessThan(8.0).isGreaterThan(Multihulls.spec(VesselClass.LUXCAT).flatHeel());
+        assertThat(Multihulls.flying(VesselClass.LUXCAT, lux.getHeel())).isTrue();
         assertThat(lux.getSpeed()).as("13.6 kn at the most").isCloseTo(VesselClass.LUXCAT.maxSpeed(), org.assertj.core.data.Offset.offset(0.05));
 
         LakeWorld other = lake();
@@ -329,7 +379,8 @@ class MultihullTest {
             world.tick(now, wind(now, 0.2));
             now += 50;
         }
-        assertThat(lux.getSpeed()).as("about 9 kn under power").isBetween(2.0, VesselClass.LUXCAT.motorSpeed());
+        // (the waves surge her a few hundredths either way)
+        assertThat(lux.getSpeed()).as("about 9 kn under power").isBetween(2.0, VesselClass.LUXCAT.motorSpeed() + 0.05);
         assertThat(lux.isEngineDown()).as("an inboard's props are in the water while it runs").isTrue();
         BoatStateDto dto = world.tick(now, wind(now, 0.2)).boats().get(0);
         now += 50;

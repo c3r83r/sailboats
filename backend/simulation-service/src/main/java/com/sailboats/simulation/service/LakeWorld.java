@@ -11,6 +11,7 @@ import com.sailboats.common.dto.PointDto;
 import com.sailboats.common.dto.ProjectileDto;
 import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.SimulationSnapshotDto;
+import com.sailboats.common.dto.WaveSystemDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.common.dto.WorldMapDto;
 import com.sailboats.simulation.model.BoatState;
@@ -88,6 +89,8 @@ public class LakeWorld {
     private static final double LIGHTNING_RADIUS = 1.2;
     private static final double LIGHTNING_DAMAGE = 20.0;
     private static final long FORECAST_RESEND_MS = 5000;
+    /** The wave systems go out this often (ms) even when none was born or died. */
+    private static final long SEA_RESEND_MS = 1000;
     // Boards (windsurf, kite): no anchor; deep water drifts them downwind, in the
     // shallows the rider simply stands on the bottom.
     private static final double BOARD_DRIFT = 0.18;
@@ -350,6 +353,14 @@ public class LakeWorld {
 
     // Prevailing wind chosen at creation; the weather swings around it.
     private final double windDirection;
+    /** The waves: simulated here, drawn by the clients from the same numbers. */
+    private final SeaState sea = new SeaState();
+    private final SeaState.Depths seaDepths = this::seaDepth;
+    /** The water's velocity under the hull being moved (units/s) and the change of its speed (units/s^2). */
+    private final double[] waveCarry = new double[3];
+    private long tickNow;
+    private int seaSentRevision = -1;
+    private long seaSentAt = Long.MIN_VALUE;
     private final long seed;
     private final long createdAtMs;
     private final WeatherSettingsDto weatherSettings;
@@ -784,6 +795,8 @@ public class LakeWorld {
         maintainBots(now);
         strikesThisTick = weather.beginTick(now, latestWeather);
         strikesToSend.addAll(strikesThisTick);
+        tickNow = now;
+        sea.update(now, weather.baseDirection(), weather.headlineKnots(), waveHeight(), weather.wavePeriod(), frozen);
         applyLightning(now);
         double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight());
         for (BoatState boat : boats.values()) {
@@ -975,8 +988,10 @@ public class LakeWorld {
             }
 
             double headingRad = Math.toRadians(nextHeading);
-            double nextX = boat.getX() + Math.cos(headingRad) * nextSpeed * DELTA_SECONDS;
-            double nextY = boat.getY() + Math.sin(headingRad) * nextSpeed * DELTA_SECONDS;
+            // The waves carry her and speed her up down a face (SeaState).
+            nextSpeed += rideWaves(boat, headingRad, nextSpeed);
+            double nextX = boat.getX() + (Math.cos(headingRad) * nextSpeed + waveCarry[0]) * DELTA_SECONDS;
+            double nextY = boat.getY() + (Math.sin(headingRad) * nextSpeed + waveCarry[1]) * DELTA_SECONDS;
 
             // Drift: a boat with drawing sails makes leeway sideways (the heeling
             // force, podręcznik s. 34, 101); an idle one is blown downwind.
@@ -1014,7 +1029,8 @@ public class LakeWorld {
                 && windUnits > CRASH_GYBE_WIND && boat.getHeelLoad() < CRASH_GYBE_SHEET && !boat.isBot()) {
                 nextSpeed *= 0.6;
                 // Thrown onto the new leeward side (heel sign: wind from the new side).
-                boat.setHeel(-side * Math.min(45, 10 * windUnits));
+                // A dinghy can be laid flat; a multihull only pops its new windward hull up.
+                boat.setHeel(-side * Multihulls.gybeLurch(vessel, Math.min(45, 10 * windUnits)));
             }
             boat.setWindSide(side);
 
@@ -1080,6 +1096,47 @@ public class LakeWorld {
     }
 
     /**
+     * The waves under a hull heading `headingRad` at `speed` through the water:
+     * returns the change of that speed this tick (down a face she speeds up,
+     * up the next she slows) and leaves the water's own velocity, which carries
+     * her over the ground, in waveCarry[0..1].
+     */
+    private double rideWaves(BoatState boat, double headingRad, double speed) {
+        if (boat.isAirborne() || !Double.isFinite(speed)) {
+            waveCarry[0] = 0;
+            waveCarry[1] = 0;
+            return 0;
+        }
+        double length = Math.max(0.3, 2 * boat.getVessel().collisionRadius());
+        sea.carry(boat.getX(), boat.getY(), headingRad, length, speed, tickNow, seaDepths, waveCarry);
+        return waveCarry[2] * DELTA_SECONDS;
+    }
+
+    /** Water depth the waves feel at (x, y): the lake bed the clients draw, a lagoon much shallower. */
+    private double seaDepth(double x, double y) {
+        return SeaState.depthOf(terrain.heightAt(x, y), terrain.inShoal(x, y));
+    }
+
+    /** The sea for the clients: about once a second, at once when a wave system is born or dies. */
+    private List<WaveSystemDto> seaToSend(long now) {
+        if (sea.revision() == seaSentRevision && now - seaSentAt < SEA_RESEND_MS) {
+            return null;
+        }
+        seaSentRevision = sea.revision();
+        seaSentAt = now;
+        return sea.snapshot();
+    }
+
+    /** Surface height (units) of the lake's sea at (x, y) now, as the clients draw it. */
+    double seaHeightForTest(double x, double y) {
+        return sea.heightAt(x, y, tickNow, seaDepths);
+    }
+
+    SeaState seaForTest() {
+        return sea;
+    }
+
+    /**
      * Jet ski: a light planing hull pushed by a water jet. The throttle sets the
      * speed (quick to answer, slowed by a chop), the handlebar turns the jet -
      * so with the throttle closed it hardly steers at all, and at top speed it
@@ -1122,8 +1179,9 @@ public class LakeWorld {
         double nextHeading = normalizeHeading(boat.getHeading() + turn * DELTA_SECONDS);
 
         double headingRad = Math.toRadians(nextHeading);
-        double nextX = boat.getX() + Math.cos(headingRad) * speed * DELTA_SECONDS;
-        double nextY = boat.getY() + Math.sin(headingRad) * speed * DELTA_SECONDS;
+        speed += rideWaves(boat, headingRad, speed);
+        double nextX = boat.getX() + (Math.cos(headingRad) * speed + waveCarry[0]) * DELTA_SECONDS;
+        double nextY = boat.getY() + (Math.sin(headingRad) * speed + waveCarry[1]) * DELTA_SECONDS;
         if (Math.abs(speed) < 0.3) {
             // Idling, it is just a small hull in the wind.
             double windRad = Math.toRadians(localDir);
@@ -1160,8 +1218,9 @@ public class LakeWorld {
         double speed = MotorYacht.step(boat, clampFinite(boat.getThrottle(), -1, 1), clampFinite(boat.getRudder(), -1, 1),
             Math.min(WAVE_DRAG_MAX_HEIGHT, waves), DELTA_SECONDS);
         double headingRad = Math.toRadians(boat.getHeading());
-        double nextX = boat.getX() + Math.cos(headingRad) * speed * DELTA_SECONDS;
-        double nextY = boat.getY() + Math.sin(headingRad) * speed * DELTA_SECONDS;
+        speed += rideWaves(boat, headingRad, speed);
+        double nextX = boat.getX() + (Math.cos(headingRad) * speed + waveCarry[0]) * DELTA_SECONDS;
+        double nextY = boat.getY() + (Math.sin(headingRad) * speed + waveCarry[1]) * DELTA_SECONDS;
         if (Math.abs(speed) < MotorYacht.IDLE_SPEED) {
             // Idling, the wind drifts the high superstructure.
             double windRad = Math.toRadians(localDir);
@@ -1390,7 +1449,11 @@ public class LakeWorld {
             waveDrag = 1 - (1 - waveDrag) * LAGOON_WAVES;
         }
         if (!kite) {
-            slope = BoardJumps.rampSlope(boat.getX(), boat.getY(), heading, localDir, waves, now);
+            // The faces of the lake's own waves, the ones the client draws.
+            sea.gradient(boat.getX(), boat.getY(), now, seaDepths, waveCarry);
+            double rad = Math.toRadians(heading);
+            double along = waveCarry[0] * Math.cos(rad) + waveCarry[1] * Math.sin(rad);
+            slope = BoardJumps.rampSlope(along, Math.hypot(waveCarry[0], waveCarry[1]));
             boat.setRamp(BoardJumps.rampLevel(slope));
         }
         if (!kite && rigUp) {
@@ -1437,8 +1500,9 @@ public class LakeWorld {
         double nextHeading = normalizeHeading(heading + turn * DELTA_SECONDS);
 
         double headingRad = Math.toRadians(nextHeading);
-        double nextX = boat.getX() + Math.cos(headingRad) * nextSpeed * DELTA_SECONDS;
-        double nextY = boat.getY() + Math.sin(headingRad) * nextSpeed * DELTA_SECONDS;
+        nextSpeed += rideWaves(boat, headingRad, nextSpeed);
+        double nextX = boat.getX() + (Math.cos(headingRad) * nextSpeed + waveCarry[0]) * DELTA_SECONDS;
+        double nextY = boat.getY() + (Math.sin(headingRad) * nextSpeed + waveCarry[1]) * DELTA_SECONDS;
         // No anchor: in deep water rider + rig drift downwind; in the shallows the
         // rider stands on the bottom.
         boolean standing = boardStands(nextX, nextY);
@@ -1983,6 +2047,7 @@ public class LakeWorld {
             .forecast(forecastToSend(now))
             .lightning(strikes)
             .season(season)
+            .sea(seaToSend(now))
             .build();
     }
 

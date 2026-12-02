@@ -321,3 +321,73 @@ describe('WaveField driven by step()', () => {
     expect(waves.height(12, -7, 321.5)).toBeCloseTo(before, 9);
   });
 });
+
+describe('WaveField drawing the server sea', () => {
+  const E = 1_700_000_000_000;
+  const fair = { epoch: E, direction: 90, kScale: 1, swell: 1, ripple: 1 };
+
+  it('draws the server sea exactly: the same surface at the same server time (SeaStateTest golden value)', () => {
+    const w = new WaveField();
+    expect(w.setServerSea([fair], 10, E + 2500, 0)).toBe(true);
+    expect(w.serverDriven).toBe(true);
+    expect(w.height(3, 4, 10)).toBeCloseTo(-0.0508027, 6);
+    // One scene second later is one server second later.
+    const later = new WaveField();
+    later.setServerSea([fair], 0, E + 3500, 0);
+    expect(w.height(3, 4, 11)).toBeCloseTo(later.height(3, 4, 0), 9);
+    expect(w.amplitude).toBeCloseTo(0.133, 9);
+  });
+
+  it('samples points and grids of the server sea consistently with its height', () => {
+    const w = new WaveField();
+    w.setServerSea([fair, { epoch: E + 9000, direction: 150, kScale: 0.8, swell: 0.6, ripple: 0.5 }], 5, E + 20_000, 0);
+    const cols = 5;
+    const rows = 4;
+    const pos = new Float32Array(3 * cols * rows);
+    const nrm = new Float32Array(3 * cols * rows);
+    w.sampleGrid(2, 3, 0.7, cols, rows, 5, pos, nrm, null);
+    const one = new Float32Array(3);
+    const oneN = new Float32Array(3);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const o = 3 * (j * cols + i);
+        const x = 2 + i * 0.7;
+        const z = 3 + j * 0.7;
+        expect(pos[o + 1]).toBeCloseTo(w.height(x, z, 5), 5);
+        w.sampleInto(x, z, 5, one, oneN, 0);
+        expect(one[1]).toBeCloseTo(pos[o + 1], 5);
+        // The normal leans away from the uphill side.
+        const e = 1e-3;
+        const hx = (w.height(x + e, z, 5) - w.height(x - e, z, 5)) / (2 * e);
+        expect(nrm[o] / nrm[o + 1]).toBeCloseTo(-hx, 3);
+      }
+    }
+  });
+
+  it('eases the amplitudes toward each snapshot and lets a dead system die away', () => {
+    const w = new WaveField();
+    w.setServerSea([fair], 0, E + 1000, 0);
+    w.setServerSea([{ ...fair, swell: 2, ripple: 2 }], 0.1, E + 1100, 0.1);
+    expect(w.amplitude).toBeGreaterThan(0.133);
+    expect(w.amplitude).toBeLessThan(0.266);
+    // The system is gone from the snapshot: it fades out instead of vanishing.
+    w.setServerSea([], 0.2, E + 1200, 0.1);
+    expect(w.amplitude).toBeGreaterThan(0);
+    for (let i = 0; i < 100; i++) {
+      w.setServerSea([], 0.3 + i * 0.1, E + 1300 + i * 100, 0.1);
+    }
+    expect(w.amplitude).toBe(0);
+    expect(w.height(1, 2, 10)).toBe(0);
+  });
+
+  it('keeps the local sea until there is a server clock, and on the ice draws nothing', () => {
+    const w = new WaveField();
+    expect(w.setServerSea([fair], 0, Number.NaN, 0)).toBe(false);
+    expect(w.serverDriven).toBe(false);
+    w.setServerSea([fair], 0, E, 0);
+    w.setFrozen(true);
+    expect(w.height(3, 4, 0)).toBe(0);
+    w.clearServerSea();
+    expect(w.serverDriven).toBe(false);
+  });
+});

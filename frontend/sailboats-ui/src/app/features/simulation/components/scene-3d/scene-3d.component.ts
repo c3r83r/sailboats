@@ -24,6 +24,7 @@ import {
   Port,
   Projectile,
   Season,
+  WaveSystem,
   WeatherState,
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
@@ -190,6 +191,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() weather: WeatherState | null = null;
   /** Client time (ms) the weather arrived, to extrapolate cloud drift. */
   @Input() weatherReceivedAt = 0;
+  /** The lake's waves as the server simulates them (null = an older server: the local sea). */
+  @Input() sea: WaveSystem[] | null = null;
   /** Latest lightning strikes (new ids flash). */
   @Input() lightning: LightningStrike[] = [];
   /** Detail level (pixel ratio, clouds, rain). */
@@ -709,8 +712,13 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const playerPose = focusId ? this.interp.get(focusId) : undefined;
     frame.focusX = playerPose ? playerPose.x : this.worldWidth / 2;
     frame.focusY = playerPose ? playerPose.y : this.worldHeight / 2;
-    // The sea eases into each weather update instead of jumping (see WaveField.step).
-    this.waves.step(t, frame.focusX, frame.focusY);
+    if (this.sea) {
+      // The server's sea, at the moment the boats are shown: they ride the waves that carry them.
+      this.waves.setServerSea(this.sea, t, this.interp.clockMs, dt);
+    } else {
+      // An older server: the local sea eases into each weather update (see WaveField.step).
+      this.waves.step(t, frame.focusX, frame.focusY);
+    }
     if (playerPose?.snapped) {
       // Teleport (respawn / lake change): jump the camera, don't smear a wake.
       chase.snapNextFrame();

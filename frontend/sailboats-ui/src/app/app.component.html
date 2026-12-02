@@ -396,6 +396,7 @@
             [map]="worldMap$ | async"
             [weather]="weather$ | async"
             [weatherReceivedAt]="(weatherReceivedAt$ | async) ?? 0"
+            [sea]="sea$ | async"
             [lightning]="(lightning$ | async) ?? []"
             [quality]="graphicsQuality"
             [worldWidth]="((world$ | async)?.width) ?? 28"

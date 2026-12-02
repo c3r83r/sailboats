@@ -65,11 +65,15 @@ kotwicy przy nabrzeżu naprawia się kadłub. Rozpędza się do ok. 26 kn. Jest 
 jachtu szkodzi głównie skuterowi.
 
 **Katamarany i trimaran** sterujesz jak jachtem (ster, grot, fok, **K** kotwica), ale nie przechylają się
-jak jednokadłubowce: dopóki wszystkie kadłuby są w wodzie, stoją prawie płasko, a gdy nacisk żagli przeważy,
-nawietrzny kadłub (na trimaranie pływak) unosi się nad wodę — panel pokazuje wtedy „KADŁUB / PŁYWAK W GÓRZE”,
-a na katamaranie załoga wychodzi na trapez. Tak płyną najszybciej, ale dalej przechył szybko rośnie i mały
-katamaran (ok. 30°) albo trimaran (ok. 16°) się wywraca: luzuj szoty. Katamaran luksusowy przechyla się
-najwyżej o kilka stopni i się nie wywraca. Lekki katamaran w linii wiatru szybko traci prędkość, więc zwrot
+jak jednokadłubowce: dopóki wszystkie kadłuby są w wodzie, stoją prawie płasko. Gdy płyną szybko w bryzie
+(bajdewind, półwiatr), nawietrzny kadłub (na trimaranie pływak) unosi się nad wodę — mały katamaran od ok.
+9–12 kn wiatru, trimaran już od ok. 7–9 kn. Panel pokazuje wtedy „KADŁUB / PŁYWAK W GÓRZE”, a na katamaranie
+załoga wychodzi na trapez. Tak płyną najszybciej. Z szotami dobranymi do kursu wywrotka grozi dopiero w bardzo
+mocnym wietrze (mały katamaran od ok. 29 kn w bajdewindzie, trimaran od ok. 33 kn). Szoty wybrane do oporu na
+półwietrze przewracają oba już przy 20–22 kn, gdy przechył dojdzie do ok. 30° (katamaran) albo 16° (trimaran):
+luzuj szoty. Niekontrolowany zwrot przez rufę na chwilę podrywa kadłub, ale wielokadłubowca nie wywraca.
+Katamaran luksusowy unosi kadłub dopiero mocno dociśnięty (szoty wybrane w ponad 20 kn albo bajdewind w ok.
+30 kn), tylko o kilka stopni, i się nie wywraca. Lekki katamaran w linii wiatru szybko traci prędkość, więc zwrot
 przez sztag rób z rozpędem. Trimaran jest naprawdę wielki: wchodzi na mieliznę dziobem lub pływakiem (a nie
 środkiem), cały mieści się w akwenie i wypływa z portu tam, gdzie się zmieści. Katamaran luksusowy i trimaran
 mają **silniki stacjonarne**: nie ma czego opuszczać, **P** uruchamia je albo gasi, **R/V** przestawia manetkę.
@@ -244,6 +248,20 @@ i laguny mają głębokość jak wyżej), a dalej otwarta woda szybko robi się 
 dużym akwenie, do ok. 27 m na otwartym morzu mega i giga. Huraganowa fala ma tam 9–16 m, a na
 płyciznach przy brzegu się załamuje. W lagunie zostaje z niej drobna
 zmarszczka. Na krawędzi akwenu jednostka ślizga się wzdłuż granicy, zamiast się na niej zatrzymywać.
+
+**Fale to fizyka, nie tylko obraz.** Serwer liczy morze akwenu (`SeaState`), a klient w 3D rysuje
+dokładnie tę samą powierzchnię w tej samej chwili zegara serwera, więc łódź płynie po tych falach, które
+ją niosą. Morze to układy fal: długa martwa fala z wiatrem, krótsza fala krzyżująca i drobna zmarszczka.
+Każdy układ ma stały kierunek i długość fali. Gdy wiatr skręci albo zmieni się okres, nowy układ narasta,
+a stary w ciągu ok. 45 s wygasa. Nic się nie przeskakuje ani nie obraca w miejscu. Fala działa na kadłub
+tak jak w liniowej teorii fal:
+- woda pod powierzchnią krąży (na grzbiecie płynie z falą, w dolinie pod falę) i przenosi łódź po dnie;
+- prędkość łodzi względem wody rośnie, gdy zjeżdża po przedniej ścianie fali, i spada na tylnej ścianie
+  fali przed nią. Łódź płynąca mniej więcej z prędkością fali łapie ją i jest niesiona (zalążek surfingu).
+
+Działa to na łodzie żaglowe, deski, skuter i motorówkę. Liczy się różnica między dziobem a rufą, więc długi
+trimaran przejeżdża po krótkiej fali, a deskę ona szarpie. Skoki windsurfera wychodzą z prawdziwych ścian
+tych samych fal. Na kotwicy i na lodzie fal nie ma.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 **Mega i giga akweny.** Poza małymi, średnimi i dużymi są dwa ogromne rozmiary: **mega** (ok. 4,2 × 2,4 km,
