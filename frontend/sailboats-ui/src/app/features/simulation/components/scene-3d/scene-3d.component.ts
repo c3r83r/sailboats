@@ -56,6 +56,7 @@ import { LightningLayer } from '../../render/scene3d/lightning-layer';
 import { RainLayer } from '../../render/scene3d/rain-layer';
 import { IceSurface } from '../../render/scene3d/ice-surface';
 import { SnowLayer } from '../../render/scene3d/snow-layer';
+import { BirdLayer } from '../../render/scene3d/bird-layer';
 import {
   SailVisualState,
   ThrottledErrorLog,
@@ -440,6 +441,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       new RainLayer(scene),
       new SnowLayer(scene),
       new LightningLayer(scene),
+      new BirdLayer(scene, this.groundAt, this), // the lake's size: this view's worldWidth / worldHeight
     ];
     this.wake = new WakeEffect(scene);
     this.boatFactory = new BoatModelFactory();
