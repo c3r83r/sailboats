@@ -222,10 +222,11 @@ final class WeatherTimeline {
             case "slow" -> switch (next) {
                 case CALM, FAIR, BREEZY -> 1.4;
                 case THUNDERSTORM, GALE -> 0.6;
+                case HURRICANE -> 0.3;
                 default -> 1.0;
             };
             case "very_dynamic" -> switch (next) {
-                case BREEZY, SHOWERS, THUNDERSTORM, GALE -> 1.5;
+                case BREEZY, SHOWERS, THUNDERSTORM, GALE, HURRICANE -> 1.5;
                 case CALM, FOG -> 0.6;
                 default -> 1.0;
             };

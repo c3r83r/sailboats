@@ -120,7 +120,7 @@ class WeatherModelTest {
         double last = hits[blocks - 1] / (double) runs;
         assertThat(first).as("short-range accuracy").isGreaterThan(0.8);
         assertThat(last).as("long-range accuracy").isLessThan(first);
-        // Long range is still better than a random guess among 8 regimes.
+        // Long range is still better than a random guess among the regimes.
         assertThat(last).isGreaterThan(0.25);
     }
 
@@ -216,7 +216,8 @@ class WeatherModelTest {
                     boolean trouble = false;
                     for (double ahead = 0; ahead <= 60; ahead += 5) {
                         Regime r = model.timeline().at(gm + ahead).regime();
-                        trouble |= r == Regime.SHOWERS || r == Regime.THUNDERSTORM || r == Regime.GALE;
+                        trouble |= r == Regime.SHOWERS || r == Regime.THUNDERSTORM || r == Regime.GALE
+                            || r == Regime.HURRICANE;
                     }
                     rough += trouble ? 1 : 0;
                 }
@@ -314,6 +315,77 @@ class WeatherModelTest {
         assertThat(s).isEqualTo(WeatherSettingsDto.DEFAULT);
         assertThat(WeatherSettingsDto.normalize(new WeatherSettingsDto("FIXED", "Tornado", null)).regime())
             .isEqualTo("fair");
+        // Dynamic weather keeps a known starting regime, and only a known one.
+        assertThat(WeatherSettingsDto.normalize(new WeatherSettingsDto("dynamic", " Hurricane", "slow")))
+            .isEqualTo(new WeatherSettingsDto("dynamic", "hurricane", "slow"));
+        assertThat(WeatherSettingsDto.normalize(new WeatherSettingsDto("dynamic", "tornado", null)))
+            .isEqualTo(WeatherSettingsDto.DEFAULT);
+    }
+
+    @Test
+    void aHurricaneBlowsAtHurricaneForceAndRaisesAHugeSea() {
+        WeatherModel hurricane = new WeatherModel(lake(5, new WeatherSettingsDto("fixed", "hurricane", null)));
+        WeatherModel gale = new WeatherModel(lake(5, new WeatherSettingsDto("fixed", "gale", null)));
+        for (double gm = 0; gm <= 60; gm += 1) {
+            hurricane.update(at(gm));
+            gale.update(at(gm));
+        }
+        var s = hurricane.latest().state();
+        assertThat(s.regime()).isEqualTo("hurricane");
+        // Force 12 on the HUD (64 kn and more), gusting higher still.
+        assertThat(s.windKnots() * WeatherModel.DISPLAY_KNOTS).as("wind, kn").isGreaterThanOrEqualTo(64.0);
+        assertThat(s.gustKnots()).isGreaterThan(s.windKnots() * 1.2);
+        // The Beaufort sea of a hurricane: well over 12 m, far above a gale's.
+        assertThat(s.waveHeight()).as("sea, m").isGreaterThan(12.0);
+        assertThat(s.waveHeight()).isGreaterThan(gale.latest().state().waveHeight() * 1.8);
+        assertThat(s.wavePeriod()).as("period, s").isGreaterThan(8.0);
+        // A deep low, torrential rain, poor visibility; the warning replaces the gale's.
+        assertThat(s.pressure()).isLessThan(970.0);
+        assertThat(s.rain()).isGreaterThanOrEqualTo(0.8);
+        assertThat(s.visibility()).isLessThan(gale.latest().state().visibility());
+        assertThat(s.warnings()).contains("hurricane").doesNotContain("gale");
+        assertThat(gale.latest().state().warnings()).contains("gale").doesNotContain("hurricane");
+    }
+
+    @Test
+    void aHurricaneOnlyGrowsOutOfAGaleAndBlowsOutIntoOne() {
+        for (Regime r : Regime.values()) {
+            for (double hour = 0; hour < 24; hour += 1) {
+                double w = r.transitionWeight(Regime.HURRICANE, hour);
+                if (r == Regime.GALE) {
+                    assertThat(w).as("gale -> hurricane at %s h", hour).isPositive()
+                        .isLessThan(r.transitionWeight(Regime.BREEZY, hour) / 3); // rare
+                } else {
+                    assertThat(w).as("%s -> hurricane", r).isZero();
+                }
+            }
+        }
+        double toGale = Regime.HURRICANE.transitionWeight(Regime.GALE, 12);
+        for (Regime next : Regime.values()) {
+            if (next != Regime.GALE) {
+                assertThat(Regime.HURRICANE.transitionWeight(next, 12)).as("hurricane -> %s", next).isLessThan(toGale);
+            }
+        }
+    }
+
+    @Test
+    void aDynamicLakeCanStartWithTheWeatherOfYourChoice() {
+        for (String start : WeatherSettingsDto.REGIMES) {
+            WeatherModel model = new WeatherModel(lake(8, new WeatherSettingsDto("dynamic", start, "dynamic")));
+            model.update(at(1));
+            assertThat(model.latest().state().regime()).as("start").isEqualTo(start);
+            // ... and then the weather moves on as on any dynamic lake.
+            model.timeline().extendTo(24 * 60);
+            assertThat(model.timeline().segments().get(0).end()).as("%s lasts", start).isLessThan(24 * 60);
+            assertThat(model.timeline().segments().stream().map(WeatherTimeline.Segment::regime).distinct().count())
+                .as("%s: regimes in a day", start).isGreaterThan(2);
+        }
+        // Without a choice the lake opens gently, as before.
+        for (long seed = 1; seed <= 30; seed++) {
+            WeatherModel model = new WeatherModel(lake(seed, new WeatherSettingsDto("dynamic", null, "dynamic")));
+            assertThat(model.timeline().segments().get(0).regime()).as("seed %d", seed)
+                .isIn(Regime.CALM, Regime.FAIR, Regime.BREEZY);
+        }
     }
 
     /**

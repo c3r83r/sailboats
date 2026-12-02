@@ -6,6 +6,7 @@ describe('weather format', () => {
     expect(beaufort(10)).toBe(3);
     expect(beaufort(15)).toBe(4);
     expect(beaufort(displayKnots(14.5))).toBe(8); // a game "gale" is a real 8 B gale (podręcznik s. 145)
+    expect(beaufort(displayKnots(26))).toBe(12); // ... and a game hurricane a real hurricane (65 kn)
     expect(beaufort(70)).toBe(12);
   });
 
@@ -37,7 +38,12 @@ describe('weather format', () => {
 
   it('describes lake weather settings', () => {
     expect(settingsLabel({ mode: 'fixed', regime: 'thunderstorm' })).toContain('burza');
-    expect(settingsLabel({ mode: 'dynamic', pace: 'very_dynamic' })).toContain('bardzo dynamiczna');
+    expect(settingsLabel({ mode: 'fixed', regime: 'hurricane' })).toBe('🌀 stała: huragan');
+    expect(settingsLabel({ mode: 'dynamic', pace: 'very_dynamic' })).toBe('🔄 zmienna (bardzo dynamiczna)');
+    // Changing weather that starts from a chosen regime.
+    expect(settingsLabel({ mode: 'dynamic', pace: 'slow', regime: 'hurricane' })).toBe('🔄 zmienna (powolna), od: 🌀 huragan');
+    // An unknown regime (a newer server) is left out rather than shown as "undefined".
+    expect(settingsLabel({ mode: 'dynamic', pace: 'dynamic', regime: 'tornado' as never })).toBe('🔄 zmienna (dynamiczna)');
     expect(settingsLabel(undefined)).toBe('');
   });
 

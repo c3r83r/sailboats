@@ -21,6 +21,10 @@ public enum Regime {
     THUNDERSTORM(9.0, 0.60, 0.80, 0.80, 1.00, 0.00, 1000, 0.25, 0.55, 0.10,  1.0, 1.00,   20,  50),
     // Cold front: towering cumulonimbus and squalls rather than a low stratus deck.
     GALE(       14.5, 0.50, 0.90, 0.55, 0.10, 0.00,  990, 0.30, 0.60, 0.00,  0.8, 1.00,   40, 100),
+    // Hurricane (12 B): 65 kn on the HUD (gusts near 90), a deep low, torrential
+    // rain bands and spray that cut the visibility, a 13 m sea. Only a gale can
+    // deepen into one; it blows itself out back into a gale.
+    HURRICANE(  26.0, 0.35, 1.00, 0.90, 0.30, 0.30,  960, 0.50, 0.90, 0.00,  0.8, 1.00,   30,  70),
     FOG(         2.0, 0.10, 0.95, 0.00, 0.00, 0.90, 1020, 0.95, 0.10, 0.00,  0.0, 1.00,   30,  90);
 
     final double windKnots;
@@ -57,9 +61,12 @@ public enum Regime {
         this.maxMinutes = maxMinutes;
     }
 
-    /** Arrival behind a cold front: wind veers sharply and the change is abrupt. */
+    /**
+     * Arrival behind a cold front: wind veers sharply and the change is abrupt.
+     * A hurricane's wall of wind comes in just as fast.
+     */
     boolean coldFront() {
-        return this == THUNDERSTORM || this == GALE;
+        return this == THUNDERSTORM || this == GALE || this == HURRICANE;
     }
 
     /**
@@ -104,7 +111,10 @@ public enum Regime {
                 case FAIR -> 0.35; case SHOWERS -> 0.3; case BREEZY -> 0.25; case GALE -> 0.1; default -> 0;
             };
             case GALE -> switch (next) {
-                case BREEZY -> 0.4; case SHOWERS -> 0.3; case OVERCAST -> 0.3; default -> 0;
+                case BREEZY -> 0.4; case SHOWERS -> 0.3; case OVERCAST -> 0.3; case HURRICANE -> 0.08; default -> 0;
+            };
+            case HURRICANE -> switch (next) {
+                case GALE -> 0.6; case SHOWERS -> 0.25; case OVERCAST -> 0.15; default -> 0;
             };
             case FOG -> switch (next) {
                 case CALM -> 0.4; case FAIR -> 0.4; case OVERCAST -> 0.2; default -> 0;
