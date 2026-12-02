@@ -7,6 +7,8 @@ import { RouterLink } from '@angular/router';
 import { Store } from '@ngrx/store';
 import { combineLatest } from 'rxjs';
 import { ControlPanelComponent } from './features/simulation/components/control-panel/control-panel.component';
+import { AircraftPanelComponent } from './features/simulation/components/aircraft-panel/aircraft-panel.component';
+import { AircraftHud, aircraftHint, aircraftHud, neutralAircraft, stepAircraft } from './features/simulation/helm/aircraft-helm';
 import { MarkPlacement, WaterCanvasComponent } from './features/simulation/components/water-canvas/water-canvas.component';
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
@@ -129,6 +131,7 @@ type ConnectionState = 'offline' | 'connecting' | 'live';
     FormsModule,
     RouterLink,
     ControlPanelComponent,
+    AircraftPanelComponent,
     WaterCanvasComponent,
     Scene3dComponent,
     WeatherPanelComponent,
@@ -280,6 +283,9 @@ export class AppComponent implements OnInit, OnDestroy {
   autoTrim = false; // T key: auto-trim assist keeps both sheets at the optimum
   playerHealth = 100;
   playerRepairing = false;
+  /** The player's boat as last sent, and the aircraft panel's read-outs (null when not flying an aircraft). */
+  private playerBoat: BoatState | null = null;
+  airHud: AircraftHud | null = null;
 
   // Gunnery: charge a side while its key is held, fire on release, then cool down.
   chargingSide: FireSide | null = null;
@@ -432,9 +438,13 @@ export class AppComponent implements OnInit, OnDestroy {
     return seasonLabel(lake.season);
   }
 
-  /** The picker offers only the craft of this lake's season. */
+  /** The picker offers only the craft of this lake's season (the aircraft in a group of their own). */
   get vesselOptions(): VesselSpec[] {
-    return this.vesselsBySeason[this.season];
+    return this.vesselsBySeason[this.season].filter((v) => !v.air);
+  }
+
+  get aircraftOptions(): VesselSpec[] {
+    return this.vesselsBySeason[this.season].filter((v) => !!v.air);
   }
 
   /** Fixed weathers for a new lake of the chosen season. */
@@ -460,6 +470,9 @@ export class AppComponent implements OnInit, OnDestroy {
     const v = this.vessel;
     const kind = this.boardKind;
     const b = this.boardInfo;
+    if (v.air) {
+      return this.airHud ? aircraftHint(v.air, this.airHud) : '';
+    }
     if (v.motor) {
       const throttle = this.controls.throttle ?? 0;
       if (v.id === 'motoryacht') {
@@ -813,6 +826,14 @@ export class AppComponent implements OnInit, OnDestroy {
       this.resetControls();
     }
     this.playerWasSunk = sunk;
+    this.playerBoat = player;
+    this.updateAirHud();
+  }
+
+  /** The aircraft panel's numbers: the server's flight state and our own levers. */
+  private updateAirHud(): void {
+    const air = this.vessel.air;
+    this.airHud = air ? aircraftHud(air, this.playerBoat, this.controls) : null;
   }
 
   /**
@@ -976,6 +997,31 @@ export class AppComponent implements OnInit, OnDestroy {
           return;
         case 'k': // no anchor on a board
         case 'm': // no jib
+          return;
+      }
+    }
+
+    const air = this.vessel.air;
+    if (air) {
+      switch (key) {
+        case 'x': // the levers that stay put back to a hover / idle
+          if (!event.repeat) {
+            this.controls = neutralAircraft(this.controls, air);
+            this.recomputeAndDispatch();
+          }
+          return;
+        case 'k': // nothing of a boat's to work: no anchor, sails, trim, outboard or kite
+        case 't':
+        case 'm':
+        case 'g':
+        case 'f':
+        case 'q':
+        case 'e':
+        case 'o':
+        case 'p':
+        case 'r':
+        case 'v':
+        case 'z':
           return;
       }
     }
@@ -1352,6 +1398,10 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (vessel !== this.playerVessel) {
       this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
+    } else if (VESSELS[vessel]?.air && this.playerBoat?.flying !== true) {
+      // The same aircraft again, landed or afloat: back to its landing site, levers home.
+      this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
+      this.resetControls();
     }
     this.showVesselPicker = false;
   }
@@ -1520,6 +1570,24 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.aboardBoat) {
       return; // crew: the captain has the helm
     }
+    const air = this.vessel.air;
+    if (air) {
+      this.controls = stepAircraft(
+        this.controls,
+        air,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          ahead: this.pressed.has('w'),
+          back: this.pressed.has('s'),
+          up: this.pressed.has(' '),
+          down: this.pressed.has('shift'),
+        },
+        dt,
+      );
+      this.recomputeAndDispatch();
+      return;
+    }
     if (this.vessel.motor) {
       const left = this.pressed.has('a');
       const right = this.pressed.has('d');
@@ -1607,8 +1675,8 @@ export class AppComponent implements OnInit, OnDestroy {
     let sailTrim: number;
     let heelLoad: number;
     const board = this.boardKind;
-    if (this.vessel.motor) {
-      // Engine only: no sails to read out, nothing for the wind to do.
+    if (this.vessel.motor || this.vessel.air) {
+      // Engine only (or an aircraft): no sails to read out, nothing for the wind to do.
       this.mainThrust = 0;
       this.jibThrust = 0;
       this.mainState = 'down';
@@ -1666,6 +1734,9 @@ export class AppComponent implements OnInit, OnDestroy {
 
     const controls: HelmControlState = { ...this.controls, sailTrim, heelLoad };
     this.controls = controls;
+    if (this.vessel.air) {
+      this.updateAirHud(); // the levers move between snapshots
+    }
 
     // Push to the store/WS when something meaningfully changed, and as a
     // heartbeat once a second (keeps the server in sync and the socket alive).
@@ -1725,6 +1796,7 @@ function boardKey(c: HelmControlState): string {
     c.engineDown ? 1 : 0,
     c.engineOn ? 1 : 0,
     (c.throttle ?? 0).toFixed(2),
+    (c.lift ?? 0).toFixed(2),
     // The big headsail set and the wing: the server and the other players see them.
     c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : '-',
     c.winged ? 1 : 0,

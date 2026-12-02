@@ -189,6 +189,25 @@ public final class LocalWeather {
         return new WindSample(dir < 0 ? dir + 360 : dir, knots);
     }
 
+    /**
+     * How deep (x, y) lies under a thunderstorm (a cumulonimbus with its gust
+     * front out): 0 outside its cell .. 1 at its centre. The up- and downdrafts
+     * there throw aircraft about (service/Aircraft).
+     */
+    public double stormCore(double x, double y) {
+        double core = 0;
+        for (Storm st : storms) {
+            if (st.aheadBoost() <= 0 || st.outflow() <= 0) {
+                continue; // a towering cumulus or a cell still growing
+            }
+            double d = Math.hypot(x - st.x(), y - st.y());
+            if (d < st.r()) {
+                core = Math.max(core, 1 - d / st.r());
+            }
+        }
+        return core;
+    }
+
     /** Lake-wide wind for the HUD (direction, knots incl. the temporal gust). */
     public double baseDirection() {
         return baseDir;

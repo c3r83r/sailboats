@@ -181,7 +181,7 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
                     payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
                     payload.kiteSteer(), payload.kiteAuto(), payload.engineDown(), payload.engineOn(),
-                    payload.throttle(), payload.foresail(), payload.winged()));
+                    payload.throttle(), payload.lift(), payload.foresail(), payload.winged()));
             default -> connection.recordDroppedMessage();
         }
     }
@@ -384,13 +384,13 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
     // Marks: `shared` (placeMark, clearMarks), the spot `x` / `y` (placeMark;
     // both absent = at the boat) and the mark `id` (removeMark). `season`:
     // createLake ("summer" / "winter"; absent = summer). Crew: `id` and the
-    // captain's `accept` (boardAnswer).
+    // captain's `accept` (boardAnswer). Aircraft: `lift`, the up/down control (controls).
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
                           String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
                           boolean shared, Double x, Double y, String id, String season, boolean accept,
-                          String foresail, boolean winged) {
+                          double lift, String foresail, boolean winged) {
     }
 }

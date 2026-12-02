@@ -83,6 +83,21 @@ public record BoatStateDto(
     // The headsail set when it is not the working jib: genoa, code0, gennaker, spinnaker.
     String foresail,
     // Wing-on-wing: the jib poled out on the side opposite the main (omitted when not).
-    Boolean winged
+    Boolean winged,
+    // Aircraft only: height above the ground or water below (m), vertical speed (m/s,
+    // + = climbing), airspeed along the nose (units/s, x10 = HUD knots like the wind),
+    // in the air, sitting on the water (on its floats), rotor / engine / burner power
+    // (0..1), nose pitch (deg, + = up), a stalled wing (only while stalled), the
+    // balloon's envelope heat (0..1) and the paraglider wing's inflation (0..1).
+    Double altitude,
+    Double climb,
+    Double airspeed,
+    Boolean flying,
+    Boolean onWater,
+    Double power,
+    Double pitch,
+    Boolean stalled,
+    Double heat,
+    Double wing
 ) {
 }

@@ -235,7 +235,10 @@ class WorldMapTest {
         for (String[] e : expected) {
             WorldMap map = WorldMap.generate(Long.parseLong(e[1]), LakeSize.valueOf(e[0]));
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            md.update(map.dto().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            // The geography as it was: the aircraft's landing sites (the last component) came later.
+            String dto = map.dto().toString();
+            dto = dto.substring(0, dto.lastIndexOf(", airfields=")) + "]";
+            md.update(dto.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             md.update((byte) '|');
             md.update(map.islands().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             assertThat(java.util.HexFormat.of().formatHex(md.digest()).substring(0, 16))

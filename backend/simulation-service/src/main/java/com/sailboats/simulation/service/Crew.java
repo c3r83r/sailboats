@@ -348,7 +348,8 @@ final class Crew {
     }
 
     private static boolean troubled(BoatState b) {
-        return b.isSunk() || b.isCapsized() || b.isAirborne();
+        // An aircraft's pilot stays at the controls: nobody steps across from (or into) one.
+        return b.isSunk() || b.isCapsized() || b.isAirborne() || b.getVessel().aircraft();
     }
 
     // Both slow and moving together: no stepping across at speed.

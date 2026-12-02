@@ -427,7 +427,18 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   iceboat_classic: layoutFor(VESSELS.iceboat_classic, halfLength(VESSELS.iceboat_classic)),
   ice_windsurf: layoutFor(VESSELS.ice_windsurf, WS_L),
   ice_kite: layoutFor(VESSELS.ice_kite, KB_L),
+  // Aircraft (drawn by aircraft-2d): laid out by their whole outline - rotor, wingspan, envelope.
+  helicopter: airLayout(VESSELS.helicopter),
+  floatplane: airLayout(VESSELS.floatplane),
+  paraglider: airLayout(VESSELS.paraglider),
+  paramotor: airLayout(VESSELS.paramotor),
+  balloon: airLayout(VESSELS.balloon),
 };
+
+function airLayout(spec: VesselSpec): VesselLayout2D {
+  const size = Math.max(spec.length, spec.span ?? spec.beam);
+  return layoutFor({ ...spec, length: size, beam: Math.max(spec.beam, size * 0.4) }, (size * SU) / 2);
+}
 
 /** Overlay / shadow / wake sizes for a vessel class (unknown or missing = sloop). */
 export function vesselLayout2D(id: string | null | undefined): VesselLayout2D {

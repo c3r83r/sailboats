@@ -290,6 +290,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private playerAirborne = false;
   /** The player's smoothed jump height (world units): the camera rises part of the way. */
   private playerLift = 0;
+  /** The player's aircraft: the height the camera follows it at (world units), null for anything that floats. */
+  private playerAirY: number | null = null;
   private readonly qYaw = new THREE.Quaternion();
   private readonly qPitch = new THREE.Quaternion();
   private readonly qRoll = new THREE.Quaternion();
@@ -750,8 +752,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const headRad = playerPose ? playerPose.headingRad : deg2rad(90);
     const bx = frame.focusX;
     const bz = frame.focusY;
-    // In a jump the camera rises part of the way with the rider.
-    const by = this.waves.height(bx, bz, t) + this.playerLift * 0.6;
+    // In a jump the camera rises part of the way with the rider; an aircraft it follows all the way up.
+    const by = this.playerAirY ?? this.waves.height(bx, bz, t) + this.playerLift * 0.6;
     this.wake.setVessel(this.playerSize, this.playerPlaning, this.playerAirborne);
     // No water, no wake on the ice (the runners throw ice dust instead, see the ice craft).
     this.wake.setHidden(winter);
@@ -847,6 +849,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     const cannonK = smoothingFactor(CANNON_EASE_RATE, dt);
     const gust = windGust(this.windStrength);
     this.seenBoats.clear();
+    this.playerAirY = null;
     let subjectSet = false;
 
     for (const boat of this.boats) {
@@ -858,12 +861,15 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       const isPlayer = boat.boatId === this.playerBoatId;
       const isFocus = boat.boatId === (this.focusBoatId ?? this.playerBoatId);
       const vessel = vesselOf(boat.vessel).id;
+      // Aircraft: at their height above the ground or the still water (on the water they ride the waves).
+      const air = !!vesselOf(boat.vessel).air;
+      const aloft = air && boat.onWater !== true;
       if (isFocus) {
         const framing = VESSEL_FRAMING[vessel];
         this.chase?.setFraming(framing.radius, framing.look);
         this.playerSize = (vesselWorldLength(vessel) / SLOOP_WORLD_LENGTH) * framing.wake;
         this.playerPlaning = !!boat.planing && !boat.sunk && !boat.capsized;
-        this.playerAirborne = !!boat.airborne;
+        this.playerAirborne = !!boat.airborne || aloft;
       }
       let visual = this.boatVisuals.get(boat.boatId);
       if (visual && visual.vessel !== vessel) {
@@ -890,8 +896,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       visual.heelRad += (deg2rad(heelDeg) - visual.heelRad) * heelK;
       // Jumps: height (metres -> world units) and nose-up pitch, eased between snapshots.
       const airborne = !!boat.airborne && !sunk;
-      const liftTarget = airborne ? Math.max(0, finiteOr(boat.jumpHeight, 0)) / METRES_PER_UNIT : 0;
-      const pitchTarget = airborne ? deg2rad(finiteOr(boat.jumpPitch, 0)) : 0;
+      const liftTarget = air
+        ? Math.max(0, finiteOr(boat.altitude, 0)) / METRES_PER_UNIT
+        : airborne ? Math.max(0, finiteOr(boat.jumpHeight, 0)) / METRES_PER_UNIT : 0;
+      const pitchTarget = air ? deg2rad(finiteOr(boat.pitch, 0)) : airborne ? deg2rad(finiteOr(boat.jumpPitch, 0)) : 0;
       if (pose.snapped) {
         // First sighting or respawn elsewhere: start in the final state instead
         // of animating a sink (or a rise out of the water at the new spot).
@@ -914,10 +922,16 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       if (boat.ashore) {
         wy = Math.max(wy, this.world?.groundY(pose.x, pose.y) ?? wy);
       }
+      if (aloft) {
+        wy = Math.max(0, this.world?.groundY(pose.x, pose.y) ?? 0);
+      }
       const g = visual.group;
-      // On the ice nothing sinks: a wreck lies where it broke up (listed, not under).
-      const onIce = frame.season === 'winter';
+      // On the ice nothing sinks: a wreck lies where it broke up (listed, not under); nor an aircraft wrecked ashore.
+      const onIce = frame.season === 'winter' || aloft;
       g.position.set(pose.x, wy + visual.lift - (onIce ? 0 : SINK_DEPTH * visual.sink), pose.y);
+      if (isFocus) {
+        this.playerAirY = air ? g.position.y : null;
+      }
       const listSign = visual.heelRad >= 0 ? 1 : -1;
       this.qYaw.setFromAxisAngle(Y_AXIS, -pose.headingRad);
       this.qPitch.setFromAxisAngle(Z_AXIS, (onIce ? 0 : SINK_PITCH * visual.sink) + visual.jumpPitch);
@@ -1074,6 +1088,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.throttle = Math.max(-1, Math.min(1, finiteOr(boat.throttle, 0)));
     p.rudder = Math.max(-1, Math.min(1, finiteOr(c ? c.rudder : boat.rudder, 0)));
     p.lamps = this.frame.env.lampsOn;
+    // Aircraft: rotor / engine / burner, the wing coming up, in the air or sitting on the water.
+    p.airPower = clamp01(finiteOr(boat.power, 0));
+    p.airWing = clamp01(finiteOr(boat.wing, 0));
+    p.airFlying = boat.flying === true;
+    p.airAfloat = boat.onWater === true && boat.flying !== true;
     // Light sectors: where the camera stands, as a bearing off this boat's bow
     // (+ toward starboard; last frame's camera, a frame of lag is invisible).
     const cam = this.chase?.camera.position;

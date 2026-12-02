@@ -131,4 +131,26 @@ public class BoatState {
     private boolean engineDown;
     private boolean engineOn;
     private double throttle;
+    // Aircraft (service/Aircraft): altitude above the lake's surface level (m),
+    // vertical speed (m/s, + = up), airspeed along the nose (units/s, - = flying
+    // backwards), in the air / on the water (on the floats), the up/down control
+    // (-1..1: collective, elevator, burner / vent, big ears; the paramotor's
+    // throttle lever 0..1), rotor / engine / burner power (0..1), the nose pitch
+    // for the models (deg, + = up), the balloon envelope's heat (0..1), the
+    // paraglider wing's inflation (0..1), a stalled wing, the velocity over the
+    // ground (units/s) and since when the helicopter's rotor has been idle.
+    private double altitude;
+    private double climb;
+    private double airspeed;
+    private boolean flying;
+    private boolean onWater;
+    private double airLift;
+    private double power;
+    private double pitch;
+    private double heat;
+    private double wing;
+    private boolean stalled;
+    private double groundVx;
+    private double groundVy;
+    private long idleSince;
 }

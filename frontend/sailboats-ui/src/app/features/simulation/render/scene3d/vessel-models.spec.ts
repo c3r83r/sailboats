@@ -154,6 +154,11 @@ describe('vessel models', () => {
       iceboat_classic: 0,
       ice_windsurf: 0,
       ice_kite: 0,
+      helicopter: 0,
+      floatplane: 0,
+      paraglider: 0,
+      paramotor: 0,
+      balloon: 0,
     };
     for (const vessel of VESSEL_ORDER) {
       expect(factory.createBoat('g', false, vessel).cannonPivots.length).toBe(guns[vessel]);

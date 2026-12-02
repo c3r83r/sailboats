@@ -183,6 +183,41 @@ kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
   Na płaskiej wodzie wychodzi tylko mały podskok. W locie Q pochyla maszt do przodu i opuszcza dziób,
   E podnosi go. Ląduj lekko na rufę; płasko tracisz prędkość, na dziób kończysz katapultą.
 
+## Statki powietrzne
+
+W wyborze jednostki osobna grupa **W powietrzu**: **Helikopter**, **Hydroplan**, **Paralotnia**,
+**Motoparalotnia** i **Balon**. Fizyka lotu jest na serwerze (`Aircraft.java`): wysokość w metrach
+nad tym, co pod spodem (teren liczony jak relief 3D klienta), prędkość pionowa w m/s, prędkość
+powietrzna w węzłach w skali wiatru (więc da się ją porównać z wiatrem z panelu). Wiatr rośnie z
+wysokością (przy ziemi 70%, na 150 m 120% swobodnego wiatru) i skręca w prawo do 35°, więc
+wysokość zmienia kurs. Wszystkie mają **pływaki**: lądują na lądzie albo na wodzie i na niej pływają.
+Za szybkie opadanie przy przyziemieniu, za duża prędkość nad ziemią, lądowanie hydroplanem w
+nierównym terenie albo wlecenie w zbocze to **katastrofa**: wrak wraca po chwili na swoje
+lądowisko. W komórce burzowej (cumulonimbus) prądy rzucają maszyną i ją niszczą. Nie mają dział,
+nikt na nie nie wsiada (ani z nich), boty je ignorują. Na zamarzniętym jeziorze pilot dostaje bojer
+dwuosobowy (statki powietrzne latają tylko latem).
+
+**Lądowiska** są generowane z mapą (`Airfields.java`) i widać je w 2D i w 3D: **lądowisko z H**
+na płaskim lądzie przy mieście (helikopter startuje na nim z zatrzymanym wirnikiem), **łąka** z
+krzyżem (balon na środku, motoparalotnia na zawietrznym skraju, przodem do wiatru),
+**startowisko na wzgórzu** (dwa, na różne wiatry; paralotnia startuje z tego, które najlepiej
+patrzy pod wiatr) i **slip dla hydroplanu** z długim pasem wody przed nim (samolot czeka na wodzie).
+Przy każdym stoi rękaw wiatrowy. Na własnym lądowisku, w bezruchu, maszyna się naprawia. Wybranie
+**tej samej** maszyny ponownie, gdy stoi na ziemi lub na wodzie, odstawia ją na lądowisko.
+
+| Maszyna | Sterowanie | Jak lata |
+|---|---|---|
+| **Helikopter** | **Spacja / Shift** w górę / w dół (puszczone: trzyma wysokość), **W/S** manetka prędkości (zostaje; **X** zawis), **A/D** obrót | wirnik rozkręca się kilka sekund; w zawisie stoi w miejscu mimo wiatru, w locie do ok. 100 kn i znosi go wiatr; pułap 150 m; przy ziemi sam łagodnie przyziemia |
+| **Hydroplan** | **W/S** gaz (zostaje; **X** jałowy), **Spacja / Shift** ster wysokości (puszczony: lot poziomy), **A/D** przechył | rozpędza się po wodzie, odrywa od ok. 46 kn (pod wiatr wcześniej) po pociągnięciu Spacją; poniżej 40 kn przeciąga i spada; wznoszenie kosztuje prędkość; wodowanie powyżej ok. 75 kn to katastrofa |
+| **Paralotnia** | **W** rozbieg / speed-bar, **S** oba hamulce, **A/D** lewy / prawy hamulec, **Shift** „uszy” | start biegiem pod wiatr, aż skrzydło stanie; szybuje z opadaniem ok. 1 m/s (więcej na speed-barze i w ostrym skręcie); wiatr wiejący na zbocze nosi (noszenie zboczowe), za grzbietem ściąga w dół; w wodzie tylko wiosłuje |
+| **Motoparalotnia** | jak paralotnia, a **Spacja / Shift** manetka gazu (zostaje; **X** jałowy) | gaz to wznoszenie do ok. 2 m/s; startuje z płaskiej łąki i z wody na pływakach |
+| **Balon** | **Spacja / W** palnik, **Shift / S** wentyl, **A/D** obrót kosza | powłoka nagrzewa się i stygnie z opóźnieniem; leci z wiatrem na swojej wysokości, więc kierunek wybierasz wysokością; pułap ok. 180 m |
+
+Panel maszyny (zamiast pulpitu żeglarskiego) pokazuje wysokość, prędkość pionową, prędkość
+powietrzną i nad ziemią, wiatr na wysokości lotu, kadłub, moc wirnika / silnika / palnika, obie
+manetki, nagrzanie powłoki balonu albo stan skrzydła. W 2D maszyna w powietrzu jest odsunięta od
+swojego cienia tym bardziej, im wyżej leci; w 3D kamera podąża za nią w górę.
+
 ## Pory roku: zima
 
 Każdy akwen ma porę roku wybraną przy zakładaniu („Pora roku”: **Lato** albo **Zima**; domyślnie lato).

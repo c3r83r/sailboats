@@ -73,7 +73,26 @@ public enum VesselClass {
         new double[] {0, 0, 1.2, 2.0, 2.8, 3.2, 3.3, 2.8, 2.0, 1.4}),
     ICE_KITE(    "ice_kite",  8.5,  0.150,  130,  26,      55,     3000,     40,  0,    0,    0.40,  0.35, 4.50,      4.0,    0,      1.0,
         new double[] {0, 32, 40, 48, 60, 90, 120, 145, 165, 180},
-        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50});
+        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50}),
+    // Aircraft (service/Aircraft): they fly, start from their own landing sites
+    // and float on their floats. No sails (flat zero polar); maxSpd is the top
+    // airspeed (units/s; x10 = HUD knots, the wind's scale), turn the most it
+    // turns (deg/s); the flight model itself is in service/Aircraft.
+    HELICOPTER(  "helicopter", 10.0, 0.05,  70,   0,       90,     4000,     80,  0,    0,    0.95,  0.85, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0}),
+    FLOATPLANE(  "floatplane", 11.5, 0.05,  32,   0,       90,     4000,     90,  0,    0,    1.00,  0.90, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0}),
+    PARAGLIDER(  "paraglider", 2.6,  0.05,  32,   0,       90,     3000,     30,  0,    0,    0.35,  0.40, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0}),
+    PARAMOTOR(   "paramotor", 2.9,  0.05,  32,   0,       90,     3000,     35,  0,    0,    0.40,  0.45, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0}),
+    BALLOON(     "balloon",   6.0,  0.05,  12,   0,       90,     4000,     60,  0,    0,    0.60,  0.90, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
+        new double[] {0, 0});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
     public static final double KITE_OVERPOWER = 3.6;
@@ -191,6 +210,16 @@ public enum VesselClass {
         return this == JETSKI || this == MOTORYACHT;
     }
 
+    /**
+     * Aircraft (helicopter, floatplane, paraglider, paramotor, hot-air balloon):
+     * they fly (service/Aircraft), start from their own landing sites and float
+     * on their floats. Unarmed, nobody boards them, the bots leave them alone;
+     * open water only (on a frozen lake their pilots take an iceboat).
+     */
+    public boolean aircraft() {
+        return this == HELICOPTER || this == FLOATPLANE || this == PARAGLIDER || this == PARAMOTOR || this == BALLOON;
+    }
+
     /** Boards (windsurf, kite; on water or on ice): a rider, a rig that can lie down, no anchor. */
     public boolean board() {
         return windsurf() || kite();
@@ -228,6 +257,10 @@ public enum VesselClass {
             case ICEBOAT_DN -> 0.3;
             case ICEBOAT_DUO -> 0.4;
             case ICEBOAT_CLASSIC -> 0.7;
+            // Aircraft on their floats: light frames (a paraglider is a pilot in a harness).
+            case PARAGLIDER, PARAMOTOR -> 0.1;
+            case BALLOON -> 0.2;
+            case HELICOPTER, FLOATPLANE -> 0.5;
             default -> 1.0;
         };
     }
@@ -370,7 +403,7 @@ public enum VesselClass {
      * two-person iceboat, the schooner, the luxury catamaran, the trimaran and
      * the motor yacht the big classic one, the dinghy and the jet ski the
      * one-person DN, the boards go on skates; any other summer craft (the beach
-     * catamaran) the two-person iceboat; and back again on open water).
+     * catamaran, the aircraft) the two-person iceboat; and back again on open water).
      */
     public VesselClass forSeason(Season season) {
         boolean frozen = Season.orSummer(season).frozen();

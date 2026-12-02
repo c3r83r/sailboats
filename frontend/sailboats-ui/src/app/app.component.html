@@ -165,6 +165,28 @@
             </button>
           }
         </div>
+        @if (aircraftOptions.length) {
+          <h3 class="vessel-group">W powietrzu &middot; startują z własnych lądowisk, mają pływaki</h3>
+          <div class="vessel-grid">
+            @for (v of aircraftOptions; track v.id) {
+              <button type="button" class="air-option" [class.current]="v.id === playerVessel"
+                [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+                <span class="vo-name">{{ v.name }}</span>
+                <span class="vo-desc">{{ v.description }}</span>
+                <span class="vo-stats">
+                  <span>Prędkość <i *ngFor="let d of statDots(v.stats.speed)" [class.on]="d"></i></span>
+                  <span>Zwrotność <i *ngFor="let d of statDots(v.stats.agility)" [class.on]="d"></i></span>
+                  <span>Wytrzymałość <i *ngFor="let d of statDots(v.stats.toughness)" [class.on]="d"></i></span>
+                </span>
+                <span class="vo-meta">
+                  bez dział · bez załogi
+                  @if (v.meta) { · {{ v.meta }} }
+                  @if (v.id === playerVessel) { · wybierz ponownie po wylądowaniu: powrót na lądowisko }
+                </span>
+              </button>
+            }
+          </div>
+        }
         <p class="create-hint">Nowa jednostka startuje przy porcie z pełnym kadłubem. Wybór zapamiętujemy w tej przeglądarce.</p>
       </div>
     </div>
@@ -292,7 +314,34 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
-  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor && !vessel.iceboat">
+  <div class="kbd-help" *ngIf="vessel.air as air">
+    @switch (air) {
+      @case ('helicopter') {
+        <span><b>Spacja</b>/<b>Shift</b> w górę / w dół (najpierw rozruch wirnika) &mdash; puszczone: trzyma wysokość, w zawisie stoi mimo wiatru</span>
+        <span><b>W</b>/<b>S</b> manetka prędkości naprzód / wstecz (zostaje) &middot; <b>X</b> zawis &middot; <b>A</b>/<b>D</b> obrót</span>
+      }
+      @case ('floatplane') {
+        <span><b>W</b>/<b>S</b> gaz (manetka zostaje) &middot; <b>X</b> jałowy &middot; <b>A</b>/<b>D</b> przechył i skręt (na wodzie: ster wodny)</span>
+        <span><b>Spacja</b>/<b>Shift</b> ster wysokości: wznoszenie / zniżanie, puszczony: lot poziomy &middot; start od 46 kn, przeciągnięcie poniżej 40 kn</span>
+      }
+      @case ('paraglider') {
+        <span><b>W</b> rozbieg (na ziemi) / speed-bar &middot; <b>S</b> oba hamulce &middot; <b>A</b>/<b>D</b> lewy / prawy hamulec</span>
+        <span><b>Shift</b> uszy (szybsze zejście) &middot; noszenie: wiatr wiejący na zbocze &middot; w wodzie <b>W</b>/<b>A</b>/<b>D</b> wiosłujesz</span>
+      }
+      @case ('paramotor') {
+        <span><b>Spacja</b>/<b>Shift</b> gaz w górę / w dół (manetka zostaje) &middot; <b>X</b> jałowy &middot; <b>W</b> rozbieg / speed-bar</span>
+        <span><b>S</b> oba hamulce &middot; <b>A</b>/<b>D</b> lewy / prawy hamulec &middot; startuje z łąki i z wody</span>
+      }
+      @case ('balloon') {
+        <span><b>Spacja</b> (lub <b>W</b>) palnik &middot; <b>Shift</b> (lub <b>S</b>) wentyl &mdash; balon reaguje po kilku sekundach</span>
+        <span>leci z wiatrem; wyżej wieje mocniej i z innego kierunku &middot; <b>A</b>/<b>D</b> obraca kosz</span>
+      }
+    }
+    <span>ląduje na lądzie albo na wodzie (pływaki) &middot; za szybko w dół = katastrofa &middot; na swoim lądowisku, nieruchomo: naprawa</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
+  </div>
+  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor && !vessel.iceboat && !vessel.air">
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
@@ -467,8 +516,19 @@
       [armedSide]="chargingSide"
       (disembark)="disembark()">
     </app-crew-deck>
+    <app-aircraft-panel
+      *ngIf="!aboardBoat && vessel.air"
+      [overlay]="fullscreen"
+      [hud]="airHud"
+      [vesselName]="vessel.name"
+      [health]="playerHealth"
+      [repairing]="playerRepairing"
+      [windStrength]="deckWindKnots"
+      [windDirection]="helmWindDir"
+      [hint]="vesselHint">
+    </app-aircraft-panel>
     <app-control-panel
-      *ngIf="!aboardBoat"
+      *ngIf="!aboardBoat && !vessel.air"
       [overlay]="fullscreen"
       [controls]="controls"
       [mainThrust]="mainThrust"

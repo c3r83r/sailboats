@@ -51,7 +51,16 @@ export interface VesselSpec {
   iceboat?: boolean;
   /** Crew aboard (iceboats: one, two or a whole crew). */
   crew?: number;
+  /**
+   * Aircraft (server: Aircraft): which one. They fly, start from their own
+   * landing sites, float on floats; open water lakes only, unarmed, no crew.
+   */
+  air?: AircraftKind;
+  /** Aircraft: wingspan / rotor diameter / envelope diameter (world units). */
+  span?: number;
 }
+
+export type AircraftKind = 'helicopter' | 'floatplane' | 'paraglider' | 'paramotor' | 'balloon';
 
 export const VESSELS: Record<VesselClass, VesselSpec> = {
   sloop: {
@@ -347,7 +356,113 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
     ice: true,
   },
+  // ---- aircraft: they fly (open water lakes) ----
+  helicopter: {
+    id: 'helicopter',
+    noGoDeg: 0,
+    name: 'Helikopter',
+    short: 'Helikopter',
+    description:
+      'Lekki śmigłowiec na pływakach. Czeka na lądowisku (H) na lądzie, z zatrzymanym wirnikiem. Spacja rozkręca wirnik i podnosi go w górę, Shift opuszcza; puszczony trzyma wysokość, a w zawisie stoi w miejscu mimo wiatru. W/S manetka prędkości (zostaje, gdzie ją ustawisz), A/D obrót. Ląduje na lądowisku, na płaskim lądzie albo na wodzie. Bez dział.',
+    length: 1.9,
+    beam: 0.5,
+    span: 2.0,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 100 kn, pułap 150 m',
+    stats: { speed: 4, agility: 5, toughness: 3, firepower: 0 },
+    air: 'helicopter',
+  },
+  floatplane: {
+    id: 'floatplane',
+    noGoDeg: 0,
+    name: 'Hydroplan',
+    short: 'Hydroplan',
+    description:
+      'Samolot na pływakach (z kółkami w pływakach). Czeka na wodzie przy slipie. W/S manetka gazu, Spacja / Shift ster wysokości (puszczony: lot poziomy), A/D przechył i skręt. Odrywa się od ok. 46 kn (pod wiatr wcześniej), a poniżej 40 kn przeciąga i spada, dopóki nie nabierze prędkości. Wznoszenie kosztuje prędkość. Wodowanie lub lądowanie za szybko albo w terenie to katastrofa. Bez dział.',
+    length: 1.7,
+    beam: 0.5,
+    span: 2.2,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'do 115 kn, przeciągnięcie < 40 kn',
+    stats: { speed: 5, agility: 2, toughness: 3, firepower: 0 },
+    air: 'floatplane',
+  },
+  paraglider: {
+    id: 'paraglider',
+    noGoDeg: 0,
+    name: 'Paralotnia',
+    short: 'Paralotnia',
+    description:
+      'Skrzydło i pilot w uprzęży z pływakiem. Start ze zbocza na wzgórzu: W to rozbieg pod wiatr, aż skrzydło stanie nad głową i poleci. Szybuje, cały czas opadając (ok. 1 m/s): A/D lewy / prawy hamulec (skręt, w ostrym skręcie opada szybciej), W speed-bar, S oba hamulce, Shift „uszy” (szybsze zejście). Wiatr wiejący na zbocze daje noszenie: można latać wzdłuż grzbietu, ale nie wysoko nad nim. W końcu trzeba wylądować — na płaskim albo na wodzie.',
+    length: 0.4,
+    beam: 0.3,
+    span: 2.2,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'ok. 20 kn, opadanie ok. 1 m/s',
+    stats: { speed: 1, agility: 4, toughness: 1, firepower: 0 },
+    air: 'paraglider',
+  },
+  paramotor: {
+    id: 'paramotor',
+    noGoDeg: 0,
+    name: 'Motoparalotnia',
+    short: 'Motoparal.',
+    description:
+      'Paralotnia z silnikiem na plecach i pływakami. Startuje z łąki (albo z wody): Spacja / Shift manetka gazu (zostaje, gdzie ją ustawisz), W rozbieg. Gaz to wznoszenie, bez gazu szybuje jak paralotnia. A/D hamulce, S oba hamulce, W speed-bar. Bez dział.',
+    length: 0.45,
+    beam: 0.35,
+    span: 2.4,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'ok. 22 kn, wznoszenie do 2 m/s',
+    stats: { speed: 2, agility: 4, toughness: 1, firepower: 0 },
+    air: 'paramotor',
+  },
+  balloon: {
+    id: 'balloon',
+    noGoDeg: 0,
+    name: 'Balon',
+    short: 'Balon',
+    description:
+      'Balon na ogrzane powietrze, kosz stoi na łące. Spacja (lub W) palnik, Shift (lub S) wentyl — z opóźnieniem: powłoka nagrzewa się i stygnie przez kilka sekund. Sterować się nim nie da, leci z wiatrem; wyżej wieje mocniej i z innego kierunku, więc kurs wybierasz wysokością. A/D tylko obraca kosz. Ląduje na polu albo na wodzie — za szybkie opadanie to katastrofa.',
+    length: 0.35,
+    beam: 0.35,
+    span: 3.4,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    meta: 'leci z wiatrem, pułap ok. 180 m',
+    stats: { speed: 1, agility: 1, toughness: 2, firepower: 0 },
+    air: 'balloon',
+  },
 };
+
+/** Aircraft (helicopter, floatplane, paragliders, balloon): they fly instead of floating. */
+export function isAircraft(spec: VesselSpec | undefined | null): boolean {
+  return !!spec?.air;
+}
 
 export const VESSEL_ORDER: VesselClass[] = [
   'sloop',
@@ -356,6 +471,12 @@ export const VESSEL_ORDER: VesselClass[] = [
   'windsurf',
   'kite',
   'jetski',
+  // Aircraft: the picker shows them as a group of their own (after the water craft).
+  'helicopter',
+  'floatplane',
+  'paraglider',
+  'paramotor',
+  'balloon',
   'catamaran',
   'luxcat',
   'trimaran',
@@ -387,7 +508,7 @@ export function vesselsForSeason(season: Season): VesselSpec[] {
   return VESSEL_ORDER.map((id) => VESSELS[id]).filter((v) => !!v.ice === ice);
 }
 
-/** Summer craft and their ice counterparts, as the server pairs them (VesselClass.forSeason). */
+/** Summer craft and their ice counterparts, as the server pairs them (VesselClass.forSeason; aircraft: the duo). */
 const ON_ICE: Partial<Record<VesselClass, VesselClass>> = {
   schooner: 'iceboat_classic',
   luxcat: 'iceboat_classic',

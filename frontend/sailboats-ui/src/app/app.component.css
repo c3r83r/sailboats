@@ -1039,3 +1039,67 @@ p {
   font-size: 0.7rem;
   color: #ffd166;
 }
+
+/* The aircraft's deck takes the control deck's place (fullscreen: the same corner, the same dock). */
+.content.fullscreen app-aircraft-panel {
+  position: absolute;
+  top: 58px;
+  right: 12px;
+  width: 340px;
+  max-height: calc(100vh - 70px);
+  max-height: calc(100dvh - 70px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  z-index: 4;
+}
+
+@media (max-width: 760px), (max-height: 600px) {
+  .content.fullscreen app-aircraft-panel {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: min(50vh, calc(100vh - 62px));
+    max-height: min(50dvh, calc(100dvh - 62px));
+  }
+}
+
+/* The vessel picker's aircraft group. */
+.vessel-group {
+  margin: 14px 0 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #a8e4fb;
+}
+
+/* Aircraft in the picker: the same cards as the water craft, in their own group. */
+.air-option {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  text-align: left;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(143, 227, 255, 0.18);
+  background: rgba(8, 18, 30, 0.55);
+  color: #eaf6ff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.air-option:hover:not(:disabled) {
+  border-color: rgba(143, 227, 255, 0.55);
+  background: rgba(143, 227, 255, 0.1);
+}
+
+.air-option.current {
+  border-color: #ffd166;
+}
+
+.air-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

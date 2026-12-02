@@ -49,6 +49,13 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   iceboat_classic: { radius: 1.45, look: 2.0, wake: 1 },
   ice_windsurf: { radius: 0.74, look: 0.95, wake: 1 },
   ice_kite: { radius: 0.86, look: 1.15, wake: 1 },
+  // Aircraft: framed from further back (rotor, wingspan, a wing or an envelope overhead);
+  // the camera rides up with them (scene-3d).
+  helicopter: { radius: 1.45, look: 0.9, wake: 1 },
+  floatplane: { radius: 1.6, look: 0.8, wake: 1 },
+  paraglider: { radius: 1.35, look: 1.15, wake: 1 },
+  paramotor: { radius: 1.4, look: 1.15, wake: 1 },
+  balloon: { radius: 2.6, look: 2.4, wake: 1 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */
@@ -129,6 +136,11 @@ export interface RigParams {
   lamps: number;
   /** Where the camera stands seen from the boat: bearing off the bow (rad, + toward starboard / +Z), for the light sectors. */
   viewBearing: number;
+  /** Aircraft: rotor / engine / burner power 0..1, the paraglider wing's inflation 0..1, in the air, sitting on the water. */
+  airPower: number;
+  airWing: number;
+  airFlying: boolean;
+  airAfloat: boolean;
 }
 
 export function createRigParams(): RigParams {
@@ -182,6 +194,10 @@ export function createRigParams(): RigParams {
     rudder: 0,
     lamps: 0,
     viewBearing: 0,
+    airPower: 0,
+    airWing: 0,
+    airFlying: false,
+    airAfloat: false,
   };
 }
 
