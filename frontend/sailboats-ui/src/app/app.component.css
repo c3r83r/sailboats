@@ -1157,3 +1157,8 @@ p {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }
+
+/* The game area takes the keyboard focus (focusGame): no focus ring round the whole game. */
+.content:focus {
+  outline: none;
+}
