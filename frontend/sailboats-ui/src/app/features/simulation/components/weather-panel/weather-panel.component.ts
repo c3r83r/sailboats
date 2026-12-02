@@ -8,16 +8,17 @@ import { selectWorldMap } from '../../../../store/simulation/simulation.selector
 import { moonPhase } from '../../render/moon';
 import {
   PressureTendency,
-  REGIME_ICONS,
-  REGIME_LABELS,
   TENDENCY_ARROWS,
   TENDENCY_LABELS,
   WARNING_LABELS,
   beaufort,
   clock,
   displayKnots,
+  isSnow,
   moonPhaseText,
   pressureTendency,
+  regimeIcon,
+  regimeLabel,
   windFromName,
 } from '../../weather/weather-format';
 
@@ -28,6 +29,8 @@ interface ForecastRow {
   wind: string;
   windFrom: string;
   rain: number;
+  /** The precipitation is snow (a winter lake). */
+  snow: boolean;
   storm: number;
   confidence: number;
 }
@@ -46,9 +49,9 @@ interface ForecastRow {
     @if (weather; as w) {
       <section class="wx" [class.alert]="w.warnings.length > 0">
         <header class="wx-head">
-          <span class="wx-icon">{{ icon(w.regime) }}</span>
+          <span class="wx-icon">{{ icon(w.regime, snow(w)) }}</span>
           <div class="wx-title">
-            <b>{{ label(w.regime) }}</b>
+            <b>{{ label(w.regime, snow(w)) }}</b>
             <span class="wx-clock">{{ time(w.timeOfDay) }} · {{ w.temperature | number: '1.0-0' }}°C</span>
             @if (moonText(w); as moon) {
               <span class="wx-moon" title="Faza księżyca">{{ moon }}</span>
@@ -77,8 +80,13 @@ interface ForecastRow {
               ({{ w.pressureTrend | number: '1.0-0' }} hPa/h)
             </small>
           </dd>
-          <dt>Fala</dt>
-          <dd>{{ w.waveHeight | number: '1.1-1' }} m · okres {{ w.wavePeriod | number: '1.0-0' }} s</dd>
+          @if (snow(w)) {
+            <dt>Jezioro</dt>
+            <dd>skute lodem · gładka tafla</dd>
+          } @else {
+            <dt>Fala</dt>
+            <dd>{{ w.waveHeight | number: '1.1-1' }} m · okres {{ w.wavePeriod | number: '1.0-0' }} s</dd>
+          }
           @if (w.fog > 0.3 || w.rain > 0.3) {
             <dt>Widoczność</dt>
             <dd>{{ visibilityLabel(w.visibility) }}</dd>
@@ -100,7 +108,7 @@ interface ForecastRow {
                     @if (row.storm >= 0.3) {
                       <td class="p hi" title="Szansa burzy">⚡{{ row.storm * 100 | number: '1.0-0' }}%</td>
                     } @else {
-                      <td class="p" [class.hi]="row.rain >= 0.5" title="Szansa opadu">💧{{ row.rain * 100 | number: '1.0-0' }}%</td>
+                      <td class="p" [class.hi]="row.rain >= 0.5" [title]="row.snow ? 'Szansa opadu śniegu' : 'Szansa opadu'">{{ row.snow ? '❄️' : '💧' }}{{ row.rain * 100 | number: '1.0-0' }}%</td>
                     }
                   </tr>
                 }
@@ -293,12 +301,17 @@ export class WeatherPanelComponent {
     return displayKnots(w.gustKnots);
   }
 
-  icon(regime: WeatherState['regime']): string {
-    return REGIME_ICONS[regime] ?? '❔';
+  icon(regime: WeatherState['regime'], snow = false): string {
+    return regimeIcon(regime, snow) || '❔';
   }
 
-  label(regime: WeatherState['regime']): string {
-    return REGIME_LABELS[regime] ?? regime;
+  label(regime: WeatherState['regime'], snow = false): string {
+    return regimeLabel(regime, snow);
+  }
+
+  /** A winter lake: the precipitation is snow and the lake is frozen. */
+  snow(w: WeatherState): boolean {
+    return isSnow(w);
   }
 
   time(hour: number): string {
@@ -339,15 +352,17 @@ export class WeatherPanelComponent {
     const hourAt = (minutes: number) =>
       w ? w.timeOfDay + (minutes - w.gameMinutes) / 60 : minutes / 60;
     this.issuedAt = clock(hourAt(f.issuedAtMinutes));
+    const snow = isSnow(w);
     this.rows = f.entries.map((e: ForecastEntry) => {
       const knots = displayKnots(e.windKnots);
       return {
         time: clock(hourAt(e.fromMinutes)),
-        icon: REGIME_ICONS[e.regime] ?? '❔',
-        label: REGIME_LABELS[e.regime] ?? e.regime,
+        icon: regimeIcon(e.regime, snow) || '❔',
+        label: regimeLabel(e.regime, snow),
         wind: `${Math.round(knots)}–${Math.round(displayKnots(e.gustKnots))} ${windFromName(e.windDirection)}`,
         windFrom: windFromName(e.windDirection),
         rain: e.precipProbability,
+        snow,
         storm: e.stormProbability,
         confidence: e.confidence,
       };

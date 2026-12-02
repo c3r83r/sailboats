@@ -97,7 +97,25 @@ export interface BoatState {
 
 export type LandingKind = 'clean' | 'stall' | 'flat' | 'hard' | 'crash' | 'catapult';
 
-export type VesselClass = 'sloop' | 'schooner' | 'omega' | 'windsurf' | 'kite' | 'jetski';
+export type VesselClass =
+  | 'sloop'
+  | 'schooner'
+  | 'omega'
+  | 'windsurf'
+  | 'kite'
+  | 'jetski'
+  // Winter (a frozen lake): iceboats (bojery) for one, two and a whole crew, and boards on skates.
+  | 'iceboat_dn'
+  | 'iceboat_duo'
+  | 'iceboat_classic'
+  | 'ice_windsurf'
+  | 'ice_kite';
+
+/**
+ * Season of a lake, chosen when it is created. Summer: open water. Winter:
+ * the lake is frozen (no waves, ice craft only), it is cold and it snows.
+ */
+export type Season = 'summer' | 'winter';
 
 export type FireSide = 'port' | 'starboard';
 
@@ -122,6 +140,8 @@ export interface LakeSummary {
   capacity: number;
   bots: boolean;
   weather?: WeatherSettings;
+  /** Missing = summer (older servers). */
+  season?: Season;
 }
 
 export interface CloudCell {
@@ -160,6 +180,8 @@ export interface WeatherState {
   layers: { stratus: number; altostratus: number; cirrus: number };
   clouds: CloudCell[];
   warnings: ('thunderstorm' | 'gale' | 'fog')[];
+  /** What `rain` (precipitation 0..1) falls as: rain, or snow on a winter lake. Missing = rain. */
+  precipitation?: 'rain' | 'snow';
 }
 
 export interface ForecastEntry {
@@ -370,6 +392,8 @@ export interface SimulationSnapshot {
   lakeCapacity?: number;
   lakeTotal?: number;
   lakes?: LakeSummary[];
+  /** Season of the lake: sent only when it is not summer (missing = summer). */
+  season?: Season;
 }
 
 export interface SimulationState {
@@ -402,4 +426,6 @@ export interface SimulationState {
   lakeCapacity: number;
   lakeTotal: number;
   lakes: LakeSummary[];
+  /** Season of the lake we are on (summer until a snapshot says otherwise). */
+  season: Season;
 }

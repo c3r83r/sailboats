@@ -13,6 +13,7 @@ import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingF
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
 import { BoardDesign, boardDesign } from '../board-designs';
 import { canopyBays, drawCanopyDesign, drawSailDesign } from './board-designs-2d';
+import { Iceboats2D, drawSkateBlades, skateFrame } from './ice-vessels-2d';
 import {
   KITE_LINE_LENGTH,
   WindowVec,
@@ -31,7 +32,7 @@ export const HEEL_FULL_SCALE_DEG = 35;
 const SU = SPRITE_UNITS_PER_WORLD_UNIT;
 const TAU = Math.PI * 2;
 /** Rig shear per unit of normalised heel: the 2D lean of masts and sails. */
-const RIG_SHEAR = 0.18;
+export const RIG_SHEAR = 0.18;
 const MAST_WOOD = '#3a2a12';
 const SPAR_WOOD = 'rgba(58, 42, 18, 0.9)';
 const WATER_TINT = 'rgba(26, 88, 118, 0.5)';
@@ -231,13 +232,13 @@ interface Pt {
   y: number;
 }
 
-interface MainGeom {
+export interface MainGeom {
   mastX: number;
   footBase: number;
   footGain: number;
 }
 
-interface JibGeom {
+export interface JibGeom {
   tackX: number;
   luffBase: number;
   luffGain: number;
@@ -245,7 +246,7 @@ interface JibGeom {
   mastX: number;
 }
 
-interface SailPalette {
+export interface SailPalette {
   trim: string;
   luffMain: string;
   luffJib: string;
@@ -264,7 +265,7 @@ const WHITE_SAILS: SailPalette = {
 };
 
 /** Traditional off-white canvas for the schooner, seamed so it reads over the deck. */
-const CANVAS_SAILS: SailPalette = {
+export const CANVAS_SAILS: SailPalette = {
   trim: '#fbf6e9',
   luffMain: 'rgba(251, 246, 233, 0.97)',
   luffJib: 'rgba(251, 246, 233, 0.95)',
@@ -274,7 +275,7 @@ const CANVAS_SAILS: SailPalette = {
 };
 
 /** Dinghy sails: white, with a thin seam so they read over the white hull. */
-const DINGHY_SAILS: SailPalette = { ...WHITE_SAILS, edge: 'rgba(110, 124, 138, 0.75)' };
+export const DINGHY_SAILS: SailPalette = { ...WHITE_SAILS, edge: 'rgba(110, 124, 138, 0.75)' };
 
 const SLOOP_MAIN: MainGeom = { mastX: 5, footBase: 5, footGain: 14 };
 const SLOOP_JIB: JibGeom = { tackX: 15, luffBase: 4, luffGain: 10, mastX: 5 };
@@ -404,6 +405,12 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   kite: layoutFor(VESSELS.kite, KB_L),
   // A powered deep-V: a wake like a boat half again its size (as in 3D).
   jetski: { ...layoutFor(VESSELS.jetski, JS_L), wake: clamp((1.5 * VESSELS.jetski.beam) / VESSELS.sloop.beam, 0.4, 1.6) },
+  // Ice craft: laid out from their own lengths (the bow is the steering runner / the board's nose).
+  iceboat_dn: layoutFor(VESSELS.iceboat_dn, halfLength(VESSELS.iceboat_dn)),
+  iceboat_duo: layoutFor(VESSELS.iceboat_duo, halfLength(VESSELS.iceboat_duo)),
+  iceboat_classic: layoutFor(VESSELS.iceboat_classic, halfLength(VESSELS.iceboat_classic)),
+  ice_windsurf: layoutFor(VESSELS.ice_windsurf, WS_L),
+  ice_kite: layoutFor(VESSELS.ice_kite, KB_L),
 };
 
 /** Overlay / shadow / wake sizes for a vessel class (unknown or missing = sloop). */
@@ -1010,7 +1017,7 @@ function drawBoom(ctx: CanvasRenderingContext2D, mast: Pt, clew: Pt): void {
 }
 
 /** Bermuda mainsail on a boom (sloop, Omega). */
-function drawMainSail(
+export function drawMainSail(
   ctx: CanvasRenderingContext2D,
   sail: SailControl,
   speed: number,
@@ -1054,7 +1061,7 @@ function drawMainSail(
 }
 
 /** Jib / foresail from the tack at the bow (or bowsprit) to the mast. */
-function drawJibSail(
+export function drawJibSail(
   ctx: CanvasRenderingContext2D,
   sail: SailControl,
   speed: number,
@@ -1125,7 +1132,7 @@ function drawJibSail(
  * Gaff sail (schooner): boom at the foot, a shorter gaff at the head twisted a
  * little further off, and the canvas between them seen from above.
  */
-function drawGaffSail(
+export function drawGaffSail(
   ctx: CanvasRenderingContext2D,
   sail: SailControl,
   speed: number,
@@ -1212,7 +1219,7 @@ function drawFurledBoom(ctx: CanvasRenderingContext2D, mastX: number, len: numbe
 }
 
 /** Mast step: a ring on the deck where the mast stands. */
-function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void {
+export function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void {
   ctx.fillStyle = MAST_WOOD;
   ctx.strokeStyle = '#1a1208';
   ctx.lineWidth = 0.5;
@@ -1223,7 +1230,7 @@ function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void
 }
 
 /** Colourful burgee at the masthead, streaming downwind for boat identity. */
-function drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: string, phase: number, mx: number, size: number): void {
+export function drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: string, phase: number, mx: number, size: number): void {
   const my = 0;
   const len = 8 * size;
   const wob = Math.sin(phase * 3) * 0.2;
@@ -1282,7 +1289,7 @@ function drawRudderBlade(ctx: CanvasRenderingContext2D, rudder: number, x: numbe
   ctx.restore();
 }
 
-function drawPlayerMark(ctx: CanvasRenderingContext2D, x: number, r: number): void {
+export function drawPlayerMark(ctx: CanvasRenderingContext2D, x: number, r: number): void {
   ctx.beginPath();
   ctx.arc(x, 0, r, 0, TAU);
   ctx.fillStyle = PLAYER_MARK;
@@ -1570,9 +1577,22 @@ export class Vessels2D {
   private readonly hands = new Float32Array(4);
   private readonly canopy = new Float32Array(4 * (KITE_SEGMENTS + 1));
   private readonly canopyFlat = new Float32Array(4 * (KITE_SEGMENTS + 1));
+  /** Winter: the iceboats (ice-vessels-2d), and the boards on skates drawn by the board drawers without the water. */
+  private iceboats: Iceboats2D | null = null;
+  private readonly skates = createVesselFrame2D();
+  private onIce = false;
 
   draw(ctx: CanvasRenderingContext2D, f: VesselFrame2D): void {
     switch (f.vessel) {
+      case 'iceboat_dn':
+      case 'iceboat_duo':
+      case 'iceboat_classic':
+        (this.iceboats ??= new Iceboats2D()).draw(ctx, f);
+        return;
+      case 'ice_windsurf':
+      case 'ice_kite':
+        this.drawOnSkates(ctx, f);
+        return;
       case 'schooner':
         this.drawSchooner(ctx, f);
         break;
@@ -1609,6 +1629,29 @@ export class Vessels2D {
       if (!isPresent(key)) {
         this.boards.delete(key);
       }
+    }
+  }
+
+  /**
+   * A windsurf or kite board on skates: the board drawers on a frame without
+   * spray, wave face or swimming (see skateFrame), blades under the board and
+   * no water on a rig or kite lying on the ice.
+   */
+  private drawOnSkates(ctx: CanvasRenderingContext2D, f: VesselFrame2D): void {
+    const g = skateFrame(f, this.skates);
+    this.onIce = true;
+    try {
+      if (f.vessel === 'ice_kite') {
+        this.drawKiteboard(ctx, g);
+        return;
+      }
+      const k = this.pitchScale(g);
+      ctx.save();
+      ctx.scale(k, 1);
+      this.drawWindsurf(ctx, g);
+      ctx.restore();
+    } finally {
+      this.onIce = false;
     }
   }
 
@@ -2349,6 +2392,9 @@ export class Vessels2D {
   private drawWindsurfBoard(ctx: CanvasRenderingContext2D, board: Path2D, f: VesselFrame2D): void {
     const hl = WS_L;
     const hb = WS_B;
+    if (this.onIce) {
+      drawSkateBlades(ctx, hb, -hl * 0.86, hl * 0.62);
+    }
     ctx.fillStyle = '#f6f8f9';
     ctx.fill(board);
     // Identity colour on the nose and along the rails.
@@ -2412,7 +2458,7 @@ export class Vessels2D {
     if (drawSailDesign(ctx, design, r.footX, r.footY, r.clewX, r.clewY, r.tipX, r.tipY, f.scale)) {
       sailOutline(ctx, r, lcx, lcy, fcx, fcy);
     }
-    if (fallen) {
+    if (fallen && !this.onIce) {
       ctx.globalAlpha = 0.4;
       ctx.fillStyle = WATER_TINT;
       ctx.fill();
@@ -2465,7 +2511,7 @@ export class Vessels2D {
     ctx.restore();
     ctx.fillStyle = '#20242a';
     disc(ctx, r.footX, r.footY, 0.75);
-    if (fallen) {
+    if (fallen && !this.onIce) {
       drawRipple(ctx, r.tipX, r.tipY, 2.4, 2.4, f.phase + 1.3);
     }
   }
@@ -2753,7 +2799,7 @@ export class Vessels2D {
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.globalAlpha = 1;
-    if (air < 0.95) {
+    if (air < 0.95 && !this.onIce) {
       ctx.globalAlpha = 0.45 * (1 - air);
       ctx.fillStyle = WATER_TINT;
       ctx.fill();
@@ -2794,7 +2840,7 @@ export class Vessels2D {
     ctx.stroke();
     ctx.restore();
 
-    if (air < 0.5) {
+    if (air < 0.5 && !this.onIce) {
       // Kite lying in the water: a ring of ripples along its span.
       const tip = 2 * KITE_SEGMENTS;
       const mid = KITE_SEGMENTS; // x index of the middle LE sample
@@ -2893,6 +2939,9 @@ export class Vessels2D {
   private drawKiteBoardShape(ctx: CanvasRenderingContext2D, board: Path2D, f: VesselFrame2D): void {
     const hl = KB_L;
     const hb = KB_B;
+    if (this.onIce) {
+      drawSkateBlades(ctx, hb, -hl * 0.8, hl * 0.8);
+    }
     ctx.fillStyle = '#f2f4f6';
     ctx.fill(board);
     // Identity-coloured stripe across the middle.

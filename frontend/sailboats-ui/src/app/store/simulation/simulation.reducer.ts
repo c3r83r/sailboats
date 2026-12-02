@@ -44,6 +44,7 @@ const initialState: SimulationState = {
   lakeCapacity: 0,
   lakeTotal: 0,
   lakes: [],
+  season: 'summer',
 };
 
 export const simulationReducer = createReducer(
@@ -76,6 +77,8 @@ export const simulationReducer = createReducer(
     lakeCapacity: snapshot.lakeCapacity ?? state.lakeCapacity,
     lakeTotal: snapshot.lakeTotal ?? state.lakeTotal,
     lakes: snapshot.lakes ?? state.lakes,
+    // Every frame carries the lake's season unless it is summer.
+    season: snapshot.season ?? 'summer',
   })),
   on(SimulationActions.controlsChanged, (state, { controls }) => ({
     ...state,

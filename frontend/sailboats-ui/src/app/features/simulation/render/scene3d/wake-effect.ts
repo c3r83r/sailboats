@@ -191,6 +191,12 @@ export class WakeEffect {
    * Sizes the wake to the player's vessel (`size` = hull length relative to
    * the yacht) and stretches it into a long, thinner streak while planing.
    */
+  /** No water, no wake (a frozen lake): hides the trail and the bow wave. */
+  setHidden(hidden: boolean): void {
+    this.wake.visible = !hidden;
+    this.bowWave.visible = !hidden;
+  }
+
   setVessel(size: number, planing: boolean, airborne = false): void {
     this.size = Math.min(1.5, Math.max(0.45, size));
     this.planing = planing;

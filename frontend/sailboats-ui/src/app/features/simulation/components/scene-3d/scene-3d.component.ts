@@ -23,6 +23,7 @@ import {
   Mark,
   Port,
   Projectile,
+  Season,
   WeatherState,
   WorldMap,
 } from '../../../../store/simulation/simulation.models';
@@ -53,6 +54,8 @@ import { setAlbedoCorrection } from '../../render/scene3d/pbr-albedo';
 import { CloudLayer } from '../../render/scene3d/cloud-layer';
 import { LightningLayer } from '../../render/scene3d/lightning-layer';
 import { RainLayer } from '../../render/scene3d/rain-layer';
+import { IceSurface } from '../../render/scene3d/ice-surface';
+import { SnowLayer } from '../../render/scene3d/snow-layer';
 import {
   SailVisualState,
   ThrottledErrorLog,
@@ -189,6 +192,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   /** Player marks: everyone's shared ones and the player's own private ones (dropped with B / Shift+B). */
   @Input() sharedMarks: Mark[] = [];
   @Input() myMarks: Mark[] = [];
+  /** Season of the lake: in winter it is frozen (ice, snow, ice craft). */
+  @Input() season: Season = 'summer';
   /** Emitted (asynchronously) when a WebGL context can't be created. */
   @Output() readonly webglUnavailable = new EventEmitter<void>();
   /** Emitted (with 'low') when the chosen quality can't run here (no WebGL2, shader error). */
@@ -221,6 +226,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private locals?: LocalsLayer;
   private labels?: NameLabels;
   private water?: WaterSurface;
+  /** The frozen lake's ice sheet (winter only). */
+  private ice?: IceSurface;
   private world?: WorldLayer;
   private shore?: LakeShore;
   private buoyLayer?: BuoyLayer;
@@ -373,6 +380,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.frame.camera = this.chase.camera;
     this.compass = new CompassOverlay(host);
     this.water = new WaterSurface(scene);
+    this.ice = new IceSurface(scene);
     this.world = new WorldLayer(scene);
     // Every per-frame scene module; future weather (clouds, rain, lightning)
     // and towns-at-night plug in here.
@@ -381,10 +389,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.ambient = [
       this.sky,
       this.water,
+      this.ice,
       new WindStreaks(scene),
       this.world,
       new CloudLayer(scene),
       new RainLayer(scene),
+      new SnowLayer(scene),
       new LightningLayer(scene),
     ];
     this.wake = new WakeEffect(scene);
@@ -558,7 +568,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     frame.dt = dt;
     frame.windDirection = this.windDirection;
     frame.windStrength = this.windStrength;
+    const winter = this.season === 'winter';
+    frame.season = this.season;
     this.updateWeather(frame, dt);
+    // A frozen lake: no waves at all (boats, buoys and marks sit on the flat ice).
+    this.waves.setFrozen(winter);
     this.waves.setWind(this.windDirection, this.windStrength);
     this.waves.setSea(this.weather?.waveHeight, this.weather?.wavePeriod);
 
@@ -574,16 +588,17 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       this.wake.reset();
     }
 
-    if (this.world?.sync(this.map, this.islands)) {
+    if (this.world?.sync(this.map, this.islands, winter)) {
       this.water?.setTerrain(this.world.terrain);
       this.water?.setLagoons(this.map?.lagoons);
+      this.ice?.setTerrain(this.world.terrain);
       this.syncPlaceLabels();
     }
     // The waves feel the lake bed: they shoal and die out at the shores (cached per map and lake size).
     this.waves.setBathymetry(this.world?.bathymetry(this.worldWidth, this.worldHeight) ?? null);
-    this.shore?.sync(this.worldWidth, this.worldHeight);
+    this.shore?.sync(this.worldWidth, this.worldHeight, winter);
     this.syncBoats(frame);
-    this.locals?.update(frame, this.map, this.boats);
+    this.locals?.update(frame, this.map, this.boats); // winter: on skates, on the ice (see LocalsLayer)
     this.buoyLayer?.sync(this.buoys, this.waves, t);
     this.projectileLayer?.sync(this.projectiles, this.waves, t);
 
@@ -596,7 +611,13 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     // In a jump the camera rises part of the way with the rider.
     const by = this.waves.height(bx, bz, t) + this.playerLift * 0.6;
     this.wake.setVessel(this.playerSize, this.playerPlaning, this.playerAirborne);
-    this.wake.update(frame, bx, bz, headRad);
+    // No water, no wake on the ice (the runners throw ice dust instead, see the ice craft).
+    this.wake.setHidden(winter);
+    if (winter) {
+      this.wake.reset();
+    } else {
+      this.wake.update(frame, bx, bz, headRad);
+    }
     chase.update(dt, bx, by, bz, headRad, this.groundAt, this.waves.amplitude * (1 + SHOAL_GAIN));
 
     for (const module of this.ambient) {
@@ -742,10 +763,12 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
         wy = Math.max(wy, this.world?.groundY(pose.x, pose.y) ?? wy);
       }
       const g = visual.group;
-      g.position.set(pose.x, wy + visual.lift - SINK_DEPTH * visual.sink, pose.y);
+      // On the ice nothing sinks: a wreck lies where it broke up (listed, not under).
+      const onIce = frame.season === 'winter';
+      g.position.set(pose.x, wy + visual.lift - (onIce ? 0 : SINK_DEPTH * visual.sink), pose.y);
       const listSign = visual.heelRad >= 0 ? 1 : -1;
       this.qYaw.setFromAxisAngle(Y_AXIS, -pose.headingRad);
-      this.qPitch.setFromAxisAngle(Z_AXIS, SINK_PITCH * visual.sink + visual.jumpPitch);
+      this.qPitch.setFromAxisAngle(Z_AXIS, (onIce ? 0 : SINK_PITCH * visual.sink) + visual.jumpPitch);
       this.qRoll.setFromAxisAngle(X_AXIS, visual.hullRoll * visual.heelRad + SINK_ROLL * visual.sink * listSign);
       // The group only turns with the heading (kites and spray stay level);
       // the body pitches / heels inside it.

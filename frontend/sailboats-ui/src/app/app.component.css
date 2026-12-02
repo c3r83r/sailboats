@@ -311,6 +311,17 @@ p {
   color: #9fc7df;
 }
 
+/* A frozen lake in the browser: a frosty edge and a bright season line. */
+.lake-list li.winter {
+  border-color: rgba(220, 240, 255, 0.45);
+  background: linear-gradient(160deg, rgba(40, 62, 86, 0.85), rgba(8, 18, 30, 0.85));
+}
+
+.ll-season {
+  color: #e6f4ff;
+  font-weight: 700;
+}
+
 .ll-empty {
   cursor: default;
   text-align: center;
@@ -947,6 +958,16 @@ p {
   margin: 0 0 10px;
   color: #ffd166;
   font-weight: 700;
+}
+
+.vessel-season {
+  margin: 0 0 10px;
+  color: #e6f4ff;
+  font-weight: 600;
+}
+
+.create-season-hint {
+  margin-top: -6px;
 }
 
 .vessel-grid {

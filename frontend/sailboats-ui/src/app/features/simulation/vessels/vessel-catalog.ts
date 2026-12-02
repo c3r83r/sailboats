@@ -1,7 +1,7 @@
 // Client-side catalogue of vessel classes: names, UI stats and render sizes.
 // Physics lives on the server (simulation-service VesselClass); keep the ids
 // in sync. No Angular, no three.js.
-import { VesselClass } from '../../../store/simulation/simulation.models';
+import { Season, VesselClass } from '../../../store/simulation/simulation.models';
 
 export interface VesselSpec {
   id: VesselClass;
@@ -32,6 +32,12 @@ export interface VesselSpec {
   planingKnots: number;
   /** 1..5 ratings for the picker. */
   stats: { speed: number; agility: number; toughness: number; firepower: number };
+  /** Ice craft: sails only on a frozen (winter) lake; every other class only on open water. */
+  ice?: boolean;
+  /** Iceboat (bojer): a sail on three runners - steered with the runners, one sheet, no jib or engine. */
+  iceboat?: boolean;
+  /** Crew aboard (iceboats: one, two or a whole crew). */
+  crew?: number;
 }
 
 export const VESSELS: Record<VesselClass, VesselSpec> = {
@@ -140,10 +146,154 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     planingKnots: 0,
     stats: { speed: 5, agility: 5, toughness: 1, firepower: 0 },
   },
+  // ---- winter: on the frozen lake ----
+  iceboat_dn: {
+    id: 'iceboat_dn',
+    noGoDeg: 25,
+    capsizeDeg: 30,
+    name: 'Bojer DN',
+    short: 'DN',
+    description:
+      'Jednoosobowy bojer klasy DN: lekki, niski i piekielnie szybki — na półwietrze dwa do czterech razy szybszy od wiatru. Steruje się przednią płozą (potrzebna prędkość), hamuje tylko ostrząc do wiatru. W szkwale luzuj szot, bo nawietrzna płoza idzie w górę i bojer się kładzie.',
+    length: 0.75,
+    beam: 0.48,
+    masts: 1,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
+    ice: true,
+    iceboat: true,
+    crew: 1,
+  },
+  iceboat_duo: {
+    id: 'iceboat_duo',
+    noGoDeg: 25,
+    capsizeDeg: 32,
+    name: 'Bojer dwuosobowy',
+    short: 'Bojer 2os.',
+    description:
+      'Bojer dla dwojga: większy żagiel i dwie osoby balastu, więc stabilniejszy od DN-a i trochę wolniej się rozpędza. Płozy trzymają bokiem — nie znosi go na zawietrzną — i daleko sunie siłą rozpędu.',
+    length: 1.1,
+    beam: 0.7,
+    masts: 1,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    stats: { speed: 4, agility: 3, toughness: 2, firepower: 0 },
+    ice: true,
+    iceboat: true,
+    crew: 2,
+  },
+  iceboat_classic: {
+    id: 'iceboat_classic',
+    noGoDeg: 27,
+    capsizeDeg: 30,
+    name: 'Bojer klasyczny',
+    short: 'Bojer klas.',
+    description:
+      'Wielki, wieloosobowy bojer dawnego typu: ogromne ożaglowanie na długiej ramie i płoza sterowa z tyłu. Wolno się rozpędza i ciężko skręca, ale w mocnym wietrze nic go nie dogoni. Najwytrzymalszy z bojerów.',
+    length: 2.6,
+    beam: 1.5,
+    masts: 1,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    stats: { speed: 5, agility: 1, toughness: 3, firepower: 0 },
+    ice: true,
+    iceboat: true,
+    crew: 5,
+  },
+  ice_windsurf: {
+    id: 'ice_windsurf',
+    noGoDeg: 35,
+    capsizeDeg: 50,
+    name: 'Windsurfing na łyżwach',
+    short: 'Ice-surf',
+    description:
+      'Pędnik windsurfingowy na desce z łyżwami. Na lodzie nie ma startu z wody ani pływania: stoisz, stawiasz żagiel i mkniesz szybciej od wiatru. Puszczona deska długo sunie siłą rozpędu.',
+    length: 0.6,
+    beam: 0.18,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 0,
+    planingKnots: 0,
+    stats: { speed: 4, agility: 5, toughness: 1, firepower: 0 },
+    ice: true,
+  },
+  ice_kite: {
+    id: 'ice_kite',
+    noGoDeg: 32,
+    capsizeDeg: 55,
+    name: 'Kite na łyżwach',
+    short: 'Ice-kite',
+    description:
+      'Latawiec i deska na płozach. Rusza już od ok. 10 kn, po lodzie ślizga się szybciej od wiatru. Skoki lądują na twardym lodzie: ląduj miękko, bo upadek boli.',
+    length: 0.55,
+    beam: 0.16,
+    masts: 0,
+    hasJib: false,
+    engine: false,
+    gunsPerSide: 0,
+    minWindKnots: 10,
+    planingKnots: 0,
+    stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
+    ice: true,
+  },
 };
 
-export const VESSEL_ORDER: VesselClass[] = ['sloop', 'schooner', 'omega', 'windsurf', 'kite', 'jetski'];
+export const VESSEL_ORDER: VesselClass[] = [
+  'sloop',
+  'schooner',
+  'omega',
+  'windsurf',
+  'kite',
+  'jetski',
+  'iceboat_dn',
+  'iceboat_duo',
+  'iceboat_classic',
+  'ice_windsurf',
+  'ice_kite',
+];
 
 export function vesselOf(id: string | undefined | null): VesselSpec {
   return (id && (VESSELS as Record<string, VesselSpec>)[id]) || VESSELS.sloop;
+}
+
+/** The classes that sail in `season`, in picker order: ice craft in winter, the rest in summer. */
+export function vesselsForSeason(season: Season): VesselSpec[] {
+  const ice = season === 'winter';
+  return VESSEL_ORDER.map((id) => VESSELS[id]).filter((v) => !!v.ice === ice);
+}
+
+/** Summer craft and their ice counterparts, as the server pairs them (VesselClass.forSeason). */
+const ON_ICE: Partial<Record<VesselClass, VesselClass>> = {
+  schooner: 'iceboat_classic',
+  omega: 'iceboat_dn',
+  jetski: 'iceboat_dn',
+  windsurf: 'ice_windsurf',
+  kite: 'ice_kite',
+};
+const ON_WATER: Partial<Record<VesselClass, VesselClass>> = {
+  iceboat_dn: 'omega',
+  iceboat_classic: 'schooner',
+  ice_windsurf: 'windsurf',
+  ice_kite: 'kite',
+};
+
+/** The craft a sailor of `id` takes out in `season`: itself when it belongs there, else its counterpart. */
+export function vesselForSeason(id: VesselClass, season: Season): VesselClass {
+  const ice = season === 'winter';
+  if (!!VESSELS[id]?.ice === ice) {
+    return id;
+  }
+  return ice ? ON_ICE[id] ?? 'iceboat_duo' : ON_WATER[id] ?? 'sloop';
 }

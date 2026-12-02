@@ -1,6 +1,25 @@
 import { Lagoon } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
 import { BEACH_TOP, ROCK_RGB, Rgb, TerrainPalette, hexRgb } from '../terrain-palette';
+import { snowTable } from '../winter-palette';
+
+/** Lake ice by depth (sRGB): snowy white-blue along the shore, clearer and bluer over deep water. */
+const ICE_SHORE: Rgb = hexRgb('#e6f0f6');
+const ICE_DEEP: Rgb = hexRgb('#a9c8da');
+
+/** An ice colour table for `length / 3` depth steps (index 0 = the shoreline). */
+export function iceTable(length: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(length);
+  const steps = Math.max(1, length / 3 - 1);
+  for (let k = 0; k + 2 < length; k += 3) {
+    // Deep within a few percent of the depth range: lake ice is thin snow over clear ice.
+    const t = Math.min(1, (k / 3 / steps) * 12);
+    out[k] = ICE_SHORE[0] + (ICE_DEEP[0] - ICE_SHORE[0]) * t;
+    out[k + 1] = ICE_SHORE[1] + (ICE_DEEP[1] - ICE_SHORE[1]) * t;
+    out[k + 2] = ICE_SHORE[2] + (ICE_DEEP[2] - ICE_SHORE[2]) * t;
+  }
+  return out;
+}
 import type { WorldView2D } from './world-features-2d';
 
 /** Upper bound on raster pixels per layer (memory + one-off render time). */
@@ -226,6 +245,9 @@ export class TerrainRaster {
   private readonly lagoons: Float32Array;
   private readonly rowLagoons: Int32Array;
   private readonly lagoonRgb: Rgb = [0, 0, 0];
+  /** Colour tables by height: the palette's own, or in winter snow and ice. */
+  private readonly landLut: ArrayLike<number>;
+  private readonly waterLut: ArrayLike<number>;
 
   /**
    * `lightX/Y`: screen direction shadows fall toward (the sun is opposite).
@@ -236,8 +258,11 @@ export class TerrainRaster {
     lightX: number,
     lightY: number,
     lagoons: readonly Lagoon[] = [],
+    /** A frozen lake: snow over the land, ice (lagoons too) instead of the water. */
+    readonly winter = false,
   ) {
-    const valid = lagoons.filter((l) => Number.isFinite(l.x) && Number.isFinite(l.y) && l.radius > 0);
+    // On ice there are no turquoise lagoons: the whole lake is one frozen sheet.
+    const valid = winter ? [] : lagoons.filter((l) => Number.isFinite(l.x) && Number.isFinite(l.y) && l.radius > 0);
     this.lagoons = new Float32Array(valid.length * 3);
     valid.forEach((l, n) => {
       this.lagoons[n * 3] = l.x;
@@ -246,6 +271,8 @@ export class TerrainRaster {
     });
     this.rowLagoons = new Int32Array(valid.length);
     this.palette = TerrainPalette.of(field);
+    this.landLut = winter ? snowTable(this.palette.land) : this.palette.land;
+    this.waterLut = winter ? iceTable(this.palette.water.length) : this.palette.water;
     const area = Math.max(1, field.width * field.height);
     this.pxPerUnit = Math.max(MIN_PX_PER_UNIT, Math.min(MAX_PX_PER_UNIT, Math.sqrt(MAX_PIXELS / area)));
     this.pixelWidth = Math.max(1, Math.ceil(field.width * this.pxPerUnit));
@@ -585,8 +612,8 @@ export class TerrainRaster {
     const j = Math.min(Math.floor(fy), field.rows - 2);
     const ty = fy - j;
     const [lx, ly, lz] = this.light;
-    const landLut = this.palette.land;
-    const waterLut = this.palette.water;
+    const landLut = this.landLut;
+    const waterLut = this.waterLut;
     const relief = this.palette.relief;
     const noise = this.noise;
     const ny0 = wy / NOISE_CELL;

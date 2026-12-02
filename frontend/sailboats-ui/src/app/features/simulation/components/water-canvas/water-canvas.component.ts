@@ -23,6 +23,7 @@ import {
   Mark,
   Projectile,
   SailControl,
+  Season,
   VesselClass,
   WeatherState,
   WorldMap,
@@ -37,6 +38,8 @@ import { TownLayout, buildTownLayouts } from '../../render/town-layout';
 import { TerrainRaster } from '../../render/world2d/terrain-raster';
 import { Locals2D } from '../../render/world2d/locals-2d';
 import { Weather2D } from '../../render/world2d/weather-2d';
+import { drawIceSheet, makeIcePattern } from '../../render/world2d/ice-2d';
+import { ICE_COLOR } from '../../render/winter-palette';
 import { computeEnvironment, createEnvironment, weatherAge } from '../../render/weather-visuals';
 import { applyNightSky } from '../../render/night-sky';
 import {
@@ -291,6 +294,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   /** Player marks: everyone's shared ones and the player's own private ones. */
   @Input() sharedMarks: Mark[] = [];
   @Input() myMarks: Mark[] = [];
+  /** Season of the lake: in winter it is frozen (ice, snow, ice craft). */
+  @Input() season: Season = 'summer';
   /** A click on the water: drop a mark there (world coordinates). */
   @Output() readonly placeMark = new EventEmitter<MarkPlacement>();
   /** A right click on one of the player's own marks: its id. */
@@ -322,6 +327,10 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private raster: TerrainRaster | null = null;
   /** Lagoons the current raster was built with (rebuilt when they change). */
   private rasterLagoons: readonly Lagoon[] = NO_LAGOONS;
+  /** The raster was built for a frozen lake (snow and ice). */
+  private rasterWinter = false;
+  /** Cracks and wind-blown snow over the ice, one tile of the lake (built once, null without a canvas). */
+  private icePattern: CanvasPattern | null | undefined;
   private towns: TownLayout[] = [];
   // Weather & time of day.
   private readonly env = createEnvironment();
@@ -417,8 +426,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       this.lastIslandsRef = this.islands;
       this.rebuildIslandsPath();
     }
-    if (changes['map']) {
-      this.syncMap();
+    if (changes['map'] || changes['season']) {
+      this.syncMap(); // a new season repaints the land under snow and the water as ice
     }
     if (changes['sharedMarks'] || changes['myMarks']) {
       this.marks = visibleMarks(this.sharedMarks ?? [], this.myMarks ?? []);
@@ -859,15 +868,18 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private syncMap(): void {
     const map = this.map;
     const field = TerrainField.fromGrid(map?.grid);
-    if (field === this.terrain && map === this.mapRef) {
+    const winter = this.season === 'winter';
+    if (field === this.terrain && map === this.mapRef && winter === this.rasterWinter) {
       return;
     }
     this.mapRef = map;
     const lagoons = map?.lagoons ?? NO_LAGOONS;
-    if (field !== this.terrain || lagoons !== this.rasterLagoons) {
+    if (field !== this.terrain || lagoons !== this.rasterLagoons || winter !== this.rasterWinter) {
       this.raster?.dispose();
-      // Lagoons are tinted into the water layer as knee-deep turquoise over sand.
-      this.raster = field ? new TerrainRaster(field, this.shadowDir.x, this.shadowDir.y, lagoons) : null;
+      // Lagoons are tinted into the water layer as knee-deep turquoise over sand;
+      // in winter the land lies under snow and the water (lagoons too) is ice.
+      this.raster = field ? new TerrainRaster(field, this.shadowDir.x, this.shadowDir.y, lagoons, winter) : null;
+      this.rasterWinter = winter;
       this.terrain = field;
       this.rasterLagoons = lagoons;
     }
@@ -984,7 +996,12 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     const view = this.updateView(lake);
     // 1. The world: water, land, man-made features, wind, wakes, boats.
     this.drawTerrainLayer(ctx, view, 'water');
-    this.drawWater(ctx, lake);
+    const winter = this.season === 'winter';
+    if (winter) {
+      this.drawIce(ctx, lake, view);
+    } else {
+      this.drawWater(ctx, lake);
+    }
     const focus = this.playerFocus();
     this.weather2d.drawMoonGlint(ctx, view, env, focus.x, focus.y, this.quality);
     this.drawLand(ctx, view);
@@ -999,13 +1016,16 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     // Wind blows over the islands too, so draw the particles on top of them.
     this.drawWindParticles(ctx, lake);
-    this.locals.draw(ctx, view, this.map, this.boats, this.windDirection, this.windStrength, this.env.daylight, this.weather?.waveHeight);
+    this.locals.draw(ctx, view, this.map, this.boats, this.windDirection, this.windStrength, this.env.daylight, winter ? 0 : this.weather?.waveHeight, winter);
 
     if (this.boats.length) {
       const wakeNow = performance.now();
-      this.updateWakeTrails(wakeNow);
-      this.drawWakeTrails(ctx, lake, scale, wakeNow);
-      this.drawSplashes(ctx, lake, wakeNow);
+      // On the ice there is no wake and no splash (the craft throw ice dust themselves).
+      if (!winter) {
+        this.updateWakeTrails(wakeNow);
+        this.drawWakeTrails(ctx, lake, scale, wakeNow);
+        this.drawSplashes(ctx, lake, wakeNow);
+      }
       for (const boat of this.boats) {
         this.drawBoatBody(ctx, boat, lake, scale);
       }
@@ -1678,6 +1698,22 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     vignette.addColorStop(1, 'rgba(3, 16, 26, 0.45)');
     ctx.fillStyle = vignette;
     ctx.fillRect(lake.x, lake.y, lake.width, lake.height);
+  }
+
+  /**
+   * A frozen lake: no wavelets, the raster's ice colours with cracks and
+   * wind-blown snow drifts over them (anchored to the world) and a pale sheen;
+   * the land layer drawn next covers it on the shore.
+   */
+  private drawIce(ctx: CanvasRenderingContext2D, lake: LakeRect, view: WorldView2D): void {
+    if (!this.raster) {
+      ctx.fillStyle = ICE_COLOR; // until the terrain image is ready
+      ctx.fillRect(lake.x, lake.y, lake.width, lake.height);
+    }
+    if (this.icePattern === undefined) {
+      this.icePattern = makeIcePattern(ctx);
+    }
+    drawIceSheet(ctx, view, this.icePattern);
   }
 
   // Soft cast shadow under a hull (sized to the vessel), offset toward the scene light direction.

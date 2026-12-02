@@ -37,6 +37,12 @@ export const VESSEL_FRAMING: Readonly<Record<VesselClass, { radius: number; look
   windsurf: { radius: 0.74, look: 0.95, wake: 1 },
   kite: { radius: 0.86, look: 1.15, wake: 1 },
   jetski: { radius: 0.74, look: 0.9, wake: 1.5 },
+  // Ice craft (no wake on the ice: the scene draws none in winter).
+  iceboat_dn: { radius: 0.95, look: 1.05, wake: 1 },
+  iceboat_duo: { radius: 1.05, look: 1.3, wake: 1 },
+  iceboat_classic: { radius: 1.45, look: 2.0, wake: 1 },
+  ice_windsurf: { radius: 0.74, look: 0.95, wake: 1 },
+  ice_kite: { radius: 0.86, look: 1.15, wake: 1 },
 };
 
 /** Sail / spar state for one frame, already resolved from helm or snapshot. */
