@@ -27,6 +27,7 @@ export const REGIME_LABELS: Record<WeatherRegime, string> = {
   showers: 'Przelotne opady',
   thunderstorm: 'Burza',
   gale: 'Sztorm',
+  hurricane: 'Huragan',
   fog: 'Mgła',
 };
 
@@ -38,6 +39,7 @@ export const REGIME_ICONS: Record<WeatherRegime, string> = {
   showers: '🌦️',
   thunderstorm: '⛈️',
   gale: '🌊',
+  hurricane: '🌀',
   fog: '🌫️',
 };
 
@@ -50,6 +52,7 @@ export const PACE_LABELS: Record<WeatherPace, string> = {
 export const WARNING_LABELS: Record<string, string> = {
   thunderstorm: 'Ostrzeżenie: burza z wyładowaniami',
   gale: 'Ostrzeżenie: sztorm — zrefuj żagle',
+  hurricane: 'Ostrzeżenie: huragan — zejdź z wody albo zrefuj do minimum',
   fog: 'Mgła — ograniczona widoczność',
 };
 
@@ -91,7 +94,7 @@ export const TENDENCY_ARROWS: Record<PressureTendency, string> = {
   fast_rise: '⇈',
 };
 
-/** Order used in the "fixed weather" picker. */
+/** Order used in the weather pickers (fixed weather, and the start of changing weather). */
 export const REGIME_ORDER: WeatherRegime[] = [
   'fair',
   'calm',
@@ -100,20 +103,26 @@ export const REGIME_ORDER: WeatherRegime[] = [
   'showers',
   'thunderstorm',
   'gale',
+  'hurricane',
   'fog',
 ];
 
 export const PACE_ORDER: WeatherPace[] = ['slow', 'dynamic', 'very_dynamic'];
 
-/** Short label for the lake browser, e.g. "Pogoda zmienna (dynamiczna)" or "Stała: Burza". */
+/**
+ * Short label for the lake browser, e.g. "🔄 zmienna (dynamiczna)",
+ * "🔄 zmienna (powolna), od: 🌀 huragan" or "⛈️ stała: burza".
+ */
 export function settingsLabel(settings: WeatherSettings | undefined | null): string {
   if (!settings) {
     return '';
   }
-  if (settings.mode === 'fixed' && settings.regime) {
-    return `${REGIME_ICONS[settings.regime]} stała: ${REGIME_LABELS[settings.regime].toLowerCase()}`;
+  const regime = settings.regime && REGIME_LABELS[settings.regime] ? settings.regime : null;
+  if (settings.mode === 'fixed' && regime) {
+    return `${REGIME_ICONS[regime]} stała: ${REGIME_LABELS[regime].toLowerCase()}`;
   }
-  return `🔄 zmienna (${PACE_LABELS[settings.pace ?? 'dynamic']})`;
+  const changing = `🔄 zmienna (${PACE_LABELS[settings.pace ?? 'dynamic'] ?? PACE_LABELS.dynamic})`;
+  return regime ? `${changing}, od: ${REGIME_ICONS[regime]} ${REGIME_LABELS[regime].toLowerCase()}` : changing;
 }
 
 /** "HH:MM" for a fractional hour of day. */

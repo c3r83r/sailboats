@@ -178,9 +178,11 @@ export class AppComponent implements OnInit, OnDestroy {
   currentLakeId: string | null = null;
   readonly sizeColumns: readonly LakeSizeColumn[] = LAKE_SIZE_COLUMNS;
   createWind: number | null = null;
-  // Weather of a new lake: evolving at a pace, or fixed to one regime.
+  // Weather of a new lake: evolving at a pace (from a chosen start, or a
+  // friendly random one), or fixed to one regime.
   createWeatherMode: 'dynamic' | 'fixed' = 'dynamic';
   createWeatherPace: WeatherPace = 'dynamic';
+  createWeatherStart: WeatherRegime | null = null;
   createWeatherRegime: WeatherRegime = 'fair';
   readonly weatherPaceOptions = PACE_ORDER.map((value) => ({ value, label: PACE_LABELS[value] }));
   readonly weatherRegimeOptions = REGIME_ORDER.map((value) => ({
@@ -859,6 +861,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.createName = '';
     this.createWeatherMode = 'dynamic';
     this.createWeatherPace = 'dynamic';
+    this.createWeatherStart = null;
     this.createWeatherRegime = 'fair';
     this.showCreatePanel = true;
   }
@@ -882,8 +885,11 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private createWeatherSettings(): WeatherSettings {
-    return this.createWeatherMode === 'fixed'
-      ? { mode: 'fixed', regime: this.createWeatherRegime }
+    if (this.createWeatherMode === 'fixed') {
+      return { mode: 'fixed', regime: this.createWeatherRegime };
+    }
+    return this.createWeatherStart
+      ? { mode: 'dynamic', pace: this.createWeatherPace, regime: this.createWeatherStart }
       : { mode: 'dynamic', pace: this.createWeatherPace };
   }
 

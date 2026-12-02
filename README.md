@@ -13,6 +13,13 @@ Projekt jest przygotowany jako portfolio na rozmowę Fullstack Developer (Java +
 | **Mgła w 2D: czysta strefa wokół gracza** | **Mgła w 3D** |
 | ![Mgła 2D](docs/screenshots/fog-2d.jpg) | ![Mgła 3D](docs/screenshots/fog-3d.jpg) |
 
+**Pogoda nowego akwenu** jest zmienna (powolna, dynamiczna albo bardzo dynamiczna) albo stała. Zmienną
+można zacząć od wybranej pogody, np. od huraganu, a potem zmienia się sama; bez wyboru akwen startuje
+łagodnie. **Huragan** to 12°B: wiatr ok. 65 kn z porywami do ok. 90 kn, ulewa, słaba widoczność,
+ciśnienie ok. 960 hPa i fale ponad 13 m. Na akwenie ze zmienną pogodą zdarza się rzadko, tylko ze
+sztormu, i po kilku–kilkunastu minutach słabnie z powrotem do sztormu. Prognoza i ostrzeżenie
+uprzedzają o nim z wyprzedzeniem, a barometr szybko spada.
+
 **Kamera 3D** podąża za łodzią od rufy. Strzałki albo przeciąganie myszą z wciśniętym lewym przyciskiem
 (na ekranie dotykowym palcem) obracają ją wokół łodzi i pochylają, kółko myszy przybliża i oddala,
 a **C** wraca do widoku zza rufy.
@@ -125,13 +132,16 @@ ok. 1,5 m pośrodku (miejscami 1,7 m), więc deski startują w lagunie, a zawodn
 i omegi osiadają na mierzei (skuter i deski przechodzą nad nią); szlaki wodne i porty omijają laguny.
 **Fale** rosną z wiatrem według skali Beauforta. Wysokość fali to wysokość typowa dla rozwiniętego
 morza przy danym średnim wietrze, w porywistym wietrze trochę większa: przy bryzie ok. 15 kn ok. 1,3 m,
-przy wietrze 7°B (ok. 30 kn) ok. 4 m, przy sztormie 8°B (34–40 kn) ok. 5,5 m. Morze nie narasta od razu,
+przy wietrze 7°B (ok. 30 kn) ok. 4 m, przy sztormie 8°B (34–40 kn) ok. 5,5 m, w huraganie (12°B, ok. 65 kn)
+ponad 13 m. Morze nie narasta od razu,
 tylko w ciągu kilku minut po tym, jak wiatr się wzmoże. W 3D fala jest rysowana w skali od ok. 1,3 m
 w górę (sztormowa fala 5,5 m ma 5,5 m od grzbietu do doliny), a w sztormie jest też dłuższa, do ok.
 150 m. Fala zwalnia łodzie, ale nie bez końca: opór rośnie tylko do fali ok. 6 m.
 Przy brzegu fala czuje dno: nad płycizną rośnie i stromieje, a fala wyższa niż pozwala głębokość
-załamuje się i gaśnie na plaży, zamiast zalewać ląd. Na płytszym dużym akwenie sztormowa fala
-zostaje więc niższa niż na głębokich akwenach mega i giga. W lagunie zostaje z niej drobna
+załamuje się i gaśnie na plaży, zamiast zalewać ląd. Dno łagodnie opada przy brzegu (plaże, mierzeje
+i laguny mają głębokość jak wyżej), a dalej otwarta woda szybko robi się głęboka: typowo ok. 12 m na
+dużym akwenie, do ok. 27 m na otwartym morzu mega i giga. Huraganowa fala ma tam 9–16 m, a na
+płyciznach przy brzegu się załamuje. W lagunie zostaje z niej drobna
 zmarszczka. Na krawędzi akwenu jednostka ślizga się wzdłuż granicy, zamiast się na niej zatrzymywać.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 

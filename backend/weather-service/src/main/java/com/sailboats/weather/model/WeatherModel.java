@@ -114,7 +114,8 @@ public final class WeatherModel {
         double startHour = 9 + new Random(lake.seed()).nextDouble() * 5; // late morning .. early afternoon
         WeatherSettingsDto settings = WeatherSettingsDto.normalize(lake.settings());
         Regime first;
-        if (settings.fixed()) {
+        if (settings.regime() != null) {
+            // Fixed weather, or the weather a dynamic lake was asked to start with.
             first = Regime.valueOf(settings.regime().toUpperCase(Locale.ROOT));
         } else {
             // A new lake opens with friendly weather; what follows is up to the dice.
@@ -411,9 +412,10 @@ public final class WeatherModel {
     }
 
     private List<String> warnings(double gm, WeatherTimeline.Conditions c) {
-        List<String> out = new ArrayList<>(3);
+        List<String> out = new ArrayList<>(4);
         boolean storm = c.regime() == Regime.THUNDERSTORM;
         boolean gale = c.regime() == Regime.GALE;
+        boolean hurricane = c.regime() == Regime.HURRICANE;
         if (forecast != null) {
             for (ForecastEntryDto e : forecast.entries()) {
                 if (e.toMinutes() < gm || e.fromMinutes() > gm + 30) {
@@ -421,13 +423,16 @@ public final class WeatherModel {
                 }
                 storm |= e.stormProbability() >= 0.5;
                 gale |= "gale".equals(e.regime()) && e.confidence() >= 0.5;
+                hurricane |= "hurricane".equals(e.regime()) && e.confidence() >= 0.5;
             }
         }
         if (storm) {
             out.add("thunderstorm");
         }
-        if (gale) {
-            out.add("gale");
+        if (hurricane) {
+            out.add("hurricane");
+        } else if (gale) {
+            out.add("gale"); // a hurricane warning says it all
         }
         if (c.fog() >= 0.5) {
             out.add("fog");

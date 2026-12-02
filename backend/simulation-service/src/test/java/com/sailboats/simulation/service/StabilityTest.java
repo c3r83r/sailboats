@@ -21,6 +21,43 @@ class StabilityTest {
         return new LakeWeatherDto("lake", now, 1L, state, null, List.of());
     }
 
+    /** A hurricane: 26 game knots (65 kn on the HUD) gusting 35, a 13 m sea. */
+    private static LakeWeatherDto hurricane(long now) {
+        WeatherStateDto state = new WeatherStateDto(10, 12, "hurricane", 90, 26, 35, 960, 0, 10, 1.0, 0.9, 0.3, 18,
+            13.4, 9.3, new CloudLayersDto(0.5, 0.9, 0), List.of(), List.of("hurricane"));
+        return new LakeWeatherDto("lake", now, 1L, state, null, List.of());
+    }
+
+    @Test
+    void aHurricaneKeepsEveryBoatInOnePiece() {
+        // Bots and a player in every kind of vessel, a minute of hurricane.
+        LakeWorld world = new LakeWorld("lake", "Test", LakeSize.LARGE, 7L, 90.0, true);
+        VesselClass[] vessels = VesselClass.values();
+        for (int i = 0; i < vessels.length; i++) {
+            world.addBoat("user-" + i, "Gracz " + i);
+            BoatState boat = world.boatForTest("user-" + i);
+            boat.setVessel(vessels[i]);
+            boat.setAnchored(false);
+        }
+        long now = 1_000_000;
+        for (int t = 0; t < 1200; t++) {
+            for (int i = 0; i < vessels.length; i++) {
+                world.updateControls(new ControlInput("user-" + i, (t / 100 % 2 == 0 ? 1 : -1) * 0.5, 1.0, 0.8, false));
+            }
+            var snap = world.tick(now, hurricane(now));
+            now += 50;
+            assertThat(snap.boats()).isNotEmpty().allSatisfy(b -> {
+                assertThat(Double.isFinite(b.x()) && Double.isFinite(b.y())).as("%s position", b.boatId()).isTrue();
+                assertThat(Double.isFinite(b.speed()) && Double.isFinite(b.heading())).as("%s speed", b.boatId())
+                    .isTrue();
+            });
+        }
+        for (VesselClass v : new VesselClass[] {VesselClass.SLOOP, VesselClass.SCHOONER}) {
+            int i = java.util.Arrays.asList(vessels).indexOf(v);
+            assertThat(world.boatForTest("user-" + i).isCapsized()).as(v.name()).isFalse();
+        }
+    }
+
     /** Sheeted in hard on a beam reach in a gale, for {@code ticks}. */
     private static BoatState overpressed(VesselClass vessel, int ticks) {
         LakeWorld world = new LakeWorld("lake", "Test", LakeSize.LARGE, 7L, 90.0, false);

@@ -57,13 +57,17 @@ export class TerrainRelief {
    * Scene Y of a normalised terrain height (before smoothing). Land gets a low
    * beach berm right at the shore (so sand spits and flat beaches stand just
    * clear of the water instead of being awash), then rises on a gentle curve.
+   * Under water the shore shelves gently (beaches, lagoons, bars), then the
+   * open water drops away by OPEN_WATER_DROP more (see there).
    */
   y(h: number): number {
     if (h > 0) {
       const t = Math.min(1, h / BERM_SPAN);
       return BERM_Y * t * t * (3 - 2 * t) + this.peak * Math.pow(h, LAND_CURVE);
     }
-    return -this.depth * Math.pow(-h, 0.7);
+    const d = -h;
+    const u = Math.max(0, Math.min(1, (d - OPEN_WATER_FROM) / (OPEN_WATER_TO - OPEN_WATER_FROM)));
+    return -this.depth * Math.pow(d, 0.7) - OPEN_WATER_DROP * u * u * (3 - 2 * u);
   }
 
   /** Smoothed scene Y of grid node (i, j). */
@@ -90,6 +94,20 @@ export class TerrainRelief {
     return a + (b - a) * ty;
   }
 }
+
+/**
+ * Open water is deep: past the shelf along the shore (normalised depth
+ * OPEN_WATER_FROM, deeper than any lagoon or bar, so the shallows where riders
+ * stand keep their depth) the lake bed drops away by up to OPEN_WATER_DROP
+ * scene units (15 m at 5 m per unit) by OPEN_WATER_TO. A storm or hurricane
+ * sea (up to ~14 m crest to trough) then has the depth to stand up out there
+ * instead of breaking over a 3 m bottom, and still piles up and breaks on its
+ * way in to a beach. The seabed and water colours follow the normalised
+ * depth, so they look as before.
+ */
+const OPEN_WATER_FROM = 0.09;
+const OPEN_WATER_TO = 0.22;
+const OPEN_WATER_DROP = 3;
 
 /** Peak height (scene units) on a MEDIUM lake; scales with √cell (bigger islands). */
 const PEAK_AT_MEDIUM = 2.6;

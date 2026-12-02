@@ -104,10 +104,23 @@ export type FireSide = 'port' | 'starboard';
 /** MEGA is 9 x LARGE in area, GIGA 9 x MEGA (archipelagos: a few big round islands, open water). */
 export type LakeSize = 'SMALL' | 'MEDIUM' | 'LARGE' | 'MEGA' | 'GIGA';
 
-export type WeatherRegime = 'calm' | 'fair' | 'breezy' | 'overcast' | 'showers' | 'thunderstorm' | 'gale' | 'fog';
+export type WeatherRegime =
+  | 'calm'
+  | 'fair'
+  | 'breezy'
+  | 'overcast'
+  | 'showers'
+  | 'thunderstorm'
+  | 'gale'
+  | 'hurricane'
+  | 'fog';
 export type WeatherPace = 'slow' | 'dynamic' | 'very_dynamic';
 
-/** Weather chosen when creating a lake: evolving (with a pace) or fixed to one regime. */
+/**
+ * Weather chosen when creating a lake: evolving (with a pace) or fixed to one
+ * regime. For evolving weather `regime` is the weather it starts with (none: a
+ * friendly random start).
+ */
 export interface WeatherSettings {
   mode: 'dynamic' | 'fixed';
   regime?: WeatherRegime | null;
@@ -159,7 +172,7 @@ export interface WeatherState {
   wavePeriod: number;
   layers: { stratus: number; altostratus: number; cirrus: number };
   clouds: CloudCell[];
-  warnings: ('thunderstorm' | 'gale' | 'fog')[];
+  warnings: ('thunderstorm' | 'gale' | 'hurricane' | 'fog')[];
 }
 
 export interface ForecastEntry {

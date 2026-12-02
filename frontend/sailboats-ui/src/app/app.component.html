@@ -77,6 +77,22 @@
             }
           </div>
         </div>
+        <div class="create-row create-start"><span>Na początek</span></div>
+        <div class="regime-grid" role="radiogroup" aria-label="Pogoda na początek">
+          <button type="button" role="radio" class="pick regime" [class.active]="createWeatherStart === null"
+            [attr.aria-checked]="createWeatherStart === null" (click)="createWeatherStart = null"
+            title="Łagodny początek: słaby wiatr, słońce albo wietrznie">
+            <span class="regime-icon" aria-hidden="true">🎲</span>
+            <span>Losowa</span>
+          </button>
+          @for (r of weatherRegimeOptions; track r.value) {
+            <button type="button" role="radio" class="pick regime" [class.active]="createWeatherStart === r.value"
+              [attr.aria-checked]="createWeatherStart === r.value" (click)="createWeatherStart = r.value">
+              <span class="regime-icon" aria-hidden="true">{{ r.icon }}</span>
+              <span>{{ r.name }}</span>
+            </button>
+          }
+        </div>
       } @else {
         <div class="regime-grid" role="radiogroup" aria-label="Stała pogoda">
           @for (r of weatherRegimeOptions; track r.value) {
@@ -88,7 +104,7 @@
           }
         </div>
       }
-      <p class="create-hint">Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli.</p>
+      <p class="create-hint">Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli, w huraganie (65 kn, fale ponad 12 m) lepiej nie wypływać.</p>
       <div class="create-actions">
         <button type="button" class="secondary" (click)="backToBrowser()">Wstecz</button>
         <button type="button" class="primary" (click)="createLake()">Stwórz i wpłyń</button>
