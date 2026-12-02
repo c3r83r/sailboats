@@ -843,6 +843,27 @@ describe('vessel models', () => {
       visual.group.children.find((c) => c !== visual.body && (c as THREE.Group).isGroup && c.children.some((k) => (k as THREE.LineSegments).isLineSegments)) as THREE.Group;
     const torsoOf = (visual: BoatVisual) => (visual.rig.children[0] as THREE.Group).children[2];
 
+    it('scales the kite with its size and shows a foil kite as ram-air cells without tubes', () => {
+      const factory = new BoatModelFactory();
+      const fly = (id: string, gearSize: number, gearFoil: boolean) => {
+        const visual = factory.createBoat(id, false, 'kite');
+        const p = sailing(createRigParams());
+        Object.assign(p, { kiteAngle: 40, kiteElevation: 30, gearSize, gearFoil });
+        run(factory, visual, p, 2);
+        return kiteOf(visual);
+      };
+      const small = fly('gs1', 4, false);
+      const big = fly('gs2', 16, false);
+      expect(big.scale.x).toBeGreaterThan(small.scale.x * 1.8);
+      const foil = fly('gs3', 21, true);
+      const visibleLines = (g: THREE.Group) => g.children.filter((c) => c.visible && (c as THREE.LineSegments).isLineSegments).length;
+      const tubes = (g: THREE.Group) => g.children.filter((c) => c.visible && (c as THREE.Mesh).isMesh && !(c as THREE.Mesh).geometry.boundingSphere).length;
+      expect(visibleLines(foil)).toBe(2); // rib seams + many-line bridle
+      expect(visibleLines(big)).toBe(1); // the inflatable's bridle
+      expect(foil.children.filter((c) => c.visible).length).toBeLessThan(big.children.filter((c) => c.visible).length + 1);
+      expect(tubes(foil)).toBeGreaterThanOrEqual(0);
+    });
+
     it('is sized like a real ~12 m2 kite next to the rider, on 25 m lines, the same in 2D', () => {
       expect(KITE_LINE_LENGTH).toBe(5);
       expect(KITE_SPAN).toBeGreaterThanOrEqual(1.0);

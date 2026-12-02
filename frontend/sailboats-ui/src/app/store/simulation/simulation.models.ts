@@ -123,6 +123,10 @@ export interface BoatState {
   stalled?: boolean;
   heat?: number;
   wing?: number;
+  /** Kites and windsurf rigs: the size picked (Gear table index, area in m2) and a ram-air foil kite. */
+  gearIdx?: number;
+  gearSize?: number;
+  gearFoil?: boolean;
 }
 
 /** A player riding another player's boat; their own boat is out of the water meanwhile. */
@@ -456,6 +460,8 @@ export interface HelmControlState {
   winged?: boolean;
   /** Kite: riding switch (toeside, back to the kite) instead of heelside (M). */
   switchStance?: boolean;
+  /** Kite / windsurf: the wanted size (Gear table index); applied by the server only while stopped. */
+  gearIdx?: number;
   /** Windsurf: rig rake -1..1 (+ aft = luff up, - forward = bear away). */
   rake?: number;
   /** Kite: target position across the wind window -1..1 (- = left edge, + = right edge, seen downwind). */

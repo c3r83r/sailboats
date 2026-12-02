@@ -22,6 +22,7 @@ package com.sailboats.simulation.model;
  * paraglider: big ears -, paramotor: its throttle 0..1).
  * Keelboats and big multihulls: {@code foresail} = the headsail set (Foresail
  * id, null = the working jib), {@code winged} = the jib poled out wing on wing.
+ * Kites and windsurfers: {@code gearIdx} = the wanted kite / sail size (Gear table index, -1 = keep).
  */
 public record ControlInput(
     String boatId,
@@ -43,15 +44,25 @@ public record ControlInput(
     double lift,
     String foresail,
     boolean winged,
-    boolean switchStance
+    boolean switchStance,
+    int gearIdx
 ) {
+    /** Everything but the gear size request (-1 = keep the size). */
+    public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
+                        double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
+                        double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
+                        double lift, String foresail, boolean winged, boolean switchStance) {
+        this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
+            kiteAuto, engineDown, engineOn, throttle, lift, foresail, winged, switchStance, -1);
+    }
+
     /** Everything but the kite's switch stance (ridden heelside). */
     public ControlInput(String boatId, double rudder, double sailTrim, double heelLoad, boolean anchored,
                         double rake, double kitePos, boolean rigDown, boolean zenith, boolean jump, double walk,
                         double kiteSteer, boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
                         double lift, String foresail, boolean winged) {
         this(boatId, rudder, sailTrim, heelLoad, anchored, rake, kitePos, rigDown, zenith, jump, walk, kiteSteer,
-            kiteAuto, engineDown, engineOn, throttle, lift, foresail, winged, false);
+            kiteAuto, engineDown, engineOn, throttle, lift, foresail, winged, false, -1);
     }
 
     /** Input with the outboard, without the aircraft control or a headsail choice. */
