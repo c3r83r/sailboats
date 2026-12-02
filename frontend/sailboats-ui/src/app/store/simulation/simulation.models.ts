@@ -123,7 +123,19 @@ export interface BoatState {
   stalled?: boolean;
   heat?: number;
   wing?: number;
+  /**
+   * Foiling craft only: up on the foil (omitted when not), the hull's / board's
+   * height above the water (m, omitted at 0), the splash-down that just ended a
+   * flight (shown for a moment) and a pump stroke in progress (windfoil, wingfoil).
+   */
+  foiling?: boolean;
+  rideHeight?: number;
+  splashdown?: SplashdownKind;
+  pumping?: boolean;
 }
+
+/** What ended a flight on the foil: too high, too hard a turn, the bottom, the big trimaran's bows dug in. */
+export type SplashdownKind = 'breach' | 'ventilated' | 'grounded' | 'nosedive';
 
 /** A player riding another player's boat; their own boat is out of the water meanwhile. */
 export interface CrewMember {
@@ -176,7 +188,14 @@ export type VesselClass =
   | 'floatplane'
   | 'paraglider'
   | 'paramotor'
-  | 'balloon';
+  | 'balloon'
+  // Foiling craft (summer): they rise on a hydrofoil and fly over the water.
+  | 'windfoil'
+  | 'kitefoil'
+  | 'wingfoil'
+  | 'moth'
+  | 'foilcat'
+  | 'foiltri';
 
 /**
  * Season of a lake, chosen when it is created. Summer: open water. Winter:

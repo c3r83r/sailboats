@@ -201,6 +201,7 @@ export class Multihulls2D {
         this.drawLuxCat(ctx, f);
         break;
       case 'trimaran':
+      case 'foiltri':
         this.drawTrimaran(ctx, f);
         break;
       default:

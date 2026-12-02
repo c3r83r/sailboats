@@ -898,7 +898,9 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       const airborne = !!boat.airborne && !sunk;
       const liftTarget = air
         ? Math.max(0, finiteOr(boat.altitude, 0)) / METRES_PER_UNIT
-        : airborne ? Math.max(0, finiteOr(boat.jumpHeight, 0)) / METRES_PER_UNIT : 0;
+        : airborne ? Math.max(0, finiteOr(boat.jumpHeight, 0)) / METRES_PER_UNIT
+        // On a foil: the hull / board flies its ride height above the water.
+        : Math.max(0, finiteOr(boat.rideHeight, 0)) / METRES_PER_UNIT;
       const pitchTarget = air ? deg2rad(finiteOr(boat.pitch, 0)) : airborne ? deg2rad(finiteOr(boat.jumpPitch, 0)) : 0;
       if (pose.snapped) {
         // First sighting or respawn elsewhere: start in the final state instead
@@ -919,6 +921,11 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       // pitch/list while sinking, then roll to the heel angle. A rider on the
       // beach stands on the sand.
       let wy = waves.height(pose.x, pose.y, t);
+      // Flying on its foil the hull no longer rides the waves under it.
+      const foil = vesselOf(boat.vessel).foil;
+      if (foil && visual.lift > 0) {
+        wy *= 1 - 0.85 * clamp01((visual.lift * METRES_PER_UNIT) / foil.rideHeightM);
+      }
       if (boat.ashore) {
         wy = Math.max(wy, this.world?.groundY(pose.x, pose.y) ?? wy);
       }
@@ -1090,6 +1097,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.rudder = Math.max(-1, Math.min(1, finiteOr(c ? c.rudder : boat.rudder, 0)));
     p.lamps = this.frame.env.lampsOn;
     // Aircraft: rotor / engine / burner, the wing coming up, in the air or sitting on the water.
+    p.pumping = boat.pumping === true;
     p.airPower = clamp01(finiteOr(boat.power, 0));
     p.airWing = clamp01(finiteOr(boat.wing, 0));
     p.airFlying = boat.flying === true;

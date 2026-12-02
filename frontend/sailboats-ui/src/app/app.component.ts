@@ -23,6 +23,7 @@ import {
 } from './features/simulation/crew/crew';
 import { LoginComponent } from './features/auth/login.component';
 import { VESSELS, VesselSpec, hullFlying, isMultihull, vesselForSeason, vesselOf, vesselsForSeason } from './features/simulation/vessels/vessel-catalog';
+import { FoilControl, FoilDeckInfo, foilDeckInfo, foilHint, foilTooHigh, splashdownText } from './features/simulation/helm/foil-helm';
 import {
   PACE_LABELS,
   PACE_ORDER,
@@ -206,6 +207,8 @@ export class AppComponent implements OnInit, OnDestroy {
   playerReversing = false;
   // Board (windsurf / kite) readouts from the latest snapshot, for the deck.
   boardInfo: BoardDeckInfo = { ...EMPTY_BOARD_INFO };
+  /** Foiling craft: the foil's deck readouts (null for any other craft). */
+  foilInfo: FoilDeckInfo | null = null;
   // A quick Space tap is held this long, so it reaches the server's tick.
   private jumpUntil = 0;
   private readonly JUMP_TAP_MS = 220;
@@ -449,7 +452,12 @@ export class AppComponent implements OnInit, OnDestroy {
    * group of their own); just in, the season of the lake being chosen.
    */
   get vesselOptions(): VesselSpec[] {
-    return this.vesselsBySeason[this.pickerSeason].filter((v) => !v.air);
+    return this.vesselsBySeason[this.pickerSeason].filter((v) => !v.air && !v.foil);
+  }
+
+  /** The foiling craft: a group of their own (summer only). */
+  get foilOptions(): VesselSpec[] {
+    return this.vesselsBySeason[this.pickerSeason].filter((v) => !!v.foil);
   }
 
   get aircraftOptions(): VesselSpec[] {
@@ -506,6 +514,10 @@ export class AppComponent implements OnInit, OnDestroy {
       return this.iceboatHint(v);
     }
     const ice = this.winter;
+    const foil = this.foilInfo;
+    if (foil?.splashdown) {
+      return splashdownText(foil.splashdown, this.foilControl);
+    }
     if (kind && b.airborne) {
       return kind === 'kite'
         ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy (Q/E wybiera stronę) i miękko wylądujesz.'
@@ -584,6 +596,12 @@ export class AppComponent implements OnInit, OnDestroy {
     if (kind === 'kite' && b.edge > 0.45) {
       return 'Krawędź obciążona — Spacja: poślij latawiec w zenit i wyskocz!';
     }
+    if (foil && !this.playerCapsized && !b.rigDown && !b.walking && !b.swimming) {
+      const hint = foilHint(foil, this.foilControl);
+      if (hint) {
+        return hint;
+      }
+    }
     if (kind === 'windsurf' && b.ramp > 0.55 && this.playerPlaning) {
       return 'Fala przed dziobem — Spacja: wybicie!';
     }
@@ -660,10 +678,21 @@ export class AppComponent implements OnInit, OnDestroy {
     return '';
   }
 
+  /** How a foiling craft takes power off: its rig (windfoil, wing), the kite's bar, or the sails. */
+  get foilControl(): FoilControl {
+    const kind = this.boardKind;
+    return kind === 'kite' ? 'kite' : kind ? 'rig' : 'sails';
+  }
+
+  /** The foil flies too close to breaking the surface (the deck warns). */
+  get foilTooHigh(): boolean {
+    return !!this.foilInfo && foilTooHigh(this.foilInfo);
+  }
+
   /** The deck's chip while a multihull flies a hull (null otherwise). */
   get playerFlying(): string | null {
     const v = this.vessel;
-    if (this.playerCapsized || !hullFlying(v, this.playerHeelDeg)) {
+    if (this.playerCapsized || !hullFlying(v, this.playerHeelDeg) || this.foilInfo?.foiling) {
       return null;
     }
     return v.hulls === 3 ? 'PŁYWAK W GÓRZE' : 'KADŁUB W GÓRZE';
@@ -672,17 +701,29 @@ export class AppComponent implements OnInit, OnDestroy {
   /** Windsurf / kite (on water or on skates): board controls instead of rudder, jib and anchor. */
   get boardKind(): BoardKind | null {
     const v = this.playerVessel;
+    if (v === 'kitefoil') {
+      return 'kite';
+    }
+    if (v === 'windfoil') {
+      return 'windsurf';
+    }
+    if (v === 'wingfoil') {
+      return 'wing';
+    }
     return v === 'kite' || v === 'ice_kite' ? 'kite' : v === 'windsurf' || v === 'ice_windsurf' ? 'windsurf' : null;
   }
 
   get mainSailLabel(): string {
     const kind = this.boardKind;
+    if (kind === 'wing') {
+      return 'Skrzydło';
+    }
     return kind === 'kite' ? 'Latawiec' : kind === 'windsurf' || this.vessel.iceboat ? 'Żagiel' : 'Grot';
   }
 
   get mainSheetLabel(): string {
     const kind = this.boardKind;
-    return kind === 'kite' ? 'Moc' : kind === 'windsurf' || this.vessel.iceboat ? 'Szot' : 'Talia';
+    return kind === 'kite' ? 'Moc' : kind === 'windsurf' || kind === 'wing' || this.vessel.iceboat ? 'Szot' : 'Talia';
   }
 
   get keyboardEnabled(): boolean {
@@ -835,6 +876,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerPlaning = player.planing ?? false;
     this.playerReversing = player.reversing === true;
     this.boardInfo = this.boardInfoOf(player);
+    this.foilInfo = foilDeckInfo(vesselOf(player.vessel), player);
     this.vesselLockMs = player.vesselLockMs ?? 0;
     const vessel = (player.vessel ?? 'sloop') as VesselClass;
     if (vessel !== this.playerVessel) {

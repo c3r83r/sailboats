@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { RAD2DEG, clamp01, hashId } from '../../shared/sim-math';
 import { VESSELS, hullFlying } from '../../vessels/vessel-catalog';
 import { BigSail, BigSailAnchors, BigSailKit } from './big-sail';
@@ -33,7 +34,7 @@ function liftPlatform(platform: THREE.Object3D, heelRad: number, pivotZ: number)
 }
 
 /** One sailing hull lofted with a deck on top, the paint laid in level bands (white topsides, boot stripe, bottom). */
-function buildHull(res: ModelResources, lines: Parameters<typeof loftHull>[0], bottom: string, boot: string): { lofted: LoftedHull; group: THREE.Group } {
+export function buildHull(res: ModelResources, lines: Parameters<typeof loftHull>[0], bottom: string, boot: string): { lofted: LoftedHull; group: THREE.Group } {
   const min = Math.min(...[0, 0.25, 0.5, 0.75, 1].map((t) => lines.bottomY(t))) - 0.01;
   const max = Math.max(...[0, 0.5, 1].map((t) => lines.deckY(t))) + 0.01;
   const lofted = loftHull(lines, min, max);
@@ -48,7 +49,7 @@ function buildHull(res: ModelResources, lines: Parameters<typeof loftHull>[0], b
 }
 
 /** Dark mesh netting (trampolines, the trimaran's nets). */
-function makeNetTexture(): THREE.CanvasTexture {
+export function makeNetTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;
@@ -75,7 +76,7 @@ function makeNetTexture(): THREE.CanvasTexture {
 }
 
 /** A flat rectangle of netting between x0..x1 and z0..z1 at height y. */
-function netMesh(res: ModelResources, mat: THREE.Material, x0: number, x1: number, z0: number, z1: number, y: number): THREE.Mesh {
+export function netMesh(res: ModelResources, mat: THREE.Material, x0: number, x1: number, z0: number, z1: number, y: number): THREE.Mesh {
   const geo = res.geo(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2));
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
@@ -83,7 +84,7 @@ function netMesh(res: ModelResources, mat: THREE.Material, x0: number, x1: numbe
 }
 
 /** A thin bar between two points (beams, posts). */
-function bar(res: ModelResources, mat: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, r: number): THREE.Mesh {
+export function bar(res: ModelResources, mat: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, r: number): THREE.Mesh {
   const dir = b.clone().sub(a);
   const mesh = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(r, r, dir.length(), 8)), mat);
   mesh.position.copy(a).add(b).multiplyScalar(0.5);
@@ -91,7 +92,7 @@ function bar(res: ModelResources, mat: THREE.Material, a: THREE.Vector3, b: THRE
   return mesh;
 }
 
-function box(res: ModelResources, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number): THREE.Mesh {
+export function box(res: ModelResources, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number): THREE.Mesh {
   const mesh = new THREE.Mesh(res.geo(new THREE.BoxGeometry(w, h, d)), mat);
   mesh.position.set(x, y, z);
   return mesh;
@@ -100,7 +101,7 @@ function box(res: ModelResources, mat: THREE.Material, w: number, h: number, d: 
 // ---- the rig ---------------------------------------------------------------------------
 
 /** Sail plan of one multihull (model units, body frame). */
-interface SailPlan {
+export interface SailPlan {
   mastX: number;
   mastFoot: number;
   mastTop: number;
@@ -131,7 +132,7 @@ interface SailPlan {
   bigSails?: BigSailAnchors;
 }
 
-class RigParts {
+export class RigParts {
   constructor(
     readonly mast: THREE.Mesh,
     readonly boom: THREE.Mesh,
@@ -154,7 +155,7 @@ class RigParts {
 }
 
 /** Mast, boom, main and jib of one class: shared parts, reshaped per boat every frame. */
-class MultihullRig {
+export class MultihullRig {
   private readonly mastGeo: THREE.BufferGeometry;
   private readonly boomGeo: THREE.BufferGeometry;
   private readonly bagGeo: THREE.BufferGeometry;
@@ -409,7 +410,7 @@ function noShadow(o: THREE.Object3D): THREE.Object3D {
 // ---- crew ----------------------------------------------------------------------------------
 
 /** Joints of one crew figure (platform frame), posed into a scaled rider root. */
-class Crew {
+export class Crew {
   readonly root = new THREE.Group();
   readonly rider: Rider;
   readonly footA = new THREE.Vector3();
@@ -451,14 +452,14 @@ class Crew {
 
 // ---- the beach catamaran ---------------------------------------------------------------
 
-const CAT_L = vesselModelLength('catamaran');
+export const CAT_L = vesselModelLength('catamaran');
 const CAT_B = (CAT_L * VESSELS.catamaran.beam) / VESSELS.catamaran.length;
 const CAT_HW = 0.075;
-const CAT_Z = CAT_B / 2 - CAT_HW;
+export const CAT_Z = CAT_B / 2 - CAT_HW;
 const CAT_BOW = CAT_L / 2;
-const CAT_STERN = -CAT_L / 2;
+export const CAT_STERN = -CAT_L / 2;
 const CAT_DECK = 0.15;
-const CAT_FRONT_BEAM = CAT_L * 0.16;
+export const CAT_FRONT_BEAM = CAT_L * 0.16;
 const CAT_REAR_BEAM = -CAT_L * 0.34;
 const CAT_HOUND = 2.2;
 const CAT_PLAN: SailPlan = {
@@ -537,6 +538,8 @@ export class CatamaranKit implements VesselKit {
     private readonly res: ModelResources,
     private readonly shaper: SailShaper,
     private readonly sprayKit: SprayKit,
+    /** The class the visuals are built for (the same boat on foils is 'foilcat'). */
+    private readonly vessel: VesselClass = 'catamaran',
   ) {
     const lines = {
       xStern: CAT_STERN,
@@ -587,7 +590,7 @@ export class CatamaranKit implements VesselKit {
 
   create(boatId: string, highlighted: boolean): BoatVisual {
     const hull = (highlighted ? this.hullGlow : this.hull).clone();
-    const visual = new BoatVisual('catamaran', hull, highlighted, CAT_LABEL_Y, 1);
+    const visual = new BoatVisual(this.vessel, hull, highlighted, CAT_LABEL_Y, 1);
     const platform = new THREE.Group();
     visual.body.remove(hull, visual.rig);
     platform.add(hull, visual.rig);
@@ -943,15 +946,15 @@ export class LuxCatKit implements VesselKit {
 
 // ---- the trimaran ------------------------------------------------------------------------
 
-const TRI_L = vesselModelLength('trimaran');
+export const TRI_L = vesselModelLength('trimaran');
 const TRI_B = (TRI_L * VESSELS.trimaran.beam) / VESSELS.trimaran.length;
 const TRI_HW = 0.6;
 const FLOAT_HW = 0.32;
-const FLOAT_Z = TRI_B / 2 - FLOAT_HW;
-const FLOAT_L = TRI_L * 0.84;
-const FLOAT_X = -TRI_L * 0.04;
+export const FLOAT_Z = TRI_B / 2 - FLOAT_HW;
+export const FLOAT_L = TRI_L * 0.84;
+export const FLOAT_X = -TRI_L * 0.04;
 const TRI_BOW = TRI_L / 2;
-const TRI_STERN = -TRI_L / 2;
+export const TRI_STERN = -TRI_L / 2;
 const TRI_DECK = 0.62;
 const ARM_FWD_X = TRI_L * 0.1;
 const ARM_AFT_X = -TRI_L * 0.2;
@@ -1043,6 +1046,8 @@ export class TrimaranKit implements VesselKit {
     private readonly res: ModelResources,
     shaper: SailShaper,
     private readonly sprayKit: SprayKit,
+    /** The class the visuals are built for (the same boat on foils is 'foiltri'). */
+    private readonly vessel: VesselClass = 'trimaran',
   ) {
     const main = buildHull(
       res,
@@ -1147,7 +1152,7 @@ export class TrimaranKit implements VesselKit {
 
   create(boatId: string, highlighted: boolean): BoatVisual {
     const hull = (highlighted ? this.hullGlow : this.hull).clone();
-    const visual = new BoatVisual('trimaran', hull, highlighted, TRI_LABEL_Y, 1);
+    const visual = new BoatVisual(this.vessel, hull, highlighted, TRI_LABEL_Y, 1);
     const platform = new THREE.Group();
     visual.body.remove(hull, visual.rig);
     platform.add(hull, visual.rig, this.crewTemplate.clone());

@@ -1075,8 +1075,9 @@ p {
   color: #a8e4fb;
 }
 
-/* Aircraft in the picker: the same cards as the water craft, in their own group. */
-.air-option {
+/* Aircraft and foils in the picker: the same cards as the water craft, in their own groups. */
+.air-option,
+.foil-option {
   display: grid;
   gap: 6px;
   align-content: start;
@@ -1090,16 +1091,19 @@ p {
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.air-option:hover:not(:disabled) {
+.air-option:hover:not(:disabled),
+.foil-option:hover:not(:disabled) {
   border-color: rgba(143, 227, 255, 0.55);
   background: rgba(143, 227, 255, 0.1);
 }
 
-.air-option.current {
+.air-option.current,
+.foil-option.current {
   border-color: #ffd166;
 }
 
-.air-option:disabled {
+.air-option:disabled,
+.foil-option:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

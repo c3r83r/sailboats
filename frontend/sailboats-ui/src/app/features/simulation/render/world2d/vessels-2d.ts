@@ -18,6 +18,7 @@ import { canopyBays, drawCanopyDesign, drawSailDesign } from './board-designs-2d
 // These two import helpers from this module back: neither side may use the other at load time.
 import { MotorYacht2D, motorYachtNavMount2D } from './motoryacht-2d';
 import { Multihulls2D, multihullNavMount2D } from './multihulls-2d';
+import { Moth2D, drawWing2D } from './foils-2d';
 import { Iceboats2D, drawSkateBlades, skateFrame } from './ice-vessels-2d';
 import {
   KITE_LINE_LENGTH,
@@ -111,6 +112,8 @@ export interface VesselFrame2D {
   planing: boolean;
   /** Kite flying (false = kite down in the water). */
   kiteUp: boolean;
+  /** Windfoil / wingfoil: a pump stroke in progress (optional: older callers leave it out). */
+  pumping?: boolean;
   /** Server kite azimuth: deg off dead downwind, + = clockwise on screen (NaN = not sent). */
   kiteAngle: number;
   /** Server kite elevation 0..90 deg, 90 = zenith (NaN = not sent). */
@@ -433,6 +436,18 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   paraglider: airLayout(VESSELS.paraglider),
   paramotor: airLayout(VESSELS.paramotor),
   balloon: airLayout(VESSELS.balloon),
+  // Foiling craft: their siblings' outlines (the Moth its own narrow one).
+  windfoil: layoutFor(VESSELS.windfoil, WS_L),
+  kitefoil: layoutFor(VESSELS.kitefoil, KB_L),
+  wingfoil: layoutFor(VESSELS.wingfoil, WS_L),
+  moth: layoutFor(VESSELS.moth, halfLength(VESSELS.moth)),
+  foilcat: layoutFor(VESSELS.foilcat, halfLength(VESSELS.foilcat)),
+  // The trimaran's hull on foils: its overlay and shadow a hair inside the trimaran's (the
+  // classic keeps the biggest outline on the chart), its wake as wide.
+  foiltri: (() => {
+    const tri = layoutFor(VESSELS.foiltri, halfLength(VESSELS.foiltri));
+    return { ...tri, highlight: tri.highlight * 0.99, overlay: 3.55, shadowLength: tri.shadowLength * 0.99, wake: 2.8 };
+  })(),
 };
 
 function airLayout(spec: VesselSpec): VesselLayout2D {
@@ -1657,6 +1672,8 @@ export class Vessels2D {
   private jetSki: HullPaths | null = null;
   /** The catamarans and the trimaran, and the motor yacht: made on first use. */
   private multihulls: Multihulls2D | null = null;
+  /** The Moth (foils-2d): made on first use. */
+  private moth: Moth2D | null = null;
   private motorYacht: MotorYacht2D | null = null;
   private readonly rig = createRigPose2D();
   private readonly kitePos: Pt = { x: 0, y: 0 };
@@ -1689,6 +1706,8 @@ export class Vessels2D {
       case 'omega':
         this.drawOmega(ctx, f);
         break;
+      case 'windfoil':
+      case 'wingfoil':
       case 'windsurf': {
         // Pitched in the air the whole board + rider + rig is foreshortened.
         const k = this.pitchScale(f);
@@ -1702,8 +1721,12 @@ export class Vessels2D {
         }
         break;
       }
+      case 'kitefoil':
       case 'kite':
         this.drawKiteboard(ctx, f);
+        break;
+      case 'moth':
+        (this.moth ??= new Moth2D()).draw(ctx, f);
         break;
       case 'jetski':
         this.drawJetSki(ctx, f);
@@ -1711,6 +1734,8 @@ export class Vessels2D {
       case 'catamaran':
       case 'luxcat':
       case 'trimaran':
+      case 'foilcat':
+      case 'foiltri':
         (this.multihulls ??= new Multihulls2D()).draw(ctx, f);
         break;
       case 'motoryacht':
@@ -2438,8 +2463,7 @@ export class Vessels2D {
     if (fallen) {
       // Walking to or from the beach with the rig packed away: only the board is carried.
       if (!(walking && f.stowed)) {
-        this.drawWindsurfSail(ctx, rig, f, 0, L, true);
-        this.drawWishbone(ctx, rig);
+        this.drawRigOrWing(ctx, rig, f, 0, L, true);
       }
       if (f.sunk || f.capsized) {
         drawSwimmer(ctx, -WS_L * 0.15, -fallSide * (WS_B + 2.4), f.phase);
@@ -2476,8 +2500,7 @@ export class Vessels2D {
       // Never inboard of the windward rail's edge of the deck pad.
       ry = L > 0 ? Math.min(ry, -WS_B * 0.45) : Math.max(ry, WS_B * 0.45);
     }
-    this.drawWindsurfSail(ctx, rig, f, power, L, false);
-    this.drawWishbone(ctx, rig);
+    this.drawRigOrWing(ctx, rig, f, power, L, false);
     ctx.save();
     ctx.strokeStyle = RIDER_SUIT;
     ctx.lineWidth = 0.6;
@@ -2487,6 +2510,16 @@ export class Vessels2D {
     }
     ctx.restore();
     drawRider(ctx, rx, ry);
+  }
+
+  /** The windsurf rig (sail and wishbone), or the wingfoil's hand-held wing held where the boom is. */
+  private drawRigOrWing(ctx: CanvasRenderingContext2D, rig: RigPose2D, f: VesselFrame2D, power: number, L: number, fallen: boolean): void {
+    if (f.vessel === 'wingfoil') {
+      drawWing2D(ctx, rig, WS_MAST_LEN, f.color.flag, !!f.pumping, f.phase);
+      return;
+    }
+    this.drawWindsurfSail(ctx, rig, f, power, L, fallen);
+    this.drawWishbone(ctx, rig);
   }
 
   private drawWindsurfBoard(ctx: CanvasRenderingContext2D, board: Path2D, f: VesselFrame2D): void {

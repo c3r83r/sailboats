@@ -41,6 +41,7 @@ const WARDROBES: Partial<Record<VesselClass, readonly ForesailKind[]>> = {
   schooner: ['jib', 'genoa', 'code0', 'spinnaker'],
   luxcat: ['jib', 'genoa', 'code0', 'gennaker'],
   trimaran: ['jib', 'code0', 'gennaker'],
+  foiltri: ['jib', 'code0', 'gennaker'],
 };
 
 /** The headsails a class carries (the jib only when it has no other). */

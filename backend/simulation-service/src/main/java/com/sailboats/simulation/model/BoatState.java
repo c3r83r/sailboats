@@ -155,4 +155,17 @@ public class BoatState {
     private double groundVx;
     private double groundVy;
     private long idleSince;
+    // Foiling craft (service/Foils): up on the foil, the hull's / board's height
+    // above the water (m), the speed the flight control (rider, wand) is trimmed
+    // for (units/s), still climbing out after the take-off, how far a hard turn
+    // has ventilated the foil (0..1), the last splash-down (what ended the
+    // flight, and when) and the last pump stroke.
+    private boolean foiling;
+    private double rideHeight;
+    private double foilTrimSpeed;
+    private boolean foilClimbing;
+    private double foilVent;
+    private String splashdown;
+    private long splashdownAt;
+    private long pumpAt;
 }

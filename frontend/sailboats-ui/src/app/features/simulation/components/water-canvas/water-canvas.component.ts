@@ -73,6 +73,7 @@ import {
   landingSplashRadius,
   vesselLayout2D,
 } from '../../render/world2d/vessels-2d';
+import { drawFoilUnder2D } from '../../render/world2d/foils-2d';
 import {
   HEALTH_BUOY_LIGHT,
   HEALTH_BUOY_ORANGE,
@@ -112,6 +113,8 @@ interface BoatDrawSpec {
   /** Key for per-boat visual state (rig-side hysteresis). */
   key: string;
   vessel: VesselClass;
+  /** Windfoil / wingfoil: a pump stroke in progress. */
+  pumping?: boolean;
   pos: Point;
   scale: number;
   headingDeg: number;
@@ -885,7 +888,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       }
       const target = aircraft
         ? Math.max(0, finiteOr(boat.altitude, 0))
-        : boat.airborne === true ? Math.max(0, finiteOr(boat.jumpHeight, 0)) : 0;
+        : boat.airborne === true ? Math.max(0, finiteOr(boat.jumpHeight, 0))
+        // On a foil: the hull / board flies its ride height above the water.
+        : Math.max(0, finiteOr(boat.rideHeight, 0));
       const h = this.jumpHeights.get(id) ?? 0;
       if (target > 0 || h > 0) {
         const next = h + (target - h) * smoothingFactor(target > h ? JUMP_RISE_RATE : JUMP_FALL_RATE, dt);
@@ -1242,6 +1247,10 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     } else {
       this.drawBoatShadow(ctx, x, y, scale, headingDeg, sunk || capsized, layout);
     }
+    if (lift && boat.airborne !== true && vesselOf(boat.vessel).foil) {
+      // Flying on its foil: the foil stays in the water under the lifted hull.
+      this.drawFoilUnder(ctx, vessel, x, y, scale, headingDeg, lift);
+    }
     this.drawBoat(ctx, {
       key: boat.boatId,
       vessel,
@@ -1280,7 +1289,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       kiteZenith: boat.kiteZenith === true,
       rigDown: typeof boat.rigDown === 'boolean' ? boat.rigDown : null,
       rake: finiteOr(boat.rake, 0),
-      airborne: !!lift,
+      airborne: !!lift && boat.airborne === true,
       pitch: finiteOr(boat.jumpPitch, 0),
       edge: finiteOr(boat.edge, 0),
       ramp: finiteOr(boat.ramp, 0),
@@ -1291,6 +1300,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       engineDown: boat.engineDown === true,
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
+      pumping: boat.pumping === true,
     });
     if (boat.crew?.length && !sunk) {
       drawCrew2D(ctx, x, y, headingDeg, ppu, vessel, boat.crew.length);
@@ -1348,6 +1358,22 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     ctx.fillStyle = isPlayer ? '#ffe19a' : boat.bot ? 'rgba(255, 180, 180, 0.92)' : 'rgba(248, 251, 255, 0.92)';
     ctx.font = `${Math.max(10, 13 * scale)}px Segoe UI`;
     ctx.fillText(boat.name ?? boat.boatId, x + 14 * scale * k, nameY);
+  }
+
+  /** A flying foil seen through the water at the craft's spot, its struts up to the hull lifted by `lift`. */
+  private drawFoilUnder(ctx: CanvasRenderingContext2D, vessel: VesselClass, x: number, y: number, scale: number, headingDeg: number, lift: JumpLift2D): void {
+    const h = (headingDeg * Math.PI) / 180;
+    const c = Math.cos(h);
+    const s = Math.sin(h);
+    // The hull's offset in its own sprite frame (the lift is screen-aligned, in world units).
+    const lx = (lift.dx * c + lift.dy * s) * SPRITE_UNITS_PER_WORLD_UNIT;
+    const ly = (-lift.dx * s + lift.dy * c) * SPRITE_UNITS_PER_WORLD_UNIT;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(h);
+    ctx.scale(scale, scale);
+    drawFoilUnder2D(ctx, vessel, lx, ly);
+    ctx.restore();
   }
 
   private drawBoat(ctx: CanvasRenderingContext2D, spec: BoatDrawSpec): void {
@@ -1438,6 +1464,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     f.capsized = spec.capsized;
     f.planing = spec.planing;
     f.kiteUp = spec.kiteUp;
+    f.pumping = spec.pumping === true;
     f.kiteAngle = spec.kiteAngle;
     f.kiteElevation = spec.kiteElevation;
     f.kiteZenith = spec.kiteZenith;

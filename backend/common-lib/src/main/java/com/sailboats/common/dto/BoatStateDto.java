@@ -100,6 +100,15 @@ public record BoatStateDto(
     Double pitch,
     Boolean stalled,
     Double heat,
-    Double wing
+    Double wing,
+    // Foiling craft only: up on the foil (omitted when not), the hull's / board's
+    // height above the water (m, omitted at 0), the splash-down that just ended a
+    // flight while it is shown ("breach": too high, "ventilated": too hard a turn,
+    // "grounded": the foil struck the bottom, "nosedive": the big trimaran's bows
+    // dug in) and a pump stroke in progress (windfoil, wingfoil).
+    Boolean foiling,
+    Double rideHeight,
+    String splashdown,
+    Boolean pumping
 ) {
 }
