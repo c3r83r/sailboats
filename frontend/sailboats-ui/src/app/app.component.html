@@ -323,7 +323,7 @@
     @if (winter) {
       <span><b>G</b> postaw / połóż pędnik &middot; na lodzie nie ma fali do wybicia</span>
     } @else if (vessel.foil) {
-      <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Shift</b> (lub <b>Spacja</b>) pompowanie w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}: na start i w dziurach wiatru</span>
+      <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>P</b> (lub <b>Spacja</b>) pompowanie w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}: na start i w dziurach wiatru</span>
       <span>na foilu: <b>Q</b> dziób w dół, <b>E</b> w górę (za wysoko = foil wyskakuje) &middot; skręcaj łagodnie &middot; w podmuchu luzuj (S)</span>
     } @else {
       <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
@@ -341,7 +341,7 @@
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie{{ winter ? ' (lód jest twardy!)' : '' }}</span>
     <span>latawiec położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span *ngIf="vessel.foil">na foilu deska leci nad wodą: skręcaj łagodnie; pętla albo podmuch wynosi za wysoko &mdash; odpuść bar (S)</span>
-    <span *ngIf="vessel.pump"><b>Shift</b> pompowanie deską w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}, gdy latawcowi brakuje mocy: na start i w dziurach wiatru</span>
+    <span *ngIf="vessel.pump"><b>P</b> pompowanie deską w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}, gdy latawcowi brakuje mocy: na start i w dziurach wiatru</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
@@ -349,7 +349,7 @@
     <span><b>A</b>/<b>D</b> pochyl deskę (skręt; na foilu łagodnie)</span>
     <span><b>W</b>/<b>S</b> skrzydło: przyciągnij / luzuj &middot; <b>X</b> puść skrzydło</span>
     <span><b>Q</b>/<b>E</b> skrzydło do przodu (odpadanie, dziób w dół) / do tyłu (ostrzenie, dziób w górę)</span>
-    <span><b>Shift</b> (lub <b>Spacja</b>) pompowanie w rytm wskaźnika na pulpicie{{ pumpBeatHelp }} &middot; <b>G</b> podnieś / połóż skrzydło</span>
+    <span><b>P</b> (lub <b>Spacja</b>) pompowanie w rytm wskaźnika na pulpicie{{ pumpBeatHelp }} &middot; <b>G</b> podnieś / połóż skrzydło</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-szot &middot; skrzydło położone na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
@@ -381,7 +381,7 @@
   <div class="kbd-help" *ngIf="vessel.surf as surf">
     <span><b>W</b> wiosłuj (leżąc) &middot; <b>S</b> przestań &middot; <b>A</b>/<b>D</b> skręt (na fali: dolny skręt, cutback)</span>
     <span><b>Spacja</b> wstań na fali &mdash; gdy fala podnosi ci tył deski, nie za wcześnie i nie za późno; potrzebna prędkość i fala powyżej 0,4 m</span>
-    <span *ngIf="surf === 'foil'"><b>Shift</b> pompuj w rytm wskaźnika na pulpicie{{ pumpBeatHelp }} &mdash; foil trzyma się w powietrzu między falami, a za wolno siada na wodzie</span>
+    <span *ngIf="surf === 'foil'"><b>P</b> pompuj w rytm wskaźnika na pulpicie{{ pumpBeatHelp }} &mdash; foil trzyma się w powietrzu między falami, a za wolno siada na wodzie</span>
     <span>prosto w dół kończy zjazd &middot; przez grzbiet tracisz falę &middot; za stromy zjazd to wywrotka &middot; największe, czyste fale łamią się na rafach</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
@@ -417,7 +417,7 @@
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
-    <span *ngIf="vessel.pump"><b>Shift</b> pompowanie grotem w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}: na start na foil i w dziurach wiatru</span>
+    <span *ngIf="vessel.pump"><b>P</b> pompowanie grotem w rytm wskaźnika na pulpicie{{ pumpBeatHelp }}: na start na foil i w dziurach wiatru</span>
     <span *ngIf="vessel.foil && !vessel.pump">foil-trimaran jest za duży, by go pompować: na foil wchodzi sam, z wiatrem</span>
     <span *ngIf="vessel.gunsPerSide"><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>

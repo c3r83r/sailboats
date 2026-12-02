@@ -23,7 +23,7 @@ describe('pump rhythm', () => {
     expect(pumpRhythmOf(VESSELS.foiltri)).toBeNull();
     expect(pumpRhythmOf(VESSELS.sloop)).toBeNull();
     expect(pumpRhythmOf(null)).toBeNull();
-    expect(PUMP_KEY).toBe('Shift');
+    expect(PUMP_KEY).toBe('P');
   });
 
   it('rates a stroke by its interval as the server does: full on the beat, next to nothing mashed', () => {
@@ -85,7 +85,7 @@ describe('pump rhythm', () => {
     const t = new PumpTracker();
     expect(pumpDeck(null, t, 0, null)).toBeNull();
     const a = pumpDeck(windfoil, t, 0, null)!;
-    expect(a).toEqual({ rhythm: windfoil, key: 'Shift', strokes: 0, verdict: null });
+    expect(a).toEqual({ rhythm: windfoil, key: 'P', strokes: 0, verdict: null });
     expect(pumpDeck(windfoil, t, 100, a)).toBe(a);
     t.press(1000, windfoil);
     const b = pumpDeck(windfoil, t, 1000, a)!;

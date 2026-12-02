@@ -20,7 +20,7 @@ export interface FoilDeckInfo {
   touchdownKnots: number;
   /** The splash-down that just ended a flight (shown for a moment), else null. */
   splashdown: SplashdownKind | null;
-  /** Pumped onto the foil in rhythm (Shift): every foil but the big trimaran; a stroke in progress. */
+  /** Pumped onto the foil in rhythm (P): every foil but the big trimaran; a stroke in progress. */
   pumps: boolean;
   pumping: boolean;
   /** Its beat and timing window, null for a craft that does not pump. */
@@ -95,7 +95,7 @@ export function pumpUseful(info: FoilDeckInfo): boolean {
   return info.pumps && !info.splashdown && (!info.foiling || info.lift < PUMP_TOP * PUMP_TOP);
 }
 
-/** The pump key and the craft's beat, for the hints: "Shift, co 0,6 s". */
+/** The pump key and the craft's beat, for the hints: "P, co 0,6 s". */
 function pumpCue(info: FoilDeckInfo): string {
   return info.rhythm ? `${PUMP_KEY}, co ${beatText(info.rhythm)}` : PUMP_KEY;
 }

@@ -257,7 +257,7 @@ describe('ControlPanelComponent', () => {
 
     it('foil: the pump metronome on the foil card while pumping helps; the kitefoil keeps its jumps', () => {
       const still = { boatId: 'b', x: 0, y: 0, heading: 0, speed: 0.3, rudder: 0, sailTrim: 0 } as BoatState;
-      const pump: PumpDeck = { rhythm: VESSELS.wingfoil.pump!, key: 'Shift', strokes: 2, verdict: 'bitFast' };
+      const pump: PumpDeck = { rhythm: VESSELS.wingfoil.pump!, key: 'P', strokes: 2, verdict: 'bitFast' };
       const fixture = deck({
         ...BOARD,
         board: 'wing',
@@ -265,9 +265,9 @@ describe('ControlPanelComponent', () => {
         pump,
         boardInfo: { ...EMPTY_BOARD_INFO, rigDown: false },
       });
-      expect(text(fixture, '.foil app-pump-beat .cue')).toBe('Shift co 0,6 s');
+      expect(text(fixture, '.foil app-pump-beat .cue')).toBe('P co 0,6 s');
       expect(text(fixture, '.foil .verdict')).toBe('trochę za szybko');
-      expect(text(fixture, '.foil .hint')).toContain('Pompuj w rytm wskaźnika (Shift, co 0,6 s)');
+      expect(text(fixture, '.foil .hint')).toContain('Pompuj w rytm wskaźnika (P, co 0,6 s)');
       expect(cardTitles(fixture)).not.toContain('Skoki'); // Space pumps the wing too
       fixture.componentInstance.pump = null;
       fixture.detectChanges();

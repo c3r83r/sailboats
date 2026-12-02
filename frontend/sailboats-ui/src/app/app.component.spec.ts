@@ -288,7 +288,7 @@ describe('AppComponent: motor yacht lever and inboard engines', () => {
   });
 });
 
-/** The pump key: Shift on every craft that pumps (Space too on the windfoil and the wingfoil), in rhythm. */
+/** The pump key: P on every craft that pumps (Space too on the windfoil and the wingfoil), in rhythm. */
 describe('AppComponent: the pump key', () => {
   const ME = 'user-1';
   let app: AppComponent;
@@ -330,48 +330,50 @@ describe('AppComponent: the pump key', () => {
   const down = (code: string, init: KeyboardEventInit = {}) =>
     app.onKeyDown(new KeyboardEvent('keydown', { code, key: code === 'Space' ? ' ' : code.replace(/^Key/, '').toLowerCase(), ...init }));
   const up = (code: string) => app.onKeyUp(new KeyboardEvent('keyup', { code, key: code.replace(/^Key/, '').toLowerCase() }));
-  const shift = (init: KeyboardEventInit = {}) => down('ShiftLeft', { key: 'Shift', ...init });
+  const pump = (init: KeyboardEventInit = {}) => down('KeyP', init);
   const lift = () => inside().withPumpKey(inside().controls).lift ?? 0;
 
-  it('Moth: Shift is a stroke once per press, sent as the lift for a tap, timed on the deck - and still reefs', () => {
+  it('Moth: P is a stroke once per press, sent as the lift for a tap, timed on the deck; Shift no longer pumps', () => {
     start('moth');
     // The main up: pumping it helps before the take-off, so the deck shows the metronome.
     inside().controls = { ...inside().controls, main: { ...inside().controls.main, deploy: 1 } };
-    shift();
-    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'Shift', strokes: 1, verdict: 'start' });
+    pump();
+    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'P', strokes: 1, verdict: 'start' });
     expect(lift()).toBe(1);
-    shift({ repeat: true });
+    pump({ repeat: true });
+    expect(app.pumpDeck!.strokes).toBe(1);
+    // Shift (tapped in rhythm it sets off the system's sticky keys) is no stroke; Shift+G still reefs.
+    down('ShiftLeft', { key: 'Shift' });
     expect(app.pumpDeck!.strokes).toBe(1);
     down('KeyG', { shiftKey: true });
     expect(inside().pressed.has('g') && inside().pressed.has('shift')).toBe(true);
-    up('ShiftLeft');
     up('KeyG');
+    up('KeyP');
     jest.advanceTimersByTime(300);
     expect(lift()).toBe(0);
     jest.advanceTimersByTime(700); // one beat after the first stroke
-    shift();
-    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'Shift', strokes: 2, verdict: 'ideal' });
-    up('ShiftLeft');
+    pump();
+    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'P', strokes: 2, verdict: 'ideal' });
+    up('KeyP');
     jest.advanceTimersByTime(300);
-    shift();
+    pump();
     expect(app.pumpDeck!.verdict).toBe('fast');
   });
 
-  it('the Ultim is far too big: Shift is no stroke there, only the reefing modifier', () => {
+  it('the Ultim is far too big: P is no stroke there (it starts her engine instead)', () => {
     start('foiltri');
-    shift();
+    pump();
     expect(inside().pumpUntil).toBe(0);
     expect(lift()).toBe(0);
     expect(app.pumpDeck).toBeNull();
-    expect(inside().pressed.has('shift')).toBe(true);
   });
 
-  it('windfoil: Space pumps as well; kitefoil: Space stays the jump and Shift pumps the board', () => {
+  it('windfoil: Space pumps as well; kitefoil: Space stays the jump and P pumps the board', () => {
     start('windfoil');
     down('Space');
     expect(inside().pumpTracker.strokes).toBe(1); // timed on the deck
     expect(inside().pumpUntil).toBe(0); // and sent as the jump key, as before
-    shift();
+    pump();
     expect(inside().pumpTracker.strokes).toBe(2);
     expect(lift()).toBe(1);
     app.ngOnDestroy();
@@ -379,7 +381,7 @@ describe('AppComponent: the pump key', () => {
     start('kitefoil');
     down('Space');
     expect(inside().pumpTracker.strokes).toBe(0); // the jump
-    shift();
+    pump();
     expect(inside().pumpTracker.strokes).toBe(1);
     expect(lift()).toBe(1);
     expect(inside().pumpUntil).toBeGreaterThan(0);

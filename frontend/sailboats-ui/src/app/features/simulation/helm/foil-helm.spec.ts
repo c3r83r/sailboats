@@ -50,16 +50,16 @@ describe('foil helm', () => {
   it('coaches the take-off: pumping in rhythm on every foil that pumps, the speed to reach otherwise', () => {
     const slow = foilDeckInfo(VESSELS.wingfoil, boat({ speed: 0.3 }))!;
     expect(foilHint(slow, 'rig')).toBe(
-      'Pompuj w rytm wskaźnika (Shift, co 0,6 s), żeby wejść na foil przy słabszym wietrze — start od ok. 4,0 kn prędkości.',
+      'Pompuj w rytm wskaźnika (P, co 0,6 s), żeby wejść na foil przy słabszym wietrze — start od ok. 4,0 kn prędkości.',
     );
     const moth = foilDeckInfo(VESSELS.moth, boat({ speed: 0.3 }))!;
-    expect(foilHint(moth, 'sails')).toContain('Pompuj w rytm wskaźnika (Shift, co 1 s)');
+    expect(foilHint(moth, 'sails')).toContain('Pompuj w rytm wskaźnika (P, co 1 s)');
     expect(foilHint(moth, 'sails')).toContain('4,8 kn');
-    expect(foilHint(foilDeckInfo(VESSELS.kitefoil, boat({ speed: 0.3 }))!, 'kite')).toContain('Shift, co 0,65 s');
-    expect(foilHint(foilDeckInfo(VESSELS.foilcat, boat({ speed: 0.3 }))!, 'sails')).toContain('Shift, co 1,4 s');
+    expect(foilHint(foilDeckInfo(VESSELS.kitefoil, boat({ speed: 0.3 }))!, 'kite')).toContain('P, co 0,65 s');
+    expect(foilHint(foilDeckInfo(VESSELS.foilcat, boat({ speed: 0.3 }))!, 'sails')).toContain('P, co 1,4 s');
     const nearly = foilDeckInfo(VESSELS.moth, boat({ speed: 1.0 }))!;
     expect(foilHint(nearly, 'sails')).toBe(
-      'Foil już niesie (69%) — jeszcze trochę prędkości do startu przy 4,8 kn: pompuj w rytm (Shift, co 1 s).',
+      'Foil już niesie (69%) — jeszcze trochę prędkości do startu przy 4,8 kn: pompuj w rytm (P, co 1 s).',
     );
     // The Ultim is far too big to pump: the deck says so and offers no pumping.
     const tri = foilDeckInfo(VESSELS.foiltri, boat({ speed: 0.5 }))!;
@@ -79,7 +79,7 @@ describe('foil helm', () => {
     expect(pumpUseful(foilDeckInfo(VESSELS.foiltri, boat({ speed: 0.5 }))!)).toBe(false);
     // Slow on the foil (a lull) the deck says to pump; at speed nothing.
     expect(foilHint(moth({ speed: 1.0, foiling: true, rideHeight: 1 }), 'sails')).toBe(
-      'Zwalniasz — pompuj w rytm (Shift, co 1 s), żeby foil przeniósł cię przez dziurę w wietrze (ląduje poniżej ok. 3,4 kn).',
+      'Zwalniasz — pompuj w rytm (P, co 1 s), żeby foil przeniósł cię przez dziurę w wietrze (ląduje poniżej ok. 3,4 kn).',
     );
     expect(foilHint(moth({ speed: 2.5, foiling: true, rideHeight: 1 }), 'sails')).toBe('');
   });

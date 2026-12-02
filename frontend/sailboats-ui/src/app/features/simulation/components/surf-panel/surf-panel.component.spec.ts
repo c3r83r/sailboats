@@ -9,7 +9,7 @@ describe('SurfPanelComponent', () => {
   it('riding the foil board, shows the compact pump metronome at the board\'s beat', () => {
     const fixture = TestBed.createComponent(SurfPanelComponent);
     fixture.componentRef.setInput('hud', surfHud('riding', 1.2, 0.5, 0, 0.5, undefined, true, 0));
-    fixture.componentRef.setInput('pump', { rhythm: VESSELS.foilsurfing.pump!, key: 'Shift', strokes: 1, verdict: 'ideal' });
+    fixture.componentRef.setInput('pump', { rhythm: VESSELS.foilsurfing.pump!, key: 'P', strokes: 1, verdict: 'ideal' });
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('app-pump-beat .pump.compact')).not.toBeNull();
