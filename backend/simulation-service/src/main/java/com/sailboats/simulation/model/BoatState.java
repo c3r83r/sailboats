@@ -168,4 +168,6 @@ public class BoatState {
     private String splashdown;
     private long splashdownAt;
     private long pumpAt;
+    // Wingfoil: the wing the rider has in hand (m2, 3..7; 0 = not chosen yet).
+    private double wingSize;
 }

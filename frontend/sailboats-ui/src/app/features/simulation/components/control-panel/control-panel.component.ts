@@ -235,7 +235,7 @@ const WIN_LABEL_R = 93;
 
         <article class="card rig" *ngIf="board === 'windsurf' || board === 'wing'">
           <div class="top">
-            <span class="ct">{{ board === 'wing' ? 'Skrzydło' : 'Pędnik' }}</span>
+            <span class="ct">{{ rigTitle }}</span>
             <span class="badge" [ngClass]="boardInfo.rigDown ? 'st-down' : 'st-' + mainState">{{ boardInfo.rigDown ? 'W WODZIE' : stateText(mainState) }}</span>
           </div>
           <div class="ms">
@@ -907,6 +907,15 @@ export class ControlPanelComponent implements OnDestroy {
   /** How a foiling craft takes power off (its rig, the kite's bar, the sails). */
   get foilControl(): FoilControl {
     return this.board === 'kite' ? 'kite' : this.board ? 'rig' : 'sails';
+  }
+
+  /** The windsurf rig's card title: the wingfoil's wing with its size. */
+  get rigTitle(): string {
+    if (this.board !== 'wing') {
+      return 'Pędnik';
+    }
+    const size = this.foil?.wingSize;
+    return size ? `Skrzydło ${String(size).replace('.', ',')} m²` : 'Skrzydło';
   }
 
   get foilHigh(): boolean {

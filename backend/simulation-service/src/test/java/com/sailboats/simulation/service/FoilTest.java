@@ -239,6 +239,30 @@ class FoilTest {
         assertThat(boat.isFoiling()).as("flying on (%s u/s)", boat.getSpeed()).isTrue();
     }
 
+    @Test
+    void theWingIsPickedForTheWindAndABiggerOnePullsHarder() {
+        // 10 kn on the HUD and below: the 7 m2 wing; 20 kn: 5 m2; 30 kn and up: 3 m2.
+        assertThat(Foils.wingFor(2.0)).isEqualTo(7.0);
+        assertThat(Foils.wingFor(4.0)).isEqualTo(7.0);
+        assertThat(Foils.wingFor(8.0)).isEqualTo(5.0);
+        assertThat(Foils.wingFor(12.0)).isEqualTo(3.0);
+        assertThat(Foils.wingFor(Double.NaN)).isEqualTo(7.0);
+        assertThat(Foils.wingDrive(7)).isGreaterThan(1.0);
+        assertThat(Foils.wingDrive(3)).isLessThan(1.0);
+        assertThat(Foils.wingDrive(0)).as("not chosen yet: the reference wing").isEqualTo(1.0);
+        assertThat(Foils.wingLoad(7)).isGreaterThan(Foils.wingLoad(3));
+
+        LakeWorld world = lake();
+        BoatState boat = boat(world, VesselClass.WINGFOIL);
+        long now = sail(world, boat, T0, 100, 8.0, 0.2, true, t -> rig(0.9, 0, 0, false));
+        assertThat(boat.isRigDown()).as("wing up").isFalse();
+        assertThat(boat.getWingSize()).as("a 5 m2 wing in 20 kn").isEqualTo(5.0);
+        assertThat(world.tick(now, wind(now, 8.0, 0.2)).boats().get(0).wingSize()).isEqualTo(5.0);
+        // Out on the water it keeps the wing it has, whatever the wind does.
+        sail(world, boat, now, 100, 3.0, 0.2, true, t -> rig(0.9, 0, 0, false));
+        assertThat(boat.getWingSize()).isEqualTo(5.0);
+    }
+
     // ---- waves -----------------------------------------------------------------------
 
     /** Spread of the speed (max - min) over 10 s on a beam reach in waves. */

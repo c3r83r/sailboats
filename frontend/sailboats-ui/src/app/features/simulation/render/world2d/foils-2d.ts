@@ -104,15 +104,25 @@ const WING_SWEEP = 0.1;
  * the boom; upright it shows edge-on, laid over or dropped it shows its full
  * size. The leading edge and the strut in the rider's colour.
  */
-export function drawWing2D(ctx: CanvasRenderingContext2D, r: RigPose2D, mastLen: number, colour: string, pumping: boolean, phase: number): void {
+export function drawWing2D(
+  ctx: CanvasRenderingContext2D,
+  r: RigPose2D,
+  mastLen: number,
+  colour: string,
+  pumping: boolean,
+  phase: number,
+  sizeM2 = 5,
+): void {
+  // Its size (3..7 m2): span and chord with the square root of the area.
+  const k = Math.sqrt(clamp(Number.isFinite(sizeM2) ? sizeM2 : 5, 3, 7) / 5);
   // Span axis: the rig's mast as it projects (its full length when the rig lies flat).
-  const ux = (r.tipX - r.footX) * WING_HALF;
-  const uy = (r.tipY - r.footY) * WING_HALF;
+  const ux = (r.tipX - r.footX) * WING_HALF * k;
+  const uy = (r.tipY - r.footY) * WING_HALF * k;
   const cx = r.boomX + (r.tipX - r.footX) * 0.04;
   const cy = r.boomY + (r.tipY - r.footY) * 0.04;
   const pump = pumping ? 1 + 0.12 * Math.sin(phase * 14) : 1;
-  const chord = mastLen * WING_ROOT * pump;
-  const sweep = mastLen * WING_SWEEP;
+  const chord = mastLen * WING_ROOT * pump * k;
+  const sweep = mastLen * WING_SWEEP * k;
   const n = 8;
   ctx.save();
   ctx.beginPath();

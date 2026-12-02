@@ -1392,6 +1392,10 @@ public class LakeWorld {
             } else if (now >= boat.getRigUpAt()) {
                 boat.setRigDown(false);
                 boat.setRigUpAt(0);
+                if (v.wing() && (boat.getWingSize() <= 0 || boardStands(boat.getX(), boat.getY()))) {
+                    // Launching (or back in the shallows by the beach): a wing for the wind.
+                    boat.setWingSize(Foils.wingFor(localKnots));
+                }
             }
         }
         boolean rigUp = !boat.isRigDown();
@@ -1547,6 +1551,9 @@ public class LakeWorld {
         }
         if (!kite && rigUp) {
             drive = clampFinite(boat.getSailTrim(), 0, 1);
+            if (v.wing()) {
+                drive *= Foils.wingDrive(boat.getWingSize()); // the wing's size (3..7 m2)
+            }
             // On skates nothing planes: the blades just glide.
             planing = v.planes() && localKnots >= v.planingKnots() && beta >= 60 && beta <= 160 && drive >= 0.45;
             if (planing) {
@@ -1560,7 +1567,8 @@ public class LakeWorld {
             // The rider hangs off the boom and holds the rig up to a point; past
             // that (sheeted in too hard for the wind) the rig wins: catapult.
             double lateral = Math.sin(Math.toRadians(signedDelta(windFrom, heading)));
-            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral);
+            double load = windUnits * boat.getHeelLoad() * Math.abs(lateral)
+                * (v.wing() ? Foils.wingLoad(boat.getWingSize()) : 1.0);
             double lean = RIDER_LEAN_DEG * Math.min(1, load / RIDER_HOLD)
                 + v.heelGain() * 2 * Math.max(0, load - RIDER_HOLD);
             heelTarget = -Math.signum(lateral) * Math.min(MAX_HEEL_DEG, lean);
@@ -2175,6 +2183,7 @@ public class LakeWorld {
                     .splashdown(v.foil() && boat.getSplashdown() != null
                         && now - boat.getSplashdownAt() < Foils.SPLASH_SHOW_MS ? boat.getSplashdown() : null)
                     .pumping(v.pumps() && now - boat.getPumpAt() < Foils.PUMP_SHOW_MS ? Boolean.TRUE : null)
+                    .wingSize(v.wing() && boat.getWingSize() > 0 ? round1(boat.getWingSize()) : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()

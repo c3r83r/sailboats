@@ -521,7 +521,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Wingfoil',
     short: 'Wing',
     description:
-      'Deska na foilu i trzymane w rękach pompowane skrzydło (5 m²) — bez masztu i bez linek. W/S przyciągasz / luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu. Na start trzeba pompować: krótko, kilka razy Spacja. W górze leci nad falami i trzyma się foila nawet w słabnącym wietrze. Bez uzbrojenia.',
+      'Deska na foilu i trzymane w rękach pompowane skrzydło (3–7 m², dobierane do wiatru: im słabiej wieje, tym większe) — bez masztu i bez linek. W/S przyciągasz / luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu. Na start trzeba pompować: krótko, kilka razy Spacja. W górze leci nad falami i trzyma się foila nawet w słabnącym wietrze. Bez uzbrojenia.',
     length: 0.6,
     beam: 0.18,
     masts: 0,
@@ -530,7 +530,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     gunsPerSide: 0,
     minWindKnots: 0,
     planingKnots: 0,
-    meta: 'skrzydło 5 m², w górę od ok. 8 kn wiatru z pompowaniem',
+    meta: 'skrzydło 3–7 m², w górę od ok. 8 kn wiatru z pompowaniem',
     stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
     foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true },
   },

@@ -22,6 +22,8 @@ export interface FoilDeckInfo {
   /** Pumped onto the foil (Space): windfoil, wingfoil; a stroke in progress. */
   pumps: boolean;
   pumping: boolean;
+  /** Wingfoil: the wing in hand (m2), null until one is picked (or any other craft). */
+  wingSize: number | null;
 }
 
 /** Deck readouts of a foiling craft, or null for any other. */
@@ -42,6 +44,7 @@ export function foilDeckInfo(spec: VesselSpec, boat: BoatState | null | undefine
     splashdown: boat?.splashdown ?? null,
     pumps: !!foil.pumps,
     pumping: boat?.pumping === true,
+    wingSize: Number.isFinite(boat?.wingSize) && (boat!.wingSize as number) > 0 ? (boat!.wingSize as number) : null,
   };
 }
 

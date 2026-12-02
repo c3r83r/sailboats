@@ -109,6 +109,8 @@ public record BoatStateDto(
     Boolean foiling,
     Double rideHeight,
     String splashdown,
-    Boolean pumping
+    Boolean pumping,
+    // Wingfoil only: the size of the hand-held wing (m2, 3..7), picked for the wind.
+    Double wingSize
 ) {
 }

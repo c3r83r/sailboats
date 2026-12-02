@@ -1098,6 +1098,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     p.lamps = this.frame.env.lampsOn;
     // Aircraft: rotor / engine / burner, the wing coming up, in the air or sitting on the water.
     p.pumping = boat.pumping === true;
+    p.wingSize = finiteOr(boat.wingSize, 5);
     p.airPower = clamp01(finiteOr(boat.power, 0));
     p.airWing = clamp01(finiteOr(boat.wing, 0));
     p.airFlying = boat.flying === true;

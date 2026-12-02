@@ -207,7 +207,8 @@ maszt (miecz, ster) zakończony skrzydłami. Fizyka jest wspólna dla wszystkich
   powietrze”) i jednostka siada na wodzie z dużą stratą prędkości. Na płyciźnie foil uderza w dno.
 - **Sterowanie:** windfoil i kitefoil jak windsurfing i kite (te same pędniki i latawce). Na
   windfoilu Spacja to pompowanie, a Q/E na foilu opuszcza / podnosi dziób. **Wingfoil** to deska na
-  foilu i trzymane w rękach pompowane skrzydło (5 m²), bez masztu i linek: W/S przyciągasz /
+  foilu i trzymane w rękach pompowane skrzydło, bez masztu i linek (3–7 m²: przy wodowaniu i na
+  płyciźnie zawodnik bierze skrzydło do wiatru — do 10 kn największe, od 30 kn najmniejsze): W/S przyciągasz /
   luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu, a na start trzeba
   pompować — krótko, kilka razy Spacja. Moth i oba wielokadłubowce mają ster jak łódki (grot i fok).
 - **Zima:** foile są tylko na lato; na lodzie ich żeglarze dostają najbliższy odpowiednik

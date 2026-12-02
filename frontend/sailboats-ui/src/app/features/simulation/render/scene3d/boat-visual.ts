@@ -150,6 +150,8 @@ export interface RigParams {
   airWing: number;
   /** Windfoil / wingfoil: a pump stroke in progress (the rig / wing is pumped). */
   pumping?: boolean;
+  /** Wingfoil: the wing's size (m2, 3..7; missing = the 5 m2 one). */
+  wingSize?: number;
   airFlying: boolean;
   airAfloat: boolean;
 }

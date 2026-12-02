@@ -114,6 +114,8 @@ export interface VesselFrame2D {
   kiteUp: boolean;
   /** Windfoil / wingfoil: a pump stroke in progress (optional: older callers leave it out). */
   pumping?: boolean;
+  /** Wingfoil: the wing's size (m2, 3..7; missing = the 5 m2 one). */
+  wingSize?: number;
   /** Server kite azimuth: deg off dead downwind, + = clockwise on screen (NaN = not sent). */
   kiteAngle: number;
   /** Server kite elevation 0..90 deg, 90 = zenith (NaN = not sent). */
@@ -2515,7 +2517,7 @@ export class Vessels2D {
   /** The windsurf rig (sail and wishbone), or the wingfoil's hand-held wing held where the boom is. */
   private drawRigOrWing(ctx: CanvasRenderingContext2D, rig: RigPose2D, f: VesselFrame2D, power: number, L: number, fallen: boolean): void {
     if (f.vessel === 'wingfoil') {
-      drawWing2D(ctx, rig, WS_MAST_LEN, f.color.flag, !!f.pumping, f.phase);
+      drawWing2D(ctx, rig, WS_MAST_LEN, f.color.flag, !!f.pumping, f.phase, f.wingSize);
       return;
     }
     this.drawWindsurfSail(ctx, rig, f, power, L, fallen);

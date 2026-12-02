@@ -21,6 +21,8 @@ describe('foil helm', () => {
     expect(up.height).toBe(0.98);
     expect(up.breach).toBe(1.5);
     expect(foilDeckInfo(VESSELS.moth, boat({ rideHeight: NaN }))!.height).toBe(0);
+    expect(foilDeckInfo(VESSELS.wingfoil, boat({ wingSize: 6.5 }))!.wingSize).toBe(6.5);
+    expect(foilDeckInfo(VESSELS.wingfoil, boat({}))!.wingSize).toBeNull();
   });
 
   it('warns before the foil breaks the surface, not at the ride height', () => {

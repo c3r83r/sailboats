@@ -132,6 +132,8 @@ export interface BoatState {
   rideHeight?: number;
   splashdown?: SplashdownKind;
   pumping?: boolean;
+  /** Wingfoil: the hand-held wing's size (m2, 3..7), picked for the wind. */
+  wingSize?: number;
 }
 
 /** What ended a flight on the foil: too high, too hard a turn, the bottom, the big trimaran's bows dug in. */

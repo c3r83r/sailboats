@@ -275,6 +275,38 @@ final class Foils {
         return PUMP_KICK * p * (boat.isFoiling() ? PUMP_ON_FOIL : 1);
     }
 
+    // ---- the wingfoil's wing -------------------------------------------------------------
+
+    /** Wing sizes (m2): the smallest and biggest the rider carries, and the one the wingfoil is tuned for. */
+    static final double WING_MIN = 3;
+    static final double WING_MAX = 7;
+    static final double WING_REF = 5;
+
+    /**
+     * The wing a rider takes out in this wind (game knots, x2.5 = HUD): the
+     * biggest, 7 m2, up to 10 kn on the HUD, a square metre less for every 5 kn
+     * more, down to 3 m2 from 30 kn; in half square metres.
+     */
+    static double wingFor(double gameKnots) {
+        double hud = Double.isFinite(gameKnots) ? Math.max(0, gameKnots) * 2.5 : 0;
+        double size = WING_MAX - 0.2 * Math.max(0, hud - 10);
+        return clamp(Math.round(size * 2) / 2.0, WING_MIN, WING_MAX);
+    }
+
+    /** Drive of a wing this size against the reference one: more cloth pulls harder, with the square root of its area. */
+    static double wingDrive(double size) {
+        return Math.sqrt(wingSizeOr(size) / WING_REF);
+    }
+
+    /** The pull the rider has to hold against (heel load) of a wing this size against the reference one. */
+    static double wingLoad(double size) {
+        return wingSizeOr(size) / WING_REF;
+    }
+
+    private static double wingSizeOr(double size) {
+        return Double.isFinite(size) && size > 0 ? clamp(size, WING_MIN, WING_MAX) : WING_REF;
+    }
+
     /** Down in the water (capsized, sunk, at anchor, wading): no flight left. */
     static void drop(BoatState boat) {
         boat.setFoiling(false);
@@ -290,6 +322,7 @@ final class Foils {
         boat.setSplashdown(null);
         boat.setSplashdownAt(0);
         boat.setPumpAt(0);
+        boat.setWingSize(0);
     }
 
     private static double clamp(double value, double lo, double hi) {

@@ -113,8 +113,9 @@ interface BoatDrawSpec {
   /** Key for per-boat visual state (rig-side hysteresis). */
   key: string;
   vessel: VesselClass;
-  /** Windfoil / wingfoil: a pump stroke in progress. */
+  /** Windfoil / wingfoil: a pump stroke in progress; the wingfoil's wing size (m2). */
   pumping?: boolean;
+  wingSize?: number;
   pos: Point;
   scale: number;
   headingDeg: number;
@@ -1301,6 +1302,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
       pumping: boat.pumping === true,
+      wingSize: boat.wingSize,
     });
     if (boat.crew?.length && !sunk) {
       drawCrew2D(ctx, x, y, headingDeg, ppu, vessel, boat.crew.length);
@@ -1465,6 +1467,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     f.planing = spec.planing;
     f.kiteUp = spec.kiteUp;
     f.pumping = spec.pumping === true;
+    f.wingSize = spec.wingSize;
     f.kiteAngle = spec.kiteAngle;
     f.kiteElevation = spec.kiteElevation;
     f.kiteZenith = spec.kiteZenith;

@@ -212,6 +212,9 @@ class WingDriver implements VesselDriver {
     this.inner.update(p);
     // A pump stroke: the wing is snapped in and out a few times a second.
     this.wing.rotation.y = p.pumping ? Math.sin(p.t * 14) * 0.22 : 0;
+    // Its size (3..7 m2): span and chord with the square root of the area.
+    const size = Number.isFinite(p.wingSize) ? Math.min(7, Math.max(3, p.wingSize as number)) : 5;
+    this.wing.scale.setScalar(Math.sqrt(size / 5));
   }
 
   dispose(): void {
@@ -220,8 +223,8 @@ class WingDriver implements VesselDriver {
 }
 
 /**
- * Wingfoil: a foil board and a hand-held inflatable wing in place of the
- * windsurf rig - no mast, no mast foot. The rider holds the wing's strut where
+ * Wingfoil: a foil board and a hand-held inflatable wing (3..7 m2, drawn to
+ * its size) in place of the windsurf rig - no mast, no mast foot. The rider holds the wing's strut where
  * a windsurfer holds the boom, so the windsurf rig's pose carries it: sheeted
  * in and out, raked fore and aft, lying on the water when it is dropped.
  */
@@ -239,14 +242,15 @@ export class WingfoilKit extends WindsurfKit {
   ) {
     super(wingRes, shaper, sprayKit, undefined, 'wingfoil');
     fitFoil(wingRes, this.hull, this.hullGlow, WINGFOIL_STRUTS, -0.06);
-    this.canopyGeo = wingRes.geo(wingCanopy());
+    // Built about the wing's centre, so that it pumps and scales about it.
+    this.canopyGeo = wingRes.geo(wingCanopy().translate(-WING_X, -WING_Y, 0));
     const edge: THREE.Vector3[] = [];
     for (let i = 0; i <= 16; i++) {
       edge.push(wingEdge(-1 + i / 8, new THREE.Vector3()));
     }
-    this.edgeGeo = wingRes.geo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 24, 0.028, 6, false));
+    this.edgeGeo = wingRes.geo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 24, 0.028, 6, false).translate(-WING_X, -WING_Y, 0));
     this.strutGeo = wingRes.geo(
-      new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(WING_X, WING_Y, 0), new THREE.Vector3(WING_X - WING_ROOT * 0.95, WING_Y, 0)), 4, 0.02, 6, false),
+      new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(-WING_ROOT * 0.95, 0, 0)), 4, 0.02, 6, false),
     );
     this.canopyMat = wingRes.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#f3f5f2'), roughness: 0.6, side: THREE.DoubleSide, transparent: true, opacity: 0.88 }), 0.35);
     this.edgeMats = WING_COLOURS.map((c) => wingRes.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color(c), roughness: 0.5 }), 0.5));
@@ -258,6 +262,7 @@ export class WingfoilKit extends WindsurfKit {
     const edgeMat = this.edgeMats[hashId(boatId) % this.edgeMats.length];
     const wing = new THREE.Group();
     wing.add(new THREE.Mesh(this.canopyGeo, this.canopyMat), new THREE.Mesh(this.edgeGeo, edgeMat), new THREE.Mesh(this.strutGeo, edgeMat));
+    wing.position.set(WING_X, WING_Y, 0);
     if (rig) {
       // No mast, sail or wishbone: the wing alone, held where the boom was.
       for (const part of rig.children) {

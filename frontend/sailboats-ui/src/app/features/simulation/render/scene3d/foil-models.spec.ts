@@ -117,6 +117,13 @@ describe('foiling craft in 3D', () => {
     p.t = 0.1;
     factory.updateRig(wing, p);
     expect(shown[0].rotation.y).not.toBe(0);
+    // Drawn to its size: a 7 m2 wing spans the square root of 7/5 of the 5 m2 one.
+    p.wingSize = 7;
+    factory.updateRig(wing, p);
+    expect(shown[0].scale.x).toBeCloseTo(Math.sqrt(7 / 5), 6);
+    p.wingSize = undefined;
+    factory.updateRig(wing, p);
+    expect(shown[0].scale.x).toBeCloseTo(1, 6);
     windfoil.dispose();
     wing.dispose();
     factory.dispose();
