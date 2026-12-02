@@ -4,9 +4,10 @@ import { AtmosphereSky } from './atmosphere-sky';
 import { NightSkyLayer } from './night-sky-layer';
 import { setSrgb } from './three-color';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
-import { FOG_NEAR_FRACTION, FrameContext, HORIZON_COLOR, SceneModule, SKY_TOP_COLOR, VIEW_RADIUS } from './scene-types';
+import { FOG_NEAR_FRACTION, FrameContext, HORIZON_COLOR, SceneModule, VIEW_RADIUS } from './scene-types';
+import { applySkyShading, createSkyMaterial, createSkyShading, setSkySimple, SKY_RADIUS, SkyUniforms, skyShading } from './sky-shader';
+import { createSkyMood, skyMood } from './sky-mood';
 
-const SKY_RADIUS = 200;
 const SUN_DISTANCE = 170;
 const SUN_SIZE = 16;
 const LIGHT_DISTANCE = 100;
@@ -23,31 +24,34 @@ const PBR_AMBIENT = 0.2;
 const PBR_SUN = 1.7;
 // ACES + exposure brighten the fog colour toward white; pull it back to a hazy blue.
 const PBR_HORIZON_TINT = new THREE.Color(0.6, 0.72, 0.86);
-/** Share of the gradient's clear blue laid over the upper atmospheric sky on PBR. */
-const PBR_UPPER_SKY_BLUE = 0.55;
 const SHADOW_BIAS = -0.0004;
 const SHADOW_NORMAL_BIAS = 0.035;
 
 /**
  * Sky, sun, fog and the scene's lights, driven by the frame's {@link Environment}
- * (time of day + weather): a gradient dome (blue day, warm dusk, grey overcast,
- * dark night), a sun disc that crosses the sky from east to west, the moon and
- * the stars ({@link NightSkyLayer}), a hemisphere fill and a directional sun
- * whose colour and strength follow the hour and the cloud cover, a weak cool
+ * (time of day + weather): the analytic sky dome round the camera (see
+ * {@link createSkyMaterial}: deep blue overhead, milky toward the horizon,
+ * the sun's disc and aureole, sunset glow, grey and low under an overcast,
+ * dark in a storm, hazy in fog, dark at night), the moon and the stars
+ * ({@link NightSkyLayer}), a hemisphere fill and a directional sun whose
+ * colour and strength follow the hour and the cloud cover, a weak cool
  * moonlight, and a linear fog closing in with the visibility. Everything else
  * in the scene is lit by these lights, so terrain, towns and boats follow the
  * weather automatically; the moonlight's specular also draws a silver moon
  * path on the shaded (medium/high) water.
  *
- * On the medium/high quality levels an {@link AtmosphereSky} (atmospheric
- * scattering + environment map) shows through: the gradient dome then becomes
- * a translucent overlay only for overcast, fog and night, and the sun casts
- * shadows in a box that follows the player.
+ * The sky covers the whole sphere, so the camera can look straight up. On low
+ * it is the simple gradient with a sun sprite; on medium/high it is the full
+ * shader, baked into an environment map ({@link AtmosphereSky}), and the sun
+ * casts shadows in a box that follows the player.
  */
 export class SkyDome implements SceneModule {
   private readonly sky: THREE.Mesh;
   private readonly geo: THREE.SphereGeometry;
   private readonly mat: THREE.ShaderMaterial;
+  private readonly uniforms: SkyUniforms;
+  private readonly shading = createSkyShading();
+  private readonly mood = createSkyMood();
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
   /** Moonlight (never casts shadows); at deep night the shadow-casting `sun` light takes it over. */
@@ -60,9 +64,6 @@ export class SkyDome implements SceneModule {
   private readonly night: NightSkyLayer;
   private readonly topUniform: THREE.Color;
   private readonly horizonUniform: THREE.Color;
-  private readonly opacityUniform = { value: 1 };
-  /** PBR, clear sky: the gradient's blue shows over the upper sky, not at the horizon. */
-  private readonly upperOpacityUniform = { value: 0 };
   private profile: QualityProfile = QUALITY_PROFILES.low;
   private atmosphere: AtmosphereSky | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
@@ -90,48 +91,18 @@ export class SkyDome implements SceneModule {
     scene.add(this.moon);
     scene.add(this.moon.target);
 
-    this.topUniform = new THREE.Color(SKY_TOP_COLOR);
-    this.horizonUniform = horizon.clone();
+    // The sky is coloured per direction: a coarse sphere is enough.
     this.geo = new THREE.SphereGeometry(SKY_RADIUS, 32, 16);
-    this.mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-      uniforms: {
-        topColor: { value: this.topUniform },
-        horizonColor: { value: this.horizonUniform },
-        opacity: this.opacityUniform,
-        upperOpacity: this.upperOpacityUniform,
-      },
-      vertexShader: `
-        varying vec3 vPos;
-        void main() {
-          vPos = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 topColor;
-        uniform vec3 horizonColor;
-        uniform float opacity;
-        uniform float upperOpacity;
-        varying vec3 vPos;
-        void main() {
-          // Normalised height (0 at horizon, 1 straight up); soft curve so the
-          // horizon band is thin and the sky opens up above it.
-          float h = clamp(vPos.y / ${SKY_RADIUS.toFixed(1)}, 0.0, 1.0);
-          float t = pow(h, 0.42);
-          float a = max(opacity, upperOpacity * smoothstep(0.03, 0.3, h));
-          gl_FragColor = vec4(mix(horizonColor, topColor, t), a);
-        }
-      `,
-    });
+    this.mat = createSkyMaterial(true);
+    this.uniforms = this.mat.uniforms as SkyUniforms;
+    this.topUniform = this.uniforms.uZenith.value;
+    this.horizonUniform = this.uniforms.uHorizon.value.copy(horizon);
     this.sky = new THREE.Mesh(this.geo, this.mat);
     this.sky.frustumCulled = false;
-    this.sky.renderOrder = -2;
+    this.sky.renderOrder = -4;
     scene.add(this.sky);
 
-    // Sun disc with a soft halo; not fogged (it sits behind the fog wall).
+    // Low: a sun disc with a soft halo (the full sky shader draws its own); not fogged.
     this.sunTex = makeGlowTexture();
     this.sunMat = new THREE.SpriteMaterial({
       map: this.sunTex,
@@ -165,11 +136,8 @@ export class SkyDome implements SceneModule {
       this.atmosphere = null;
       this.scene.environment = null;
     }
-    // Low: the opaque gradient dome is the whole sky (the original look).
-    this.mat.transparent = profile.pbr;
-    this.opacityUniform.value = 1;
-    this.upperOpacityUniform.value = 0;
-    this.mat.needsUpdate = true;
+    // Low: the plain gradient (with the sun sprite); medium/high: the full scattering shader.
+    setSkySimple(this.mat, !profile.pbr);
 
     const sun = this.sun;
     sun.castShadow = profile.shadows;
@@ -197,8 +165,8 @@ export class SkyDome implements SceneModule {
   update(frame: FrameContext): void {
     const env = frame.env;
     const { focusX, focusY } = frame;
-    // Keep the dome centred on the player so the horizon never drifts.
-    this.sky.position.set(focusX, 0, focusY);
+    // The sky is infinitely far: centred on the eye, its horizon is at eye level.
+    this.sky.position.copy(frame.camera.position);
 
     // In thick fog the whole sky turns to the fog colour (no seam at the horizon).
     const fogAmount = smoothstep(0.1, 0.8, env.fog);
@@ -242,15 +210,14 @@ export class SkyDome implements SceneModule {
     this.moon.intensity = moonIntensity * (1 - handover);
     this.placeLight(this.moon, env.moon.elevation, env.moon.azimuth, focusX, focusY);
 
-    if (this.atmosphere) {
-      // The gradient dome only shows through for overcast, fog and night.
-      this.opacityUniform.value = Math.min(1, Math.max(env.overcast * 1.15 + fogAmount, (1 - env.daylight) * 0.85));
-      this.upperOpacityUniform.value = PBR_UPPER_SKY_BLUE;
-      this.atmosphere.update(env, frame.camera, this.horizonUniform);
-    }
+    // Sky shading: the sun, its glow, haze and storm.
+    this.uniforms.uSunDir.value.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
+    setSrgb(this.uniforms.uSunColor.value, env.sunColor);
+    applySkyShading(this.uniforms, skyShading(env, skyMood(frame.weather, this.mood).storm, this.shading));
+    this.atmosphere?.update(env);
 
-    // Sun disc: fades below the horizon and behind cloud, grows near it.
-    const sunVisible = smoothstep(-0.06, 0.08, el) * (1 - 0.9 * env.overcast) * (1 - fogAmount);
+    // Low: the sun sprite fades below the horizon and behind cloud, grows near it.
+    const sunVisible = pbr ? 0 : smoothstep(-0.06, 0.08, el) * (1 - 0.9 * env.overcast) * (1 - fogAmount);
     this.sunSprite.visible = sunVisible > 0.02;
     if (this.sunSprite.visible) {
       this.sunSprite.position.set(
@@ -261,8 +228,7 @@ export class SkyDome implements SceneModule {
       const size = SUN_SIZE * (1 + 0.6 * env.warmth);
       this.sunSprite.scale.set(size, size, 1);
       setSrgb(this.sunMat.color, env.sunColor);
-      // The atmospheric sky draws its own sun disc: keep only a softer glow.
-      this.sunMat.opacity = sunVisible * (this.atmosphere ? 0.55 : 1);
+      this.sunMat.opacity = sunVisible;
     }
 
     // Moon and stars.

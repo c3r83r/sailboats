@@ -37,7 +37,7 @@ import { BuoyLayer } from '../../render/scene3d/buoy-layer';
 import { CrewFigures, pickBoat } from '../../render/scene3d/crew-figures';
 import { TapDetector } from '../../crew/crew';
 import { ChaseCamera, CULL_DISTANCE } from '../../render/scene3d/chase-camera';
-import { CompassOverlay } from '../../render/scene3d/compass-overlay';
+import { CompassOverlay, viewHeadingDeg } from '../../render/scene3d/compass-overlay';
 import { LakeShore } from '../../render/scene3d/lake-shore';
 import { LocalsLayer } from '../../render/scene3d/locals-layer';
 import { LabelInfo, NameLabels } from '../../render/scene3d/name-labels';
@@ -251,6 +251,8 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
   private marks: Mark[] = [];
   private projectileLayer?: ProjectileLayer;
   private compass?: CompassOverlay;
+  /** Scratch: the camera's view direction (the compass is centred on it). */
+  private readonly viewDir = new THREE.Vector3();
   private sky?: SkyDome;
   private pipeline?: RenderPipeline;
   /** Quality actually in use (may be lower than requested after a fallback). */
@@ -778,8 +780,17 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     } else {
       renderer.render(scene, chase.camera);
     }
+    // The compass turns with the view (where the camera looks), the bow marked on it.
+    chase.camera.getWorldDirection(this.viewDir);
     this.compass.draw(
-      playerPose ? { x: playerPose.x, y: playerPose.y, headingDeg: playerPose.headingRad * RAD2DEG } : undefined,
+      playerPose
+        ? {
+            x: playerPose.x,
+            y: playerPose.y,
+            headingDeg: viewHeadingDeg(this.viewDir.x, this.viewDir.z),
+            bowDeg: playerPose.headingRad * RAD2DEG,
+          }
+        : undefined,
       this.boats,
       this.buoys,
       focusId,
