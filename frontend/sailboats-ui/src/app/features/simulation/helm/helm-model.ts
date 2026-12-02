@@ -3,7 +3,7 @@
 // plus the readouts shown on the control deck. Pure functions, no Angular.
 import { ForesailKind, HelmControlState, SailControl } from '../../../store/simulation/simulation.models';
 import { angleDiff, approach, clamp, deg2rad } from '../shared/sim-math';
-import { FORESAILS, bestForesail, foresailOf, foresailWindow } from './foresails';
+import { FORESAILS, foresailWindow } from './foresails';
 
 export type SailVisualState = 'down' | 'luff' | 'trim' | 'stall' | 'back';
 export type PointOfSail = 'irons' | 'closehaul' | 'close' | 'beam' | 'broad' | 'deeprun' | 'run';
@@ -18,12 +18,11 @@ export const BUTTERFLY_EXIT_BETA = 150;
  * about 5 deg) on the other quarter: a little by the lee, as on a real run.
  */
 const BOOM_SWAP = 0.08;
-/** Per second: a headsail comes down this fast for a sail change. */
+/** Per second: a big headsail comes down this fast. */
 const DOUSE_RATE = 1.4;
-/** Auto-trim keeps the sail set until its window is down to this... */
-const KEEP_WINDOW = 0.5;
-/** ...unless another draws this much more. */
-const CHANGE_GAIN = 0.1;
+/** Auto-trim hauls the main in this far right by the lee (beta from here on), ready to gybe. */
+const GYBE_PREP_BETA = 176;
+const GYBE_SHEET = 0.5;
 /** Backend speed is in world units / second; scale it to a believable knot range. */
 export const KNOTS_PER_UNIT = 4;
 /** Below this deploy fraction a sail counts as furled. */
@@ -134,6 +133,9 @@ export interface DriveResult {
   heelLoad: number;
   mainThrust: number;
   jibThrust: number;
+  /** The big headsail's drive (0..1 of its own) and state ('down' when none is set). */
+  extraThrust: number;
+  extraState: SailVisualState;
   mainPower: number;
   jibPower: number;
   mainState: SailVisualState;
@@ -154,38 +156,52 @@ export function computeDrive(
 ): DriveResult {
   const beta = betaOf(headingDeg, windDirectionDeg);
   const main = evaluateSail(controls.main.deploy, controls.main.sheet, beta, noGoDeg);
-  // The headsail set: the working jib, or a bigger one with its window of courses (foresails.ts).
-  const kind = controls.jib.kind ?? 'jib';
-  const sail = foresailOf(kind);
   const boom = controls.main.side || leewardSide(headingDeg, windDirectionDeg);
 
-  // Jib: self-tacking on most points of sail. Dead downwind a jib or a genoa
-  // is blanketed by the main and luffs unless winged out on the other side
-  // ("na motyla"); a bigger sail draws only inside its own window of courses.
+  // Jib: self-tacking on most points of sail. Dead downwind it is blanketed
+  // by the main and luffs unless winged out on the other side ("na motyla").
   let jib: SailResult;
   if (!hasJib || controls.jib.deploy < SAIL_UP) {
     jib = { power: 0, thrust: 0, state: 'down' };
-  } else if (sail.poled && beta >= BUTTERFLY_BETA) {
+  } else if (beta >= BUTTERFLY_BETA) {
     const winged = controls.jib.side !== 0 && controls.jib.side === -boom;
     const area = controls.jib.deploy;
-    jib = winged ? { power: area * 0.5 * sail.heel, thrust: area * 0.9 * sail.drive, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
+    jib = winged ? { power: area * 0.5, thrust: area * 0.9, state: 'trim' } : { power: 0, thrust: 0, state: 'luff' };
   } else {
-    const window = foresailWindow(kind, beta);
-    const r = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
-    jib = window > 0 ? { power: r.power * sail.heel, thrust: r.thrust * (1 + (sail.drive - 1) * window), state: r.state } : { power: 0, thrust: 0, state: 'luff' };
+    jib = evaluateSail(controls.jib.deploy, controls.jib.sheet, beta, noGoDeg);
   }
+
+  // The big headsail (F+1..4: genoa, code zero, gennaker, spinnaker), set
+  // beside the jib: it draws only inside its own window of courses. The two
+  // headsails share the foretriangle: together they drive as much as the
+  // bigger of them can, never more (foresails.ts, the server's Foresail).
+  const extra = controls.extra;
+  const spec = hasJib && extra?.kind ? FORESAILS[extra.kind] : null;
+  let big: SailResult = { power: 0, thrust: 0, state: 'down' };
+  if (spec && extra && extra.deploy >= SAIL_UP) {
+    const window = foresailWindow(extra.kind, beta);
+    const r = evaluateSail(extra.deploy, extra.sheet, beta, noGoDeg);
+    big = window > 0 ? { power: r.power * spec.heel, thrust: r.thrust * window, state: r.state } : { power: 0, thrust: 0, state: 'luff' };
+  }
+  const drawing = spec && big.thrust > 0;
+  const headCap = 0.4 * (drawing ? spec.drive : 1);
+  const heads = Math.min(headCap, jib.thrust * 0.4 + big.thrust * 0.4 * (spec?.drive ?? 1));
+  const loadCap = 0.38 * (drawing ? spec.heel : 1);
+  const headLoad = Math.min(loadCap, sailLoad(controls.jib, jib.state) * 0.38 + (extra ? sailLoad(extra, big.state) : 0) * 0.38 * (spec?.heel ?? 1));
 
   return {
     // How much sail is actually drawing (area x trim quality); the server
     // applies the point-of-sail polar, so this stays angle-free. A big
-    // headsail draws more than the working jib (up to 1 + 0.4 x its extra).
-    sailTrim: hasJib ? clamp(main.thrust * 0.6 + jib.thrust * 0.4, 0, 0.6 + 0.4 * sail.drive) : clamp(main.thrust, 0, 1),
+    // headsail drawing adds up to 0.4 x its extra drive.
+    sailTrim: hasJib ? clamp(main.thrust * 0.6 + heads, 0, 0.6 + headCap) : clamp(main.thrust, 0, 1),
     // How hard the sails are loaded (area x sheet): keeps rising past the
     // drive optimum, because an over-sheeted sail still heels the boat. A
     // flogging (luffing) or furled sail carries no load (podręcznik s. 34).
     heelLoad: hasJib
-      ? clamp(sailLoad(controls.main, main.state) * 0.62 + sailLoad(controls.jib, jib.state) * 0.38 * sail.heel, 0, 0.62 + 0.38 * sail.heel)
+      ? clamp(sailLoad(controls.main, main.state) * 0.62 + headLoad, 0, 0.62 + loadCap)
       : clamp(sailLoad(controls.main, main.state), 0, 1),
+    extraThrust: big.thrust,
+    extraState: big.state,
     mainThrust: main.thrust,
     jibThrust: jib.thrust,
     mainPower: main.power,
@@ -227,10 +243,8 @@ export interface HelmContext {
   autoTrim: boolean;
   /** Wing on wing: the jib poled out on the side opposite the main. */
   winged: boolean;
-  /** The headsails the boat carries (the jib only when missing). */
+  /** The headsails the boat carries (only the jib when missing): a big one outside it is never set. */
   wardrobe?: readonly ForesailKind[];
-  /** True wind (HUD knots): auto-trim keeps a big sail only in the wind it can take. */
-  windKnots?: number;
 }
 
 /**
@@ -263,20 +277,34 @@ export function stepHelm(
     jib = { ...jib, deploy: clamp(jib.deploy + deployDelta, 0, 1) };
   }
 
+  const beta = betaOf(ctx.headingDeg, ctx.windDirectionDeg);
+  // The big headsail: you choose it (F+1..4); it comes down and goes up here.
+  let extra = stepExtra(controls.extra, ctx);
+
   const sheetStep = SHEET_RATE * ctx.dt;
   if (ctx.autoTrim) {
-    const target = optimalSheet(betaOf(ctx.headingDeg, ctx.windDirectionDeg));
-    main = { ...main, sheet: approach(main.sheet, target, sheetStep) };
+    // Auto-trim trims, it does not choose sails. Right by the lee it hauls the
+    // main in a little, as a sailor does before a gybe, so the boom comes
+    // across under control instead of slamming over (server: crash gybe).
+    const target = optimalSheet(beta);
+    const mainTarget = beta >= GYBE_PREP_BETA ? Math.max(target, GYBE_SHEET) : target;
+    main = { ...main, sheet: approach(main.sheet, mainTarget, sheetStep) };
     jib = { ...jib, sheet: approach(jib.sheet, target, sheetStep) };
+    if (extra) {
+      extra = { ...extra, sheet: approach(extra.sheet, target, sheetStep) };
+    }
   } else {
     if (keys.mainIn) main = { ...main, sheet: clamp(main.sheet + sheetStep, 0, 1) };
     if (keys.mainOut) main = { ...main, sheet: clamp(main.sheet - sheetStep, 0, 1) };
-    if (keys.jibIn) jib = { ...jib, sheet: clamp(jib.sheet + sheetStep, 0, 1) };
-    if (keys.jibOut) jib = { ...jib, sheet: clamp(jib.sheet - sheetStep, 0, 1) };
+    // E / Q trim both headsails, the jib and the big one.
+    const headDelta = (keys.jibIn ? sheetStep : 0) - (keys.jibOut ? sheetStep : 0);
+    if (headDelta) {
+      jib = { ...jib, sheet: clamp(jib.sheet + headDelta, 0, 1) };
+      if (extra) {
+        extra = { ...extra, sheet: clamp(extra.sheet + headDelta, 0, 1) };
+      }
+    }
   }
-
-  const beta = betaOf(ctx.headingDeg, ctx.windDirectionDeg);
-  jib = changeForesail(jib, ctx, beta);
 
   // The boom is out to leeward (staying put a few degrees by the lee). The jib
   // is self-tacking to the same side on a reach; wing on wing it is poled out
@@ -285,9 +313,8 @@ export function stepHelm(
   // comes back to leeward.
   const boom = boomSide(controls.main.side, ctx.headingDeg, ctx.windDirectionDeg);
   main = { ...main, side: boom };
-  const poled = foresailOf(jib.kind).poled && jib.deploy >= SAIL_UP;
   let winged = ctx.winged;
-  if (!poled || beta < BUTTERFLY_EXIT_BETA) {
+  if (jib.deploy < SAIL_UP || beta < BUTTERFLY_EXIT_BETA) {
     winged = false;
   } else if (ctx.autoTrim && beta >= BUTTERFLY_BETA) {
     winged = true;
@@ -297,42 +324,41 @@ export function stepHelm(
   } else {
     jib = { ...jib, side: jib.deploy < SAIL_UP || jib.sheet < SAIL_UP ? 0 : boom };
   }
+  // The big headsail flies to leeward (a spinnaker's tack goes out on its pole to windward).
+  if (extra) {
+    extra = { ...extra, side: boom };
+  }
 
-  return { controls: { ...controls, rudder, main, jib, winged }, winged };
+  return { controls: { ...controls, rudder, main, jib, extra, winged }, winged };
 }
 
-// Headsail change: the sail set comes down, the one wanted goes up (jib.next
-// marks the change; next === kind while the new sail is being hoisted).
-// Auto-trim picks the sail that draws best for the course and the wind, and
-// keeps the one set while it still works, so it does not flap at a window edge.
-function changeForesail(jib: SailControl, ctx: HelmContext, beta: number): SailControl {
-  const sails = ctx.wardrobe ?? ['jib'];
-  let kind: ForesailKind = jib.kind && sails.includes(jib.kind) ? jib.kind : 'jib';
-  let next = jib.next && sails.includes(jib.next) ? jib.next : undefined;
-  if (ctx.autoTrim && (!next || next === kind)) {
-    const wind = ctx.windKnots ?? 0;
-    const best = bestForesail(sails, beta, wind);
-    const set = FORESAILS[kind];
-    const keep = wind <= set.maxWindKnots && foresailWindow(kind, beta) >= KEEP_WINDOW && FORESAILS[best].drive < set.drive + CHANGE_GAIN;
-    if (best !== kind && !keep) {
-      next = best;
-    }
+// The big headsail being changed: the one set comes down, then the one asked
+// for goes up (extra.next: a sail = change to it, null = take it down; next
+// === kind while it is being hoisted). A sail the boat does not carry is
+// never set.
+function stepExtra(extra: SailControl | undefined, ctx: HelmContext): SailControl | undefined {
+  if (!extra) {
+    return extra;
   }
-  let deploy = jib.deploy;
-  if (next && next !== kind) {
+  const sails = ctx.wardrobe ?? [];
+  let kind = extra.kind && sails.includes(extra.kind) ? extra.kind : undefined;
+  let next = extra.next === null || (extra.next && sails.includes(extra.next)) ? extra.next : undefined;
+  let deploy = kind ? extra.deploy : 0;
+  if (next !== undefined && next !== kind) {
     deploy -= DOUSE_RATE * ctx.dt;
-    if (deploy <= SAIL_UP) {
+    if (!kind || deploy <= SAIL_UP) {
       deploy = 0;
-      kind = next; // down: on with the new one
+      kind = next ?? undefined; // down: on with the next one, if any
+      next = next ?? undefined;
     }
-  } else if (next === kind) {
+  } else if (next !== undefined && next === kind) {
     deploy += DEPLOY_RATE * ctx.dt;
     if (deploy >= 1) {
       deploy = 1;
       next = undefined;
     }
   }
-  return { ...jib, deploy: clamp(deploy, 0, 1), kind, next };
+  return { ...extra, kind, next, deploy: clamp(deploy, 0, 1) };
 }
 
 export function inButterflyZone(headingDeg: number, windDirectionDeg: number): boolean {
@@ -345,13 +371,18 @@ export function inButterflyZone(headingDeg: number, windDirectionDeg: number): b
  * genoa set, or not on a run).
  */
 export function toggleWinged(controls: HelmControlState, headingDeg: number, windDirectionDeg: number, winged: boolean): boolean | null {
-  if (controls.jib.deploy < SAIL_UP || !foresailOf(controls.jib.kind).poled || betaOf(headingDeg, windDirectionDeg) < BUTTERFLY_EXIT_BETA) {
+  if (controls.jib.deploy < SAIL_UP || betaOf(headingDeg, windDirectionDeg) < BUTTERFLY_EXIT_BETA) {
     return null;
   }
   return !winged;
 }
 
-/** G key: the next headsail of the wardrobe goes up (the one set comes down first). */
-export function requestForesail(jib: SailControl, kind: ForesailKind): SailControl {
-  return (jib.kind ?? 'jib') === kind && !jib.next ? jib : { ...jib, next: kind };
+/**
+ * F+1..4: set that big headsail beside the jib, or take it down when it is the
+ * one set (or going up). Another one set comes down first.
+ */
+export function requestHeadsail(extra: SailControl | undefined, kind: ForesailKind): SailControl {
+  const e = extra ?? { deploy: 0, sheet: 0, side: 0 };
+  const up = e.kind === kind && (e.next === undefined || e.next === kind);
+  return { ...e, next: up ? null : kind };
 }

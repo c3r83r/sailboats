@@ -143,7 +143,7 @@ export class SimulationWsService {
       // Aircraft: the up/down control (collective, elevator, burner / vent, paramotor throttle).
       lift: c.lift ?? 0,
       // The headsail set (null = the working jib) and wing on wing, for the drive cap and the others' view.
-      foresail: c.jib?.kind && c.jib.kind !== 'jib' ? c.jib.kind : null,
+      foresail: c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : null,
       winged: c.winged ?? false,
     });
   }

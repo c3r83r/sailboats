@@ -50,24 +50,34 @@ na burtę przeciwną do grota i znów pracuje. Zawsze jest po przeciwnej burcie 
 przez rufę (tangon przechodzi na drugą burtę razem z bomem). Bom zostaje na swojej burcie jeszcze kilka
 stopni „na żagiel”, zamiast przeskakiwać przy każdym ruchu steru. W trybie auto-trymu (**T**) motyl
 stawia się sam, gdy grot zaczyna zasłaniać fok (ok. 162° od wiatru), a znika po zejściu z fordewindu.
-Bez auto-trymu robisz to klawiszem **M**. Inni gracze widzą motyla tak samo.
+Bez auto-trymu robisz to klawiszem **M**. Inni gracze widzą motyla tak samo. Zwrot przez rufę na motyla
+przechodzi gładko: na pełnych kursach niezrównoważony grot nie trzyma już łodzi przed linią wiatru. Tuż
+przed zwrotem (do ok. 4° od fordewindu) auto-trym wybiera trochę grot, jak żeglarz, więc bom przechodzi
+pod kontrolą i nie ma niekontrolowanego zwrotu przez rufę.
 
-**Żagle na pełne kursy** mają większe jednostki: jacht, dwumasztowiec, katamaran luksusowy i trimaran.
-**Z** zmienia żagiel przedni. Postawiony żagiel schodzi, nowy idzie w górę, a przez te ok. 2 s łódź płynie
-bez żagla przedniego. Auto-trym sam dobiera żagiel do kursu i wiatru pozornego.
+**Duże żagle przednie** mają większe jednostki: jacht, dwumasztowiec, katamaran luksusowy i trimaran.
+Stawia się je obok foka, kombinacją klawiszy: trzymasz **F** i naciskasz cyfrę. Ta sama kombinacja zrzuca
+żagiel, a inna go wymienia (stary schodzi, nowy idzie w górę, ok. 2 s). Przy wciśniętym F cyfra nie
+strzela z dział i nie rozwija foka. Na pulpicie są do tego też przyciski. Żagiel wybierasz ty, auto-trym
+(**T**) tylko go trymuje. Bez auto-trymu **E/Q** trymują oba żagle przednie naraz. Fok i duży żagiel mogą
+stać razem: razem dają tyle, ile większy z nich, nigdy więcej.
 
-| Żagiel | Kursy (od wiatru pozornego) | Napęd | Do wiatru (auto-trym) | Kto ma |
+| Kombinacja | Żagiel | Kursy (od wiatru pozornego) | Napęd | Kto ma |
 |---|---|---|---|---|
-| Fok | wszystkie | — | bez limitu | wszystkie |
-| Genua | ok. 38–150° | +6% | 16 kn | jacht, dwumasztowiec, katamaran luksusowy |
-| Code zero | ok. 55–125° | +12% | 14 kn | dwumasztowiec, katamaran luksusowy, trimaran |
-| Gennaker | ok. 95–168° | +18% | 20 kn | jacht, katamaran luksusowy, trimaran |
-| Spinaker | ok. 120–180° | +24% | 18 kn | jacht, dwumasztowiec |
+| **F+1** | Genua | ok. 38–150° | +6% | jacht, dwumasztowiec, katamaran luksusowy |
+| **F+2** | Code zero | ok. 55–125° | +12% | dwumasztowiec, katamaran luksusowy, trimaran |
+| **F+3** | Gennaker | ok. 95–168° | +18% | jacht, katamaran luksusowy, trimaran |
+| **F+4** | Spinaker | ok. 120–180° | +24% | jacht, dwumasztowiec |
 
-Duże żagle mocniej przechylają łódź. W silnym wietrze jacht z nimi się kładzie i ostrzy, a trimaran
-podnosi pływak i może się wywrócić. Poza swoim zakresem kursów żagiel się nie wypełnia, a serwer liczy
-dodatkowy napęd tylko tam, gdzie żagiel naprawdę pracuje. Code zero jest grafitowy, gennaker czerwony,
-a spinaker niebieski (stoi na tangonie po nawietrznej).
+Duże żagle mocniej przechylają łódź. W silnym wietrze (genua i code zero ponad ok. 14–16 kn, spinaker
+i gennaker ponad ok. 18–20 kn) jacht się kładzie i ostrzy, a trimaran podnosi pływak i może się wywrócić.
+Poza swoim zakresem kursów żagiel się nie wypełnia, a serwer liczy dodatkowy napęd tylko tam, gdzie żagiel
+naprawdę pracuje. Zaczepienia:
+- genua idzie na foksztagu, a jej róg szotowy sięga daleko za maszt;
+- code zero (grafitowy) i gennaker (czerwony) idą z topu masztu na koniec bukszprytu, szot prowadzi na
+  rufę;
+- spinaker (niebieski) ma róg halsowy na bomie spinakerowym po nawietrznej i wypycha się przed łodzią jak
+  balon.
 
 **Silnik zaburtowy** (jacht, szkuner, omega) służy do wejścia do portu albo do płynięcia w flaucie:
 **O** opuszcza silnik do wody albo go podnosi (podniesienie go też gasi), **P** uruchamia albo gasi

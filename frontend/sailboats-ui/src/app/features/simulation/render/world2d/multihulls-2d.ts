@@ -32,6 +32,7 @@ import {
   WATER_TINT,
   disc,
   drawFlag,
+  drawBigSail,
   drawJibSail,
   drawMainSail,
   drawPlayerMark,
@@ -638,6 +639,7 @@ export class Multihulls2D {
     ctx.save();
     ctx.transform(1, 0, clamp(finiteOr(f.heel, 0), -1, 1) * RIG_SHEAR, 1, 0, 0);
     drawJibSail(ctx, f.jib, speed, f.leewardSign, f.jibState, f.windAngleLocal, f.butterfly, f.phase, g.jib, pal);
+    drawBigSail(ctx, f, g.jib, pal);
     if (mainSet) {
       drawMainSail(ctx, f.main, speed, f.leewardSign, f.mainState, f.windAngleLocal, f.phase, g.main, pal);
     } else {

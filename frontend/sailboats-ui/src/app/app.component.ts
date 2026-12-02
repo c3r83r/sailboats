@@ -47,12 +47,12 @@ import {
   classifyPointOfSail,
   computeDrive,
   freshControls,
-  requestForesail,
+  requestHeadsail,
   stepHelm,
   toggleWinged,
   visualHeel,
 } from './features/simulation/helm/helm-model';
-import { nextForesail, wardrobe } from './features/simulation/helm/foresails';
+import { HEADSAIL_KEYS, headsailKeysHint, wardrobe } from './features/simulation/helm/foresails';
 import {
   BoardDeckInfo,
   BoardKind,
@@ -103,6 +103,7 @@ import {
   BoatState,
   CrewMember,
   CrewView,
+  ForesailKind,
   FireSide,
   GraphicsQuality,
   HelmControlState,
@@ -274,6 +275,8 @@ export class AppComponent implements OnInit, OnDestroy {
   rudderBraking = false;
   mainState: SailVisualState = 'down';
   jibState: SailVisualState = 'down';
+  /** The big headsail's state (deck), 'down' when none is set. */
+  extraState: SailVisualState = 'down';
   pointOfSail: PointOfSail = 'irons';
   heel = 0; // -1..+1, positive = lean to starboard (player frame) — drives 2D visuals
   playerHeelDeg = 0; // server-computed heel angle in degrees (signed) — control deck readout
@@ -327,6 +330,9 @@ export class AppComponent implements OnInit, OnDestroy {
 
   // Wing on wing: the jib poled out on the side opposite the main (auto-trim does it on a run, M by hand).
   private winged = false;
+  // F+digit combinations: the jib's deploy when F went down, and whether this F press was a combination.
+  private fDownJibDeploy = 0;
+  private fCombo = false;
   private playerHeading = 90;
   private playerSpeed = 0;
   // Where the player's boat is (last snapshot; NaN before it appears).
@@ -389,28 +395,32 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.playerWindDir ?? this.windDirection;
   }
 
-  /** Apparent wind speed (HUD knots): what loads the sails, so what a big headsail can take. */
-  get apparentWindKnots(): number {
-    const w = (this.playerWindKnots ?? this.windStrength) / KNOTS_PER_UNIT;
-    const v = 0.4 * this.playerSpeed * (this.playerReversing ? -1 : 1);
-    const ax = w * Math.cos(deg2rad(this.helmWindDir)) - v * Math.cos(deg2rad(this.playerHeading));
-    const ay = w * Math.sin(deg2rad(this.helmWindDir)) - v * Math.sin(deg2rad(this.playerHeading));
-    return displayKnots(Math.hypot(ax, ay) * KNOTS_PER_UNIT);
-  }
-
-  /** True when the boat carries more than the working jib (Z changes the headsail). */
+  /** True when the boat carries big headsails besides the jib (F+1..4). */
   get hasForesails(): boolean {
     return this.vessel.hasJib && wardrobe(this.vessel.id).length > 1;
   }
 
-  /** Z / the deck button: the next headsail of the wardrobe goes up. */
-  changeForesail(): void {
-    if (!this.hasForesails) {
+  /** The F+digit combinations this boat can use. */
+  get headsailKeys(): string {
+    return headsailKeysHint(this.vessel.id);
+  }
+
+  /** The big headsails this boat carries besides the jib (deck buttons). */
+  get bigSails(): ForesailKind[] {
+    return this.vessel.hasJib ? wardrobe(this.vessel.id).filter((k) => k !== 'jib') : [];
+  }
+
+  /** F+1..4 / the deck buttons: set that big headsail beside the jib, or take it down. */
+  toggleHeadsail(kind: ForesailKind): void {
+    if (!this.vessel.hasJib || !wardrobe(this.vessel.id).includes(kind)) {
       return;
     }
-    const jib = this.controls.jib;
-    const target = nextForesail(wardrobe(this.vessel.id), jib.next ?? jib.kind);
-    this.controls = { ...this.controls, jib: requestForesail(jib, target) };
+    if (this.pressed.has('f') && !this.fCombo) {
+      // The F of the combination does not unroll the jib.
+      this.fCombo = true;
+      this.controls = { ...this.controls, jib: { ...this.controls.jib, deploy: this.fDownJibDeploy } };
+    }
+    this.controls = { ...this.controls, extra: requestHeadsail(this.controls.extra, kind) };
     this.recomputeAndDispatch();
   }
 
@@ -908,6 +918,21 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // F+1..4: the big headsails (genoa, code zero, gennaker, spinnaker), set
+    // beside the jib or taken down again. With F held the digits are not the guns.
+    if (this.pressed.has('f') && HEADSAIL_KEYS[key] && !this.aboardBoat) {
+      event.preventDefault();
+      if (!event.repeat) {
+        this.toggleHeadsail(HEADSAIL_KEYS[key]);
+      }
+      return;
+    }
+    if (key === 'f' && !event.repeat && !this.pressed.has('f')) {
+      // Where the jib was before this F: a combination puts it back (F alone unrolls it).
+      this.fDownJibDeploy = this.controls.jib.deploy;
+      this.fCombo = false;
+    }
+
     // Guns: 1 = port broadside, 2 = starboard. Charge while held, fire on release.
     // Crew man the guns of the boat they ride.
     const side = this.fireKeyToSide(key);
@@ -1057,11 +1082,6 @@ export class AppComponent implements OnInit, OnDestroy {
       case 't': // auto-trim assist
         if (!event.repeat) {
           this.autoTrim = !this.autoTrim;
-        }
-        return;
-      case 'z': // the next headsail: genoa, code zero, gennaker, spinnaker (big boats)
-        if (!event.repeat) {
-          this.changeForesail();
         }
         return;
       case 'm': {
@@ -1630,7 +1650,7 @@ export class AppComponent implements OnInit, OnDestroy {
         left: this.pressed.has('a'),
         right: this.pressed.has('d'),
         deployMain: this.pressed.has('g'),
-        deployJib: this.vessel.hasJib && this.pressed.has('f'),
+        deployJib: this.vessel.hasJib && this.pressed.has('f') && !this.fCombo,
         reef: this.pressed.has('shift'),
         mainIn: this.pressed.has('w'),
         mainOut: this.pressed.has('s'),
@@ -1644,7 +1664,6 @@ export class AppComponent implements OnInit, OnDestroy {
         autoTrim: this.autoTrim,
         winged: this.winged,
         wardrobe: this.vessel.hasJib ? wardrobe(this.vessel.id) : undefined,
-        windKnots: this.apparentWindKnots,
       },
     );
     this.winged = step.winged;
@@ -1696,12 +1715,13 @@ export class AppComponent implements OnInit, OnDestroy {
       this.jibThrust = drive.jibThrust;
       this.mainState = drive.mainState;
       this.jibState = drive.jibState;
+      this.extraState = drive.extraState;
       this.pointOfSail = classifyPointOfSail(betaOf(this.playerHeading, this.helmWindDir), this.vessel.noGoDeg);
       this.heel = visualHeel(drive, this.playerHeading, this.helmWindDir);
       sailTrim = drive.sailTrim;
       heelLoad = drive.heelLoad;
       // Sail balance for the server: main drive minus jib drive (sent as rake).
-      const balance = this.vessel.hasJib ? clamp(drive.mainThrust - drive.jibThrust, -1, 1) : 0;
+      const balance = this.vessel.hasJib ? clamp(drive.mainThrust - Math.max(drive.jibThrust, drive.extraThrust), -1, 1) : 0;
       if (Math.abs((this.controls.rake ?? 0) - balance) > 0.01) {
         this.controls = { ...this.controls, rake: balance };
       }
@@ -1777,8 +1797,8 @@ function boardKey(c: HelmControlState): string {
     c.engineOn ? 1 : 0,
     (c.throttle ?? 0).toFixed(2),
     (c.lift ?? 0).toFixed(2),
-    // The headsail set and the wing: the server and the other players see them.
-    c.jib?.kind ?? 'jib',
+    // The big headsail set and the wing: the server and the other players see them.
+    c.extra?.kind && c.extra.deploy >= 0.05 ? c.extra.kind : '-',
     c.winged ? 1 : 0,
   ].join('|');
 }

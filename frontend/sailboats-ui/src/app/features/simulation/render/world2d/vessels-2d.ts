@@ -99,6 +99,9 @@ export interface VesselFrame2D {
   jib: SailControl;
   mainState: SailVisualState;
   jibState: SailVisualState;
+  /** The big headsail set beside the jib (its `kind` says which), null = none. */
+  extra: SailControl | null;
+  extraState: SailVisualState;
   /** Jib goose-winged on the whisker pole. */
   butterfly: boolean;
   /** Anchored, sunk or capsized. */
@@ -171,6 +174,8 @@ export function createVesselFrame2D(): VesselFrame2D {
     jib: furled,
     mainState: 'down',
     jibState: 'down',
+    extra: null,
+    extraState: 'down',
     butterfly: false,
     sailsDown: false,
     sunk: false,
@@ -1126,11 +1131,18 @@ export function drawMainSail(
  */
 const HEADSAILS_2D: Record<ForesailKind, { len: number; belly: number; pole: number; fill?: string }> = {
   jib: { len: 1, belly: 1, pole: 0 },
-  genoa: { len: 1.45, belly: 1.1, pole: 0 },
-  code0: { len: 1.5, belly: 0.9, pole: 0, fill: 'rgba(59, 64, 72, 0.92)' },
-  gennaker: { len: 1.7, belly: 1.8, pole: 0, fill: 'rgba(217, 71, 59, 0.92)' },
-  spinnaker: { len: 1.55, belly: 2.2, pole: 0.35, fill: 'rgba(47, 111, 209, 0.92)' },
+  genoa: { len: 1.5, belly: 1.15, pole: 0 },
+  code0: { len: 1.65, belly: 1.1, pole: 0, fill: 'rgba(59, 64, 72, 0.92)' },
+  gennaker: { len: 1.95, belly: 2.5, pole: 0, fill: 'rgba(217, 71, 59, 0.92)' },
+  spinnaker: { len: 1.85, belly: 3, pole: 0.45, fill: 'rgba(47, 111, 209, 0.92)' },
 };
+
+/** The big headsail beside the jib (f.extra, its kind decides the cut), drawn over it. */
+export function drawBigSail(ctx: CanvasRenderingContext2D, f: VesselFrame2D, g: JibGeom, pal: SailPalette): void {
+  if (f.extra && f.extra.kind && !f.sailsDown) {
+    drawJibSail(ctx, f.extra, f.speed, f.leewardSign, f.extraState, f.windAngleLocal, false, f.phase, g, pal);
+  }
+}
 
 /** Jib / foresail from the tack at the bow (or bowsprit) to the mast. */
 export function drawJibSail(
@@ -1767,6 +1779,7 @@ export class Vessels2D {
     ctx.save();
     ctx.transform(1, 0, clamp(f.heel, -1, 1) * RIG_SHEAR, 1, 0, 0);
     drawJibSail(ctx, f.jib, f.speed, f.leewardSign, f.jibState, f.windAngleLocal, f.butterfly, f.phase, SLOOP_JIB, WHITE_SAILS);
+    drawBigSail(ctx, f, SLOOP_JIB, WHITE_SAILS);
     drawMainSail(ctx, f.main, f.speed, f.leewardSign, f.mainState, f.windAngleLocal, f.phase, SLOOP_MAIN, WHITE_SAILS);
     drawMastStep(ctx, SLOOP_MAIN.mastX, 2.2);
     ctx.restore();
@@ -1910,6 +1923,7 @@ export class Vessels2D {
     ctx.save();
     ctx.transform(1, 0, clamp(f.heel, -1, 1) * RIG_SHEAR, 1, 0, 0);
     drawJibSail(ctx, f.jib, f.speed, f.leewardSign, f.jibState, f.windAngleLocal, f.butterfly, f.phase, SCH_JIB, CANVAS_SAILS);
+    drawBigSail(ctx, f, SCH_JIB, CANVAS_SAILS);
     drawGaffSail(ctx, f.main, f.speed, f.leewardSign, f.mainState, f.windAngleLocal, f.phase, SCH_FORESAIL, CANVAS_SAILS);
     drawGaffSail(ctx, f.main, f.speed, f.leewardSign, f.mainState, f.windAngleLocal, f.phase, SCH_MAINSAIL, CANVAS_SAILS);
     // Crosstrees (taller mainmast, wider spreaders) and the mast steps.

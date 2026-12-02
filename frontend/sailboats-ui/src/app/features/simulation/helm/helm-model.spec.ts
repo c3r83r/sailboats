@@ -10,7 +10,7 @@ import {
   stepHelm,
   toggleWinged,
   boomSide,
-  requestForesail,
+  requestHeadsail,
 } from './helm-model';
 
 import { HelmControlState } from '../../../store/simulation/simulation.models';
@@ -77,15 +77,14 @@ describe('helm model', () => {
     expect(state.jib.sheet).toBeCloseTo(optimalSheet(90));
   });
 
-  it('wings the jib only on a run, and only a jib or a genoa', () => {
+  it('wings the jib only on a run, and only with the jib set', () => {
     const controls = { ...freshControls(), jib: { deploy: 1, sheet: 0.5, side: 0 } };
     expect(toggleWinged(controls, 0, WIND, false)).toBeNull(); // beam reach
     const runHeading = 90; // dead downwind
     expect(betaOf(runHeading, WIND)).toBeGreaterThanOrEqual(BUTTERFLY_BETA);
     expect(toggleWinged(controls, runHeading, WIND, false)).toBe(true);
     expect(toggleWinged(controls, runHeading, WIND, true)).toBe(false);
-    const spinnaker = { ...controls, jib: { ...controls.jib, kind: 'spinnaker' as const } };
-    expect(toggleWinged(spinnaker, runHeading, WIND, false)).toBeNull();
+    expect(toggleWinged({ ...controls, jib: { deploy: 0, sheet: 0, side: 0 } }, runHeading, WIND, false)).toBeNull();
   });
 
   const run = { dt: 0.1, headingDeg: 92, windDirectionDeg: WIND, autoTrim: false, winged: true };
@@ -128,40 +127,73 @@ describe('helm model', () => {
     expect(step.controls.jib.side).toBe(step.controls.main.side);
   });
 
-  it('changes the headsail: the one set comes down, the new one goes up', () => {
-    let state = sailsUp();
-    state = { ...state, jib: requestForesail(state.jib, 'spinnaker') };
-    const ctx = { ...run, winged: false, wardrobe: ['jib', 'genoa', 'gennaker', 'spinnaker'] as const };
+  const SLOOP_SAILS = ['jib', 'genoa', 'gennaker', 'spinnaker'] as const;
+  const settle = (state: HelmControlState, ctx: Parameters<typeof stepHelm>[2], steps = 40): HelmControlState => {
+    for (let i = 0; i < steps; i++) {
+      state = stepHelm(state, NO_KEYS, ctx).controls;
+    }
+    return state;
+  };
+
+  it('sets a big headsail beside the jib, changes it and takes it down (F+1..4)', () => {
+    const ctx = { ...run, winged: true, wardrobe: SLOOP_SAILS };
+    let state = settle({ ...sailsUp(), extra: requestHeadsail(undefined, 'spinnaker') }, ctx);
+    expect(state.extra?.kind).toBe('spinnaker');
+    expect(state.extra?.deploy).toBe(1);
+    expect(state.extra?.next).toBeUndefined();
+    // The jib stays where it was: both fly together.
+    expect(state.jib.deploy).toBe(1);
+    // Downwind the spinnaker drives harder than the winged jib alone.
+    const jibAlone = computeDrive({ ...state, extra: undefined }, 92, WIND).sailTrim;
+    expect(computeDrive(state, 92, WIND).sailTrim).toBeGreaterThan(jibAlone + 0.05);
+    // F+3: the spinnaker comes down, the gennaker goes up.
+    state = { ...state, extra: requestHeadsail(state.extra, 'gennaker') };
     let lowest = 1;
     for (let i = 0; i < 40; i++) {
       state = stepHelm(state, NO_KEYS, ctx).controls;
-      lowest = Math.min(lowest, state.jib.deploy);
+      lowest = Math.min(lowest, state.extra?.deploy ?? 0);
     }
     expect(lowest).toBe(0);
-    expect(state.jib.kind).toBe('spinnaker');
-    expect(state.jib.next).toBeUndefined();
-    expect(state.jib.deploy).toBe(1);
-    // Downwind a spinnaker drives harder than the working jib can, winged or not.
-    const jib = computeDrive({ ...sailsUp(), jib: { deploy: 1, sheet: 0, side: -1 }, main: { deploy: 1, sheet: 0, side: 1 } }, 90, WIND).sailTrim;
-    expect(computeDrive(state, 90, WIND).sailTrim).toBeGreaterThan(jib + 0.05);
-    // A boat without one keeps its jib.
-    const small = stepHelm({ ...sailsUp(), jib: requestForesail(sailsUp().jib, 'spinnaker') }, NO_KEYS, { ...run, winged: false }).controls;
-    expect(small.jib.kind ?? 'jib').toBe('jib');
+    expect(state.extra?.kind).toBe('gennaker');
+    expect(state.extra?.deploy).toBe(1);
+    // F+3 again: down it comes, and none is set.
+    state = settle({ ...state, extra: requestHeadsail(state.extra, 'gennaker') }, ctx);
+    expect(state.extra?.kind).toBeUndefined();
+    expect(state.extra?.deploy).toBe(0);
+    // A boat that does not carry it never sets it.
+    const small = settle({ ...sailsUp(), extra: requestHeadsail(undefined, 'spinnaker') }, { ...run, winged: false });
+    expect(small.extra?.kind).toBeUndefined();
   });
 
-  it('auto-trim sets the headsail that suits the course and the wind', () => {
-    const wardrobe = ['jib', 'genoa', 'gennaker', 'spinnaker'] as const;
-    const settle = (heading: number, knots: number) => {
-      let state = sailsUp();
-      for (let i = 0; i < 80; i++) {
-        state = stepHelm(state, NO_KEYS, { dt: 0.1, headingDeg: heading, windDirectionDeg: WIND, autoTrim: true, winged: false, wardrobe, windKnots: knots }).controls;
-      }
-      return state.jib.kind ?? 'jib';
-    };
-    expect(settle(90, 10)).toBe('spinnaker'); // dead run
-    expect(settle(160, 10)).toBe('gennaker'); // broad reach, 110 deg off: too far up for the spinnaker
-    expect(settle(0, 10)).toBe('genoa'); // beam reach
-    expect(settle(0, 24)).toBe('jib'); // too much wind for the big sails
+  it('auto-trim trims the headsails but never chooses them', () => {
+    const ctx = { dt: 0.1, headingDeg: 0, windDirectionDeg: WIND, autoTrim: true, winged: false, wardrobe: SLOOP_SAILS };
+    // Nothing set: auto-trim sets nothing.
+    expect(settle(sailsUp(), ctx).extra).toBeUndefined();
+    // A genoa set on a beam reach is trimmed like the jib.
+    const genoa = settle({ ...sailsUp(), extra: requestHeadsail(undefined, 'genoa') }, ctx, 80);
+    expect(genoa.extra?.kind).toBe('genoa');
+    expect(genoa.extra?.sheet).toBeCloseTo(optimalSheet(90), 5);
+    expect(genoa.jib.sheet).toBeCloseTo(optimalSheet(90), 5);
+    // The same genoa off the wind stays set (it just stops drawing): your sail, your choice.
+    const run2 = settle(genoa, { ...ctx, headingDeg: 92 }, 40);
+    expect(run2.extra?.kind).toBe('genoa');
+    expect(computeDrive(run2, 92, WIND).extraState).toBe('luff');
+  });
+
+  it('E / Q trim both headsails by hand', () => {
+    const state = { ...sailsUp(), jib: { deploy: 1, sheet: 0.2, side: 0 }, extra: { deploy: 1, sheet: 0.2, side: 0, kind: 'genoa' as const } };
+    const next = stepHelm(state, { ...NO_KEYS, jibIn: true }, { dt: 0.5, headingDeg: 0, windDirectionDeg: WIND, autoTrim: false, winged: false, wardrobe: SLOOP_SAILS }).controls;
+    expect(next.jib.sheet).toBeCloseTo(0.65, 5);
+    expect(next.extra?.sheet).toBeCloseTo(0.65, 5);
+  });
+
+  it('auto-trim hauls the main in right by the lee, so a gybe does not crash', () => {
+    const ctx = { ...run, headingDeg: 91, autoTrim: true, winged: false };
+    const state = settle(sailsUp(), ctx);
+    expect(state.main.sheet).toBeGreaterThanOrEqual(0.5);
+    // A little higher on the run, the main is eased right out again.
+    const deep = settle(state, { ...ctx, headingDeg: 105 });
+    expect(deep.main.sheet).toBeLessThan(0.2);
   });
 
   it('gives a single-sail rig the full drive', () => {

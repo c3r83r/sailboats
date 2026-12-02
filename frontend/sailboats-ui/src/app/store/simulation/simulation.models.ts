@@ -435,10 +435,10 @@ export interface SailControl {
   deploy: number; // 0 = furled/down, 1 = fully set
   sheet: number; // 0 = eased/luffing, 1 = sheeted hard
   side: number; // -1 port sheet, 0 none, +1 starboard sheet (main: the boom's side)
-  /** Headsail set (jib only; missing = the working jib): helm/foresails.ts. */
+  /** The big headsail's kind (HelmControlState.extra only): helm/foresails.ts. */
   kind?: ForesailKind;
-  /** Headsail being changed to: the one set comes down first, then this goes up. */
-  next?: ForesailKind;
+  /** Big headsail being changed to (null = coming down): the one set comes down first, then this goes up. */
+  next?: ForesailKind | null;
 }
 
 export interface HelmControlState {
@@ -447,6 +447,8 @@ export interface HelmControlState {
   heelLoad?: number; // how hard the sails are sheeted/loaded 0..1 (drives heel)
   jib: SailControl;
   main: SailControl;
+  /** The big headsail set beside the jib (F+1..4: genoa, code zero, gennaker, spinnaker); missing = none. */
+  extra?: SailControl;
   anchored: boolean; // K key: anchor down -> boat held bow-into-wind (keelboats only)
   /** Wing on wing ("na motyla"): the jib poled out on the side opposite the main. */
   winged?: boolean;
