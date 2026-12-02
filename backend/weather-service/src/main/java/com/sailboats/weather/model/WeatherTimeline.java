@@ -1,5 +1,6 @@
 package com.sailboats.weather.model;
 
+import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,15 +50,29 @@ final class WeatherTimeline {
                       double cirrus, double convectiveRain) {
     }
 
+    /**
+     * Winter: cold, stable air - no thunderstorms (a cumulonimbus is a rare
+     * guest, so cells keep this share of their storm), and a weak sun barely
+     * stirs a thermal breeze (this share of the summer swing).
+     */
+    static final double WINTER_STORM_SHARE = 0.03;
+    static final double WINTER_THERMAL_SHARE = 0.3;
+
     private final Random rng;
     private final double startHour;
     private final String pace;
     private final double durationFactor;
+    private final boolean winter;
     private final List<Segment> segments = new ArrayList<>();
 
     WeatherTimeline(long seed, double startHour, Regime first, WeatherSettingsDto settings) {
+        this(seed, startHour, first, settings, Season.SUMMER);
+    }
+
+    WeatherTimeline(long seed, double startHour, Regime first, WeatherSettingsDto settings, Season season) {
         this.rng = new Random(seed);
         this.startHour = startHour;
+        this.winter = Season.orSummer(season).snowy();
         WeatherSettingsDto s = WeatherSettingsDto.normalize(settings);
         this.pace = s.fixed() ? "fixed" : s.pace();
         this.durationFactor = switch (pace) {
@@ -131,6 +146,9 @@ final class WeatherTimeline {
     /** A segment's own conditions at {@code minutes}: precursors of the next front and the time of day. */
     private Conditions local(Segment s, int idx, double minutes) {
         Conditions c = of(s);
+        if (winter) {
+            c = wintry(c);
+        }
         if (idx + 1 < segments.size()) {
             c = heralded(c, segments.get(idx + 1), minutes);
         }
@@ -138,7 +156,22 @@ final class WeatherTimeline {
             return c;
         }
         double cloud = Math.max(c.cloudCover(), c.altostratus());
-        return withWind(c, c.windKnots() * diurnal(c.regime(), hourAt(minutes), cloud));
+        double thermal = diurnal(c.regime(), hourAt(minutes), cloud);
+        if (winter) {
+            thermal = 1 + (thermal - 1) * WINTER_THERMAL_SHARE;
+        }
+        return withWind(c, c.windKnots() * thermal);
+    }
+
+    /** Winter air: practically no cumulonimbus (snow showers come from smaller convective cells). */
+    private static Conditions wintry(Conditions c) {
+        return new Conditions(c.regime(), c.windOffset(), c.windKnots(), c.gustiness(), c.cloudCover(), c.rain(),
+            c.storm() * WINTER_STORM_SHARE, c.fog(), c.pressure(), c.stratus(), c.altostratus(), c.cirrus(),
+            c.convectiveRain());
+    }
+
+    boolean winter() {
+        return winter;
     }
 
     /**
@@ -199,7 +232,7 @@ final class WeatherTimeline {
         Regime[] all = Regime.values();
         double[] w = new double[all.length];
         for (int i = 0; i < all.length; i++) {
-            w[i] = all[i] == from ? 0 : from.transitionWeight(all[i], hour) * paceBias(all[i]);
+            w[i] = all[i] == from ? 0 : from.transitionWeight(all[i], hour) * paceBias(all[i]) * seasonBias(all[i]);
             total += w[i];
         }
         double r = rng.nextDouble() * total;
@@ -229,6 +262,19 @@ final class WeatherTimeline {
                 case CALM, FOG -> 0.6;
                 default -> 1.0;
             };
+            default -> 1.0;
+        };
+    }
+
+    // Winter: no thunderstorms at all, a little more fog and grey snow skies.
+    private double seasonBias(Regime next) {
+        if (!winter) {
+            return 1.0;
+        }
+        return switch (next) {
+            case THUNDERSTORM -> 0;
+            case FOG -> 1.4;
+            case OVERCAST -> 1.2;
             default -> 1.0;
         };
     }

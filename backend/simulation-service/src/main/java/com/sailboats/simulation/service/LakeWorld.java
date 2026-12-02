@@ -9,6 +9,7 @@ import com.sailboats.common.dto.LakeWeatherRequest;
 import com.sailboats.common.dto.LightningDto;
 import com.sailboats.common.dto.PointDto;
 import com.sailboats.common.dto.ProjectileDto;
+import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.SimulationSnapshotDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.common.dto.WorldMapDto;
@@ -165,8 +166,12 @@ public class LakeWorld {
     // or as soon as the rider steers it (bar tilt beyond this).
     private static final double KITE_LAUNCH_DONE_DEG = 6;
     private static final double KITE_TAKEOVER_STEER = 0.15;
-    // Boards glide: they lose speed at this fraction of the speed-up response.
+    // Boards glide: they lose speed at this fraction of the speed-up response
+    // (on skates, on the ice, far more slowly).
     private static final double BOARD_COAST_RESPONSE = 0.3;
+    private static final double ICE_BOARD_COAST_RESPONSE = 0.06;
+    // A board rider crashing onto hard ice hurts (hull points, as a knock on a hull).
+    private static final double ICE_FALL_DAMAGE = 6.0;
     // A board under sail that runs onto the sand is stopped this far out in the
     // water (the rider steps off in the shallows), keeping this share of its speed.
     private static final double BEACH_STOP_MARGIN = 0.06;
@@ -345,6 +350,10 @@ public class LakeWorld {
     private final long createdAtMs;
     private final WeatherSettingsDto weatherSettings;
     private final LocalWeather weather;
+    // Season (chosen at creation): a frozen lake has no waves and only ice craft.
+    private final Season season;
+    private final boolean frozen;
+    private final IceSailing ice;
     // Weather relay to clients: only new states / forecasts / strikes are sent.
     private long lastWeatherSent = Long.MIN_VALUE;
     private double lastForecastIssued = Double.NaN;
@@ -361,6 +370,11 @@ public class LakeWorld {
 
     public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed, double windDirection,
                      boolean botsEnabled, WeatherSettingsDto weatherSettings, long createdAtMs) {
+        this(lakeId, lakeName, size, seed, windDirection, botsEnabled, weatherSettings, createdAtMs, Season.SUMMER);
+    }
+
+    public LakeWorld(String lakeId, String lakeName, LakeSize size, long seed, double windDirection,
+                     boolean botsEnabled, WeatherSettingsDto weatherSettings, long createdAtMs, Season season) {
         this.lakeId = lakeId;
         this.lakeName = lakeName;
         this.size = size;
@@ -381,6 +395,9 @@ public class LakeWorld {
         this.createdAtMs = createdAtMs;
         this.weatherSettings = WeatherSettingsDto.normalize(weatherSettings);
         this.weather = new LocalWeather(windDirection, worldWidth);
+        this.season = Season.orSummer(season);
+        this.frozen = this.season.frozen();
+        this.ice = new IceSailing(terrain, worldWidth, worldHeight, this::lakeEdgeBrake);
         // Spawn the first buoy on the first tick, then one every BUOY_SPAWN_MS.
         this.lastBuoySpawnAt = System.currentTimeMillis() - BUOY_SPAWN_MS;
     }
@@ -405,10 +422,19 @@ public class LakeWorld {
         return weatherSettings;
     }
 
+    public Season getSeason() {
+        return season;
+    }
+
     /** Lease of this lake's weather at weather-service (renewed every poll). */
     public LakeWeatherRequest weatherRequest() {
         return new LakeWeatherRequest(lakeId, seed, worldWidth, worldHeight, windDirection, createdAtMs,
-            weatherSettings);
+            weatherSettings, season);
+    }
+
+    /** Wave height (m) the craft feel: none at all on a frozen lake. */
+    private double waveHeight() {
+        return frozen ? 0 : weather.waveHeight();
     }
 
     public boolean isBotsEnabled() {
@@ -435,8 +461,13 @@ public class LakeWorld {
         addBoat(boatId, name, VesselClass.SLOOP);
     }
 
-    /** Joins with the vessel the player sailed last (boards launch from their spot). */
-    public void addBoat(String boatId, String name, VesselClass vessel) {
+    /**
+     * Joins with the vessel the player sailed last (boards launch from their
+     * spot). On a frozen lake that is its ice counterpart, launched off a
+     * harbour on the ice.
+     */
+    public void addBoat(String boatId, String name, VesselClass requested) {
+        VesselClass vessel = (requested == null ? VesselClass.SLOOP : requested).forSeason(season);
         boats.computeIfAbsent(boatId, id -> {
             BoatState boat = new BoatState();
             boat.setBoatId(id);
@@ -451,7 +482,7 @@ public class LakeWorld {
             boat.setAnchored(true);
             boat.setHealth(100);
             boat.setSunk(false);
-            if (vessel != null && vessel != VesselClass.SLOOP) {
+            if (vessel != VesselClass.SLOOP) {
                 boat.setVessel(vessel);
                 respawn(boat);
             }
@@ -588,7 +619,9 @@ public class LakeWorld {
             Map.Entry<String, VesselClass> e = vit.next();
             vit.remove();
             BoatState boat = boats.get(e.getKey());
-            if (boat == null || boat.isBot() || boat.getVessel() == e.getValue()) {
+            // Only the craft of this lake's season: a summer one asked for on the ice is its ice counterpart.
+            VesselClass wanted = e.getValue().forSeason(season);
+            if (boat == null || boat.isBot() || boat.getVessel() == wanted) {
                 continue;
             }
             if (now - boat.getLastDamagedAt() < VESSEL_SWITCH_LOCK_MS) {
@@ -597,7 +630,7 @@ public class LakeWorld {
             // New craft launched from a harbour (boards: from the lagoon). The hull
             // keeps its percentage: switching is not a free repair.
             double health = boat.isSunk() ? 100 : Math.max(1, boat.getHealth());
-            boat.setVessel(e.getValue());
+            boat.setVessel(wanted);
             respawn(boat);
             boat.setHealth(health);
         }
@@ -725,7 +758,7 @@ public class LakeWorld {
         strikesThisTick = weather.beginTick(now, latestWeather);
         strikesToSend.addAll(strikesThisTick);
         applyLightning(now);
-        double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, weather.waveHeight());
+        double waveDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight());
         for (BoatState boat : boats.values()) {
             if (boat.isSunk()) {
                 boat.setSpeed(0);
@@ -751,8 +784,10 @@ public class LakeWorld {
             // window. No helm, sail drive or bot AI runs while capsized.
             if (boat.isCapsized()) {
                 boat.setSpeed(boat.getSpeed() * 0.9);
-                boat.setX(clampAxis(boat.getX() + Math.cos(windRad) * BASE_DRIFT * DELTA_SECONDS, worldWidth));
-                boat.setY(clampAxis(boat.getY() + Math.sin(windRad) * BASE_DRIFT * DELTA_SECONDS, worldHeight));
+                if (!frozen) { // on the ice it just lies there
+                    boat.setX(clampAxis(boat.getX() + Math.cos(windRad) * BASE_DRIFT * DELTA_SECONDS, worldWidth));
+                    boat.setY(clampAxis(boat.getY() + Math.sin(windRad) * BASE_DRIFT * DELTA_SECONDS, worldHeight));
+                }
                 double lieSign = boat.getHeel() >= 0 ? 1.0 : -1.0;
                 double lie = lieSign * CAPSIZE_LIE_DEG;
                 boat.setHeel(boat.getHeel() + (lie - boat.getHeel()) * 0.2);
@@ -777,6 +812,10 @@ public class LakeWorld {
                 botThink(boat, now, localDir, localKnots / KNOTS_PER_UNIT);
             }
 
+            if (boat.getVessel().iceboat()) {
+                ice.sail(boat, now, localDir, localKnots);
+                continue;
+            }
             if (isBoard(boat)) {
                 sailBoard(boat, now, localDir, localKnots, waveDrag);
                 continue;
@@ -802,7 +841,7 @@ public class LakeWorld {
             VesselClass vessel = boat.getVessel();
             // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
             double into = Math.max(0, Math.cos(Math.toRadians(beta)));
-            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, weather.waveHeight()) * (0.3 + 1.7 * into);
+            double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight()) * (0.3 + 1.7 * into);
             double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * courseDrag * vessel.speedScale();
             // Kites need enough wind to fly; below it the kite drops into the water.
             boolean kiteUp = !vessel.needsKiteWind() || localKnots >= vessel.minWindKnots();
@@ -1020,7 +1059,7 @@ public class LakeWorld {
             return;
         }
         double throttle = clampFinite(boat.getThrottle(), -1, 1);
-        double waves = weather.waveHeight() * (terrain.inShoal(boat.getX(), boat.getY()) ? LAGOON_WAVES : 1.0);
+        double waves = waveHeight() * (terrain.inShoal(boat.getX(), boat.getY()) ? LAGOON_WAVES : 1.0);
         double chop = 1.0 - JET_WAVE_DRAG * Math.min(WAVE_DRAG_MAX_HEIGHT, waves);
         double target = throttle >= 0 ? throttle * v.maxSpeed() * chop : throttle * JET_REVERSE_SPEED;
         double speed = boat.isReversing() ? -boat.getSpeed() : boat.getSpeed();
@@ -1082,7 +1121,7 @@ public class LakeWorld {
      */
     private void sailBoard(BoatState boat, long now, double localDir, double localKnots, double waveDrag) {
         VesselClass v = boat.getVessel();
-        boolean kite = v == VesselClass.KITE;
+        boolean kite = v.kite();
         double windUnits = localKnots / KNOTS_PER_UNIT;
         double windFrom = localDir + 180.0;
         double heading = boat.getHeading();
@@ -1274,7 +1313,7 @@ public class LakeWorld {
         }
         // A lagoon is flat water behind its sand bar: hardly any waves.
         boolean lagoon = terrain.inShoal(boat.getX(), boat.getY());
-        double waves = weather.waveHeight() * (lagoon ? LAGOON_WAVES : 1.0);
+        double waves = waveHeight() * (lagoon ? LAGOON_WAVES : 1.0);
         if (lagoon) {
             waveDrag = 1 - (1 - waveDrag) * LAGOON_WAVES;
         }
@@ -1284,7 +1323,8 @@ public class LakeWorld {
         }
         if (!kite && rigUp) {
             drive = clampFinite(boat.getSailTrim(), 0, 1);
-            planing = localKnots >= v.planingKnots() && beta >= 60 && beta <= 160 && drive >= 0.45;
+            // On skates nothing planes: the blades just glide.
+            planing = v.planes() && localKnots >= v.planingKnots() && beta >= 60 && beta <= 160 && drive >= 0.45;
             if (planing) {
                 drive *= v.planingBoost();
             }
@@ -1304,15 +1344,16 @@ public class LakeWorld {
 
         double targetSpeed = windUnits * v.polar(beta) * v.speedScale() * drive * waveDrag;
         // A board glides on when the pull eases (a kite passing over the top in a
-        // change of side, a lull), instead of stopping dead.
-        double response = targetSpeed < boat.getSpeed() ? v.speedResponse() * BOARD_COAST_RESPONSE : v.speedResponse();
+        // change of side, a lull), instead of stopping dead - on skates far longer.
+        double coast = frozen ? ICE_BOARD_COAST_RESPONSE : BOARD_COAST_RESPONSE;
+        double response = targetSpeed < boat.getSpeed() ? v.speedResponse() * coast : v.speedResponse();
         double nextSpeed = boat.getSpeed() + (targetSpeed - boat.getSpeed()) * response;
         nextSpeed = Math.max(0, Math.min(v.maxSpeed(), nextSpeed));
 
         // Board steering: carving needs speed; a windsurfer carves mainly when planing.
         double rudderRad = Math.toRadians(boat.getRudder() * MAX_RUDDER_DEG);
         double flow = Math.min(1.0, nextSpeed / TURN_SPEED_REF);
-        double carve = kite ? 1.0 : (planing ? 1.0 : 0.35);
+        double carve = kite || frozen ? 1.0 : (planing ? 1.0 : 0.35); // blades carve at any speed
         turn += v.turnGain() * Math.sin(2 * rudderRad) * flow * carve;
         // Slow or stopped, the rider pivots the board with the feet (or swims it
         // round): never stuck head to wind.
@@ -1351,7 +1392,7 @@ public class LakeWorld {
         boat.setSpeed(nextSpeed);
         boat.setX(clampAxis(nextX, worldWidth));
         boat.setY(clampAxis(nextY, worldHeight));
-        boat.setPlaning(planing || (kite && rigUp && nextSpeed > 2.0));
+        boat.setPlaning(!frozen && (planing || (kite && rigUp && nextSpeed > 2.0)));
 
         double newHeel = boat.getHeel() + (heelTarget - boat.getHeel()) * HEEL_RESPONSE;
         boat.setHeel(newHeel);
@@ -1363,8 +1404,8 @@ public class LakeWorld {
             boat.setRigDown(true);
             return;
         }
-        if (!kite && rigUp && boat.getJumpLatch() > 0 && nextSpeed >= BoardJumps.WS_MIN_SPEED
-            && drive > 0.2) {
+        if (!kite && !frozen && rigUp && boat.getJumpLatch() > 0 && nextSpeed >= BoardJumps.WS_MIN_SPEED
+            && drive > 0.2) { // (no wave to pop off on the ice)
             // Pop the tail: off the wave face if there is one, else a chop hop.
             boat.setJumpLatch(0);
             BoardJumps.windsurfPop(boat, now, slope, waves, heading, localDir);
@@ -1385,7 +1426,7 @@ public class LakeWorld {
         double heading = normalizeHeading(boat.getHeading()
             + WALK_TURN_RATE * clampFinite(boat.getRudder(), -1, 1) * DELTA_SECONDS);
         double walk = boat.getWalkInput();
-        double pace = (ashore ? WALK_SPEED : WADE_SPEED) * (walk >= 0 ? walk : walk * 0.6);
+        double pace = (ashore || frozen ? WALK_SPEED : WADE_SPEED) * (walk >= 0 ? walk : walk * 0.6);
         double rad = Math.toRadians(heading);
         double nx = boat.getX() + Math.cos(rad) * pace * DELTA_SECONDS;
         double ny = boat.getY() + Math.sin(rad) * pace * DELTA_SECONDS;
@@ -1532,9 +1573,9 @@ public class LakeWorld {
         return out && boat.getKiteElevation() <= KITE_LANDING_EL + 6;
     }
 
-    /** Deep water drifts a board; here the rider can stand on the bottom. */
+    /** Deep water drifts a board; here the rider can stand on the bottom. On the ice: everywhere. */
     private boolean boardStands(double x, double y) {
-        return terrain.sdfAt(x, y) < BOARD_STAND_SDF || terrain.heightAt(x, y) > BOARD_STAND_DEPTH;
+        return frozen || terrain.sdfAt(x, y) < BOARD_STAND_SDF || terrain.heightAt(x, y) > BOARD_STAND_DEPTH;
     }
 
     /**
@@ -1562,8 +1603,15 @@ public class LakeWorld {
         boat.setX(clampAxis(boat.getX() + (Math.cos(hr) * speed + Math.cos(wr) * carry) * DELTA_SECONDS, worldWidth));
         boat.setY(clampAxis(boat.getY() + (Math.sin(hr) * speed + Math.sin(wr) * carry) * DELTA_SECONDS, worldHeight));
         boat.setHeel(boat.getHeel() * 0.9);
+        if (landing != null && frozen) {
+            // Hard ice, not water: dropping in fast hurts.
+            landing = IceSailing.onIce(landing, -boat.getJumpVz());
+        }
         if (landing != null) {
             BoardJumps.land(boat, now, landing);
+            if (frozen && landing.crashed()) {
+                applyDamage(boat, ICE_FALL_DAMAGE, now, null);
+            }
         }
     }
 
@@ -1780,8 +1828,8 @@ public class LakeWorld {
             .boats(boats.values().stream().map(boat -> {
                 VesselClass v = boat.getVessel();
                 boolean board = isBoard(boat);
-                boolean kite = v == VesselClass.KITE;
-                boolean windsurf = v == VesselClass.WINDSURF;
+                boolean kite = v.kite();
+                boolean windsurf = v.windsurf();
                 boolean engine = v.hasEngine();
                 boolean jet = v.motorOnly();
                 // The bar as it is held: the rider's own tilt, or what the autopilot applies.
@@ -1858,6 +1906,7 @@ public class LakeWorld {
             .weather(weatherToSend())
             .forecast(forecastToSend(now))
             .lightning(strikes)
+            .season(season)
             .build();
     }
 
@@ -1938,7 +1987,9 @@ public class LakeWorld {
         boat.setName(BOT_NAMES[(int) (seq % BOT_NAMES.length)]);
         boat.setBot(true);
         double roll = ThreadLocalRandom.current().nextDouble();
-        boat.setVessel(roll < 0.6 ? VesselClass.SLOOP : roll < 0.8 ? VesselClass.SCHOONER : VesselClass.OMEGA);
+        // Frozen lake: the bots' iceboats (the ice counterparts of the same mix).
+        boat.setVessel((roll < 0.6 ? VesselClass.SLOOP : roll < 0.8 ? VesselClass.SCHOONER : VesselClass.OMEGA)
+            .forSeason(season));
         double[] spot = archipelago ? botSpawnSpot() : randomFreePosition();
         boat.setX(spot[0]);
         boat.setY(spot[1]);
@@ -2001,7 +2052,8 @@ public class LakeWorld {
             return;
         }
 
-        BoatState candidate = nearestEnemy(bot);
+        // An unarmed bot (an iceboat) has nothing to hunt with: it just sails about.
+        BoatState candidate = bot.getVessel().armed() ? nearestEnemy(bot) : null;
         BoatState target = null;
         double bearing = 0;
         double d = 0;
@@ -2472,13 +2524,19 @@ public class LakeWorld {
                 boat.setLastGroundAt(now);
                 // Boards just run up the beach; a light dinghy scrapes less than a keelboat.
                 double ground = switch (boat.getVessel()) {
-                    case WINDSURF, KITE -> 0.0;
+                    case WINDSURF, KITE, ICE_WINDSURF, ICE_KITE -> 0.0;
                     case OMEGA, JETSKI -> GROUND_DAMAGE * 0.5;
                     default -> GROUND_DAMAGE;
-                } * (sand ? 0.5 : 1.0); // a sand bar scrapes less than a rocky shore
+                } * (sand ? 0.5 : 1.0) // a sand bar scrapes less than a rocky shore
+                    * iceboatImpact(boat.getVessel(), impact);
                 applyDamage(boat, ground, now, null);
             }
         }
+    }
+
+    /** An iceboat runs ashore far faster than a hull: the blow grows with the speed (1x at a keelboat's pace). */
+    private static double iceboatImpact(VesselClass vessel, double impact) {
+        return vessel.iceboat() ? Math.max(1, Math.min(3, impact / 2.5)) : 1;
     }
 
     // Unit vector back the way a boat came: astern of it, or ahead when it backed in.
