@@ -19,6 +19,7 @@ import {
   pressureTendency,
   regimeIcon,
   regimeLabel,
+  skyLabels,
   windFromName,
 } from '../../weather/weather-format';
 
@@ -80,6 +81,14 @@ interface ForecastRow {
               ({{ w.pressureTrend | number: '1.0-0' }} hPa/h)
             </small>
           </dd>
+          @if (skyText(w).length) {
+            <dt>Niebo</dt>
+            <dd class="wx-sky">
+              @for (line of skyText(w); track line) {
+                <span>{{ line }}</span>
+              }
+            </dd>
+          }
           @if (snow(w)) {
             <dt>Jezioro</dt>
             <dd>skute lodem · gładka tafla</dd>
@@ -184,6 +193,9 @@ interface ForecastRow {
       .wx-grid small {
         display: block;
         opacity: 0.7;
+      }
+      .wx-sky span {
+        display: block;
       }
       .falling {
         color: #ffb3a7;
@@ -320,6 +332,11 @@ export class WeatherPanelComponent {
 
   warningLabel(warning: string): string {
     return WARNING_LABELS[warning] ?? warning;
+  }
+
+  /** The clouds in the sky (the most telling first), or nothing when the server does not name them. */
+  skyText(w: WeatherState): string[] {
+    return skyLabels(w);
   }
 
   /** Barometer tendency on the game scale (fronts pass in minutes of game time). */
