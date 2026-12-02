@@ -440,7 +440,7 @@
     <span><b>klik</b> na łodzi gracza obok: poproś o wejście na pokład &middot; prośba do ciebie: <b>Enter</b> przyjmij / <b>Esc</b> odrzuć</span>
   </ng-template>
 
-  <section class="content" [class.fullscreen]="fullscreen">
+  <section class="content" [class.fullscreen]="fullscreen" #gameArea tabindex="-1" (pointerdown)="focusGame()">
     <aside class="info-panel">
       <div class="ip-section">
         <h3 class="ip-lake">{{ (lake$ | async)?.name ?? 'Akwen' }}</h3>

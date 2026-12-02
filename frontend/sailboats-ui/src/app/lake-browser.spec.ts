@@ -220,6 +220,57 @@ describe('lake browser', () => {
     fixture.destroy();
   });
 
+  it('steers the launched boat with the keyboard right after the onboarding, without a reload', () => {
+    jest.useFakeTimers();
+    try {
+      const store = TestBed.inject(Store);
+      const fixture = TestBed.createComponent(AppComponent);
+      const app = fixture.componentInstance;
+      fixture.detectChanges();
+      app.started = true; // logged in
+      store.dispatch(
+        SimulationActions.snapshotReceived({
+          snapshot: { serverTime: 1, windDirection: 0, windStrength: 0, boats: [], lobby: true, lakes: [lake('s', 'SMALL', 5)] },
+        }),
+      );
+      fixture.detectChanges();
+      app.joinLake('s');
+      fixture.detectChanges();
+      app.chooseVessel('omega');
+      fixture.detectChanges();
+      // The server launches the boat: ordinary frames with our boat in them.
+      for (let t = 0; t < 3; t++) {
+        store.dispatch(
+          SimulationActions.snapshotReceived({
+            snapshot: {
+              serverTime: 2 + t,
+              windDirection: 90,
+              windStrength: 2,
+              yourBoatId: 'me',
+              boats: [{ boatId: 'me', x: 5, y: 5, heading: 0, speed: 0.5, rudder: 0, sailTrim: 0, anchored: false, vessel: 'omega' }],
+            },
+          }),
+        );
+        fixture.detectChanges();
+        jest.advanceTimersByTime(50);
+      }
+      expect(app.keyboardEnabled).toBe(true);
+      // The game took the keyboard when the picker closed (not left where the pickers had it)...
+      const area = fixture.nativeElement.querySelector('section.content') as HTMLElement;
+      expect(document.activeElement).toBe(area);
+      // ...and takes it back on a press in the game area, which the 3D view cancels for its drag.
+      area.blur();
+      area.querySelector('aside')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(document.activeElement).toBe(area);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'd' }));
+      jest.advanceTimersByTime(400);
+      expect(app.controls.rudder).toBeGreaterThan(0);
+      fixture.destroy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('offers only the ice craft on a frozen lake', () => {
     const store = TestBed.inject(Store);
     const fixture = TestBed.createComponent(AppComponent);

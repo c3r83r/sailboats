@@ -1,6 +1,6 @@
 import { AsyncPipe, CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, HostListener, NgZone, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -1333,6 +1333,32 @@ export class AppComponent implements OnInit, OnDestroy {
    */
   pageFocused = typeof document === 'undefined' || document.hasFocus();
 
+  @ViewChild('gameArea') private gameArea?: ElementRef<HTMLElement>;
+
+  /**
+   * Takes the keyboard for the game: on a press anywhere in the game area, at
+   * the end of the onboarding and when a picker closes. The 3D view cancels
+   * its presses (a drag orbits the camera), so a click on the lake never moved
+   * the focus. In Edge the keys could stay where the login and the pickers
+   * left them, and only a reload brought the helm back.
+   */
+  focusGame(): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && this.isTextInput(active)) {
+      active.blur();
+    }
+    if (!document.hasFocus()) {
+      window.focus?.();
+    }
+    const area = this.gameArea?.nativeElement;
+    if (area && document.activeElement !== area) {
+      area.focus({ preventScroll: true });
+    }
+  }
+
   @HostListener('window:blur')
   onBlur(): void {
     this.pageFocused = false;
@@ -1482,6 +1508,7 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     this.showLakeBrowser = false;
     this.showCreatePanel = false;
+    this.focusGame();
   }
 
   /**
@@ -1585,6 +1612,8 @@ export class AppComponent implements OnInit, OnDestroy {
   onAuthenticated(): void {
     this.authNotice = '';
     this.enterGame(true);
+    // The login form goes with its fields: take the keyboard for the game.
+    setTimeout(() => this.focusGame());
   }
 
   logout(): void {
@@ -1639,6 +1668,7 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
     this.showVesselPicker = false;
+    this.focusGame();
   }
 
   /**
@@ -1664,6 +1694,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.onboarding = null;
       this.pendingLake = null;
       this.showVesselPicker = false;
+      this.focusGame(); // the keys to the helm now, not where the pickers left them
       return;
     }
     // One choice per season: an ice craft is remembered for frozen lakes only.
@@ -1688,6 +1719,7 @@ export class AppComponent implements OnInit, OnDestroy {
       }
     }
     this.showVesselPicker = false;
+    this.focusGame();
   }
 
   /** "Tutaj": another craft, not in a fight, and no wreck (a wreck is towed to port). */
