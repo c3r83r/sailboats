@@ -112,6 +112,63 @@ kitesurfingu” PZŻ (`docs/abc-kite.pdf`).
   Na płaskiej wodzie wychodzi tylko mały podskok. W locie Q pochyla maszt do przodu i opuszcza dziób,
   E podnosi go. Ląduj lekko na rufę; płasko tracisz prędkość, na dziób kończysz katapultą.
 
+## Pory roku: zima
+
+Każdy akwen ma porę roku wybraną przy zakładaniu („Pora roku”: **Lato** albo **Zima**; domyślnie lato).
+Pora roku zostaje z akwenem do końca, widać ją na liście akwenów (❄️ zima), a serwis pogody wie, dla
+jakiej pory liczy pogodę. Nowy gracz bez wyboru trafia na letni akwen; na zimowy wchodzi się z listy.
+Wiosnę i jesień można dołożyć tak samo (`Season` po stronie serwera i klienta).
+
+Zimą jezioro jest zamarznięte:
+
+- **Lód zamiast wody.** Żadnych fal, także w zatokach i lagunach: gładka, lśniąca tafla w kolorze
+  bladego błękitu, ze spękaniami i łachami nawianego śniegu ułożonymi wzdłuż wiatru (w 2D i 3D).
+  Ląd, lasy i dachy są pod śniegiem. Na lodzie nikt nie pływa i nie dryfuje, wrak nie tonie, tylko
+  zostaje na lodzie, a spod płóz zamiast piany i bryzgów sypie się śnieżny pył.
+- **Pogoda.** Mróz, mniej więcej od −10 do +2 °C (najzimniej w pogodne noce), śnieg zamiast deszczu
+  (przelotny śnieg, ciągłe opady, zamieć przy sztormie), praktycznie bez burz. Wiatr jak latem,
+  łącznie ze sztormami.
+- **Tylko sprzęt lodowy.** Kto wpływa latem jachtem, na lodzie dostaje jego lodowy odpowiednik
+  (jacht → bojer dwuosobowy, szkuner → bojer klasyczny, Omega i skuter → DN, deski → deski na
+  łyżwach), a po powrocie na wodę z powrotem swoją jednostkę. Wybór na lodzie i na wodzie jest
+  zapamiętywany osobno. Boty pływają bojerami i nikogo nie ścigają, bo nie mają dział. Start i
+  naprawa jak dawniej: przy porcie, na lodzie (bojer na hamulcu postojowym przy nabrzeżu się naprawia).
+
+### Bojery
+
+Żagiel na trzech płozach: dwie po bokach na płozie poprzecznej i jedna sterowa (w DN i dwuosobowym
+z przodu, w klasycznym z tyłu). Żagiel pracuje w wietrze pozornym: płozy prawie nie hamują, więc
+bojer rozpędza się, aż wiatr pozorny przyjdzie niemal z dziobu.
+
+| Bojer | Na półwietrze (HUD) | Inne |
+| --- | --- | --- |
+| DN (1 os.) | ok. 3,8× wiatru przy 7–8 kn (29 kn), 3× przy 15 kn (44 kn), ok. 2× przy 25 kn | najzwinniejszy, kładzie się najłatwiej (30°) |
+| dwuosobowy | ok. 2,8× przy 15 kn (41 kn) | stabilniejszy (32°), wolniej przyspiesza |
+| klasyczny | ok. 3,2× przy 15 kn (48 kn) | rozpędza się kilkanaście sekund, skręca ciężko |
+
+- Pod wiatr najlepiej ok. 45–50° od wiatru (wtedy idzie z prędkością wiatru i więcej); w linii
+  wiatru i do ok. 25° od niej żagiel łopocze, a ze stania bojer w ogóle nie ruszy.
+- Brak dryfu: płozy trzymają bokiem. Z poluzowanym szotem bojer sunie bardzo daleko (z 40 kn
+  zwalnia do połowy po ok. 5 s), a hamuje tylko ostrząc do wiatru — z wybranym szotem staje
+  w kilka sekund. Hamulec postojowy (K) służy do parkowania, nie do hamowania.
+- Steruje się płozą: potrzebna prędkość, a stojący bojer załoga obraca powoli. Przy dużej
+  prędkości płozy trzymają tylko do pewnego przyspieszenia: zbyt ostry skręt poszerza łuk i
+  ściera prędkość (poślizg).
+- Hiking: gdy boczna siła żagla przeważy ciężar załogi, nawietrzna płoza idzie w górę; przy
+  zbyt dużej sile (np. pełny szot w szkwale lub sztormie) bojer się kładzie i stoi kilka sekund.
+  Auto-szot (T) sam luzuje, gdy płoza się unosi.
+- Sterowanie: A/D płoza, G stawia żagiel (Shift+G zrzuca), W/S szot, X puszcza szot, K hamulec.
+
+### Windsurfing i kite na łyżwach
+
+Pędnik windsurfingowy i latawiec (ten sam lot latawca co latem) na deskach z płozami. Na lodzie
+nie ma startu z wody ani pływania: z położonym pędnikiem stoisz i chodzisz po lodzie. Deski są
+szybsze od wiatru, długo suną siłą rozpędu i nie wchodzą w ślizg (nie ma czego pryskać), kite
+rusza od ok. 10 kn. Skoki z latawcem lądują na twardym lodzie: zbyt szybkie opadanie to twarde
+lądowanie albo upadek, który kosztuje trochę „kadłuba”. Windsurfer nie ma tu fali do wybicia.
+Mieszkańcy miasteczek zimą też wychodzą na lód na deskach z płozami, gdy wieje, a gdy nie wieje,
+siedzą w domu.
+
 ## Mapy i laguny
 
 Ląd jest niski i łagodny: plaże przy brzegu, zalesione pagórki w głębi wysp. Na każdym akwenie jest
