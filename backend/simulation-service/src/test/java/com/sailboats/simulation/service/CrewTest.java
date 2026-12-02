@@ -308,11 +308,14 @@ class CrewTest {
         tick();
         assertThat(cap.getLastFireAt()).isEqualTo(firedAt);
 
-        // One hand aboard: 10% faster (1.8 s instead of 2 s).
-        cap.setLastFireAt(System.currentTimeMillis() - 1850);
+        // One hand aboard: 10% faster (1.8 s instead of 2 s). Compared with the
+        // reload start set here, not with firedAt: on a fast machine the whole
+        // test runs within one millisecond of the wall clock the guns keep.
+        long reloadingSince = System.currentTimeMillis() - 1850;
+        cap.setLastFireAt(reloadingSince);
         world.fire("cap", "starboard", 1.0);
         tick();
-        assertThat(cap.getLastFireAt()).isGreaterThan(firedAt);
+        assertThat(cap.getLastFireAt()).as("fired again").isGreaterThanOrEqualTo(reloadingSince + 1850);
     }
 
     @Test
