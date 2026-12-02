@@ -51,6 +51,39 @@ describe('ChaseCamera', () => {
     expect(missDistance(cam, boat)).toBeLessThan(2);
   });
 
+  it('turns round the boat and tilts with a mouse drag, as with the arrow keys, until C resets it', () => {
+    const boat = new THREE.Vector3(0, 0, 0);
+    const keys = new ChaseCamera();
+    keys.update(DT, 0, 0, 0, 0);
+    keys.orbitDir = 1; // right arrow held for half a second
+    let steps = 0;
+    run(keys, 0.5, 0, 0, 0, 0, () => steps++);
+    keys.orbitDir = 0;
+    run(keys, 3, 0, 0, 0, 0);
+
+    const dragged = new ChaseCamera();
+    dragged.update(DT, 0, 0, 0, 0);
+    dragged.drag(1.8 * DT * steps, 0); // the same turn (1.8 rad/s held), dragged to the right
+    run(dragged, 3, 0, 0, 0, 0);
+    expect(dragged.camera.position.distanceTo(keys.camera.position)).toBeLessThan(0.05);
+    expect(missDistance(dragged, boat)).toBeLessThan(2);
+
+    // Dragged down: higher, looking down at the boat; never below the floor or over the top.
+    const before = dragged.camera.position.y;
+    dragged.drag(0, 0.5);
+    run(dragged, 3, 0, 0, 0, 0);
+    expect(dragged.camera.position.y).toBeGreaterThan(before + 0.5);
+    dragged.drag(0, 50);
+    run(dragged, 3, 0, 0, 0, 0);
+    expect(Math.hypot(dragged.camera.position.x, dragged.camera.position.z)).toBeGreaterThan(0.5); // not straight overhead
+    dragged.drag(NaN, NaN); // a broken event changes nothing
+    expect(Number.isFinite(dragged.camera.position.y)).toBe(true);
+
+    dragged.resetView();
+    run(dragged, 4, 0, 0, 0, 0);
+    expect(dragged.camera.position.x).toBeLessThan(-3); // astern again
+  });
+
   it('eases instead of snapping once it has a first frame', () => {
     const cam = new ChaseCamera();
     cam.update(DT, 0, 0, 0, 0);

@@ -78,6 +78,8 @@ const SINK_DEPTH = 1.1; // world units the hull settles below the surface
 const SINK_PITCH = 0.35; // rad, bow-up as the stern goes first
 const SINK_ROLL = 0.45; // rad of extra list while sinking
 const METRES_PER_UNIT = 5; // server jump heights are in metres; 1 world unit ~ 5 m
+/** Camera turn per pixel of a left-button drag (rad): a drag across ~800 px swings it half way round. */
+const DRAG_RAD_PER_PX = 0.004;
 const PLACE_LABEL_Y = 0.55; // lagoon name above the water
 const JUMP_EASE_RATE = 12; // 1/s — smooths the jump height / pitch between snapshots
 const CANNON_RELOAD_S = 2.0; // matches server FIRE_COOLDOWN_MS
@@ -313,6 +315,48 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.chase?.zoom(e.deltaY);
   };
 
+  // Left-button drag (or a finger) orbits and tilts the chase camera.
+  private drag: { id: number; x: number; y: number } | null = null;
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0 || !this.chase || this.drag) {
+      return;
+    }
+    this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    const canvas = this.renderer?.domElement;
+    if (canvas) {
+      canvas.setPointerCapture?.(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+    }
+    e.preventDefault();
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    const drag = this.drag;
+    if (!drag || e.pointerId !== drag.id) {
+      return;
+    }
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    this.chase?.drag(dx * DRAG_RAD_PER_PX, dy * DRAG_RAD_PER_PX);
+  };
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (!this.drag || e.pointerId !== this.drag.id) {
+      return;
+    }
+    this.drag = null;
+    const canvas = this.renderer?.domElement;
+    if (canvas) {
+      if (canvas.hasPointerCapture?.(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+      canvas.style.cursor = 'grab';
+    }
+  };
+
   // Terrain height under a point (keeps the chase camera out of the hills).
   private readonly groundAt = (x: number, z: number): number | null => this.world?.groundY(x, z) ?? null;
 
@@ -405,6 +449,13 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       window.addEventListener('keyup', this.onKeyUp);
       window.addEventListener('blur', this.onBlur);
       renderer.domElement.addEventListener('wheel', this.onWheel, { passive: false });
+      renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+      renderer.domElement.addEventListener('pointermove', this.onPointerMove);
+      renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+      renderer.domElement.addEventListener('pointercancel', this.onPointerUp);
+      // Drags turn the camera, not the page; the cursor shows it can be grabbed.
+      renderer.domElement.style.touchAction = 'none';
+      renderer.domElement.style.cursor = 'grab';
       this.resize();
       this.clock.start();
       this.frameId = requestAnimationFrame(this.loop);
@@ -421,6 +472,10 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     this.renderer?.domElement.removeEventListener('wheel', this.onWheel);
+    this.renderer?.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer?.domElement.removeEventListener('pointermove', this.onPointerMove);
+    this.renderer?.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer?.domElement.removeEventListener('pointercancel', this.onPointerUp);
     this.resizeObserver?.disconnect();
 
     for (const visual of this.boatVisuals.values()) {

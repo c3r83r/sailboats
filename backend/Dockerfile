@@ -7,13 +7,39 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 ARG SERVICE
 WORKDIR /workspace
 
+# The local Maven repository lives in an image layer, not in a BuildKit cache
+# mount: CI runners do not keep cache mounts, so every build used to download
+# all of its dependencies from Maven Central, three images at once, and now
+# and then got "429 Too Many Requests". First the POMs alone (every module's:
+# the parent lists them all) and a build of an empty class per module (so the
+# compiler runs and fetches its annotation processors, Lombok) that downloads
+# the dependencies and plugins; that layer comes back from the build cache
+# until a POM changes. Only the second step runs again for a change in the code.
+ENV MAVEN_REPO=/opt/m2
+# A cold cache (a POM changed) still downloads: retry a rate limit patiently.
+ENV MAVEN_RETRY="-Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=10000"
+COPY pom.xml ./
+COPY common-lib/pom.xml common-lib/
+COPY simulation-service/pom.xml simulation-service/
+COPY auth-service/pom.xml auth-service/
+COPY weather-service/pom.xml weather-service/
+COPY fleet-service/pom.xml fleet-service/
+COPY telemetry-service/pom.xml telemetry-service/
+RUN test -n "$SERVICE" || { echo "Set --build-arg SERVICE=<module>"; exit 1; }; \
+    for pom in */pom.xml; do \
+        m="${pom%/pom.xml}"; \
+        mkdir -p "$m/src/main/java" "$m/src/test/java"; \
+        echo 'class DepsWarmup {}' > "$m/src/main/java/DepsWarmup.java"; \
+        echo 'class DepsWarmupTest {}' > "$m/src/test/java/DepsWarmupTest.java"; \
+    done; \
+    mvn -B -q $MAVEN_RETRY -Dmaven.repo.local=$MAVEN_REPO -pl "$SERVICE" -am \
+        -DskipTests -Dspring-boot.repackage.skip=true package \
+    && rm -rf */src */target
+
 # Copy the whole reactor (.dockerignore keeps target/ out), so a new module can
-# never be forgotten here. The local Maven repository lives in a BuildKit cache
-# mount: dependencies are downloaded once and reused by every image and rebuild.
+# never be forgotten here, and build it against the repository above.
 COPY . .
-RUN --mount=type=cache,target=/root/.m2 \
-    test -n "$SERVICE" || { echo "Set --build-arg SERVICE=<module>"; exit 1; }; \
-    mvn -B -q -DskipTests -pl "$SERVICE" -am package
+RUN mvn -B -q $MAVEN_RETRY -Dmaven.repo.local=$MAVEN_REPO -pl "$SERVICE" -am -DskipTests package
 
 # ---- Stage 2: slim runtime image with only the selected service jar ----
 FROM eclipse-temurin:21-jre AS runtime
