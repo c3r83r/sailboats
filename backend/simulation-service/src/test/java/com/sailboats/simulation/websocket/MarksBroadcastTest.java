@@ -75,6 +75,9 @@ class MarksBroadcastTest {
         ola = new Client("s2", "2", "Ola");
         handler.afterConnectionEstablished(ala.session);
         handler.afterConnectionEstablished(ola.session);
+        // Out of the lobby onto the shared small lake (the browser and the picker would do it).
+        engine.assignBoat(ala.boatId(), "Ala");
+        engine.assignBoat(ola.boatId(), "Ola");
         assertThat(engine.lakeOf(ala.boatId())).isEqualTo(engine.lakeOf(ola.boatId()));
     }
 

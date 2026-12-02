@@ -58,6 +58,8 @@ final class ClientConnection {
 
     /** Lake whose (static) islands this client already received; tick thread only. */
     String islandsSentFor;
+    /** In the lobby (no boat yet): the lake list went out at least once since it got there. */
+    boolean lobbySent;
 
     /**
      * Lake and versions of the player marks this client already received

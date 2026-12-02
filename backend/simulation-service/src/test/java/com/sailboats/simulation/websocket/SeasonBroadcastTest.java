@@ -42,9 +42,25 @@ class SeasonBroadcastTest {
         doAnswer(inv -> frames.add(((TextMessage) inv.getArgument(0)).getPayload())).when(session).sendMessage(any());
         handler.afterConnectionEstablished(session);
 
+        // In the lobby first: no boat, the lake list to choose from.
+        ticks.step();
+        JsonNode lobby = mapper.readTree(frames.get(frames.size() - 1));
+        assertThat(lobby.path("lobby").asBoolean()).isTrue();
+        assertThat(lobby.has("lakes")).isTrue();
+        assertThat(lobby.path("boats").size()).isZero();
+        assertThat(engine.isAssigned("user-1")).as("no boat launched before a lake and a craft are chosen").isFalse();
+
+        // A craft first (only remembered), then a lake: the boat is launched there with it.
+        handler.handleMessage(session, new TextMessage("{\"type\":\"chooseVessel\",\"vessel\":\"schooner\"}"));
+        handler.handleMessage(session, new TextMessage(
+            "{\"type\":\"createLake\",\"size\":\"SMALL\",\"bots\":false,\"name\":\"Letni\"}"));
         ticks.step();
         JsonNode summer = mapper.readTree(frames.get(frames.size() - 1));
+        assertThat(summer.has("lobby")).isFalse();
         assertThat(summer.has("season")).as("summer: nothing extra").isFalse();
+        assertThat(summer.path("boats").get(0).path("vessel").asText()).isEqualTo("schooner");
+        // Back to the yacht for the rest (its ice counterpart is the two-seat iceboat).
+        handler.handleMessage(session, new TextMessage("{\"type\":\"chooseVessel\",\"vessel\":\"sloop\"}"));
 
         handler.handleMessage(session, new TextMessage(
             "{\"type\":\"createLake\",\"size\":\"SMALL\",\"bots\":false,\"name\":\"Mroźny\",\"season\":\"winter\"}"));
