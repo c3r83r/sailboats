@@ -1,12 +1,24 @@
 import { BoatState } from '../../../store/simulation/simulation.models';
 import { VESSELS } from '../vessels/vessel-catalog';
-import { foilDeckInfo, foilHint, foilTooHigh, splashdownText } from './foil-helm';
+import { FOIL_LUFF_DEG, foilDeckInfo, foilHint, foilTooHigh, splashdownText } from './foil-helm';
+import { betaOf, computeDrive, freshControls } from './helm-model';
 
 function boat(over: Partial<BoatState>): BoatState {
   return { boatId: 'b', x: 0, y: 0, heading: 0, speed: 0, rudder: 0, sailTrim: 0, anchored: false, ...over } as BoatState;
 }
 
 describe('foil helm', () => {
+  it("lets a foiling boat's hard-sheeted sails draw in its own wind, from far forward", () => {
+    const sheetedIn = { ...freshControls(), main: { deploy: 1, sheet: 1, side: 0 }, jib: { deploy: 1, sheet: 1, side: 0 } };
+    const apparent = 205; // blowing toward 205 deg: from 25 deg off the bow, as at speed on a reach
+    expect(betaOf(0, apparent)).toBeCloseTo(25, 5);
+    const cat = VESSELS.foilcat;
+    // Judged by the boat's no-go angle the sails would flog (and the deck blink between flying and not)...
+    expect(computeDrive(sheetedIn, 0, apparent, true, cat.noGoDeg).sailTrim).toBe(0);
+    // ...up on the foil they draw.
+    expect(computeDrive(sheetedIn, 0, apparent, true, Math.min(cat.noGoDeg, FOIL_LUFF_DEG)).sailTrim).toBeGreaterThan(0.5);
+  });
+
   it('reads the foil off the snapshot: up or not, the height, the lift share, the speeds in HUD knots', () => {
     expect(foilDeckInfo(VESSELS.windsurf, boat({}))).toBeNull();
     const down = foilDeckInfo(VESSELS.windfoil, boat({ speed: 0.55 }))!;

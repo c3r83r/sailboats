@@ -1,6 +1,6 @@
 import { HelmControlState } from '../../../store/simulation/simulation.models';
 import { freshControls } from './helm-model';
-import { SurfKeys, stepSurf, surfHint, surfHud } from './surf-helm';
+import { SurfKeys, lineUpHint, stepSurf, surfHint, surfHud } from './surf-helm';
 
 const NONE: SurfKeys = { left: false, right: false, paddle: false, stop: false, pump: false };
 
@@ -63,5 +63,30 @@ describe('surf HUD', () => {
     const hud = surfHud('riding', 1.5, 0.4, 0, 0.5, undefined, true);
     expect(hud.flying).toBe(true);
     expect(hud.stateText).toBe('LECISZ NA FOILU');
+  });
+
+  it('tells the paddler to go with the wave, never into it', () => {
+    const slow = surfHud('paddle', 1.2, 0.4, 0.3, 0, 'slow', false).noteText;
+    expect(slow).toContain('z falą');
+    expect(slow).not.toContain('w stronę fali');
+    const idle = surfHud('paddle', 1.2, 1.3, 0, 0, undefined, false, 0);
+    expect(surfHint(idle, false)).toContain('tyłem do nadchodzącej fali');
+    expect(surfHint(idle, false)).not.toContain('twarzą do fali');
+  });
+
+  it('turns the board until the swell comes from behind', () => {
+    expect(lineUpHint(null)).toBe('');
+    expect(lineUpHint(20)).toBe('');
+    expect(lineUpHint(90)).toContain('w prawo (D)');
+    expect(lineUpHint(-90)).toContain('w lewo (A)');
+    expect(lineUpHint(170)).toContain('zawróć');
+    // On the deck: the turning advice comes first, both paddling and on a face.
+    const across = surfHud('paddle', 1.2, 0.4, 0.2, 0, undefined, false, -80);
+    expect(across.waveRel).toBe(-80);
+    expect(surfHint(across, false)).toContain('w lewo (A)');
+    // Lined up with the speed: stand up.
+    expect(surfHint(surfHud('paddle', 1.2, 0.4, 1, 0, undefined, false, 5), false)).toContain('Spacja');
+    // No swell: no arrow.
+    expect(surfHud('paddle', 0, undefined, 0, 0, undefined, false).waveRel).toBeNull();
   });
 });

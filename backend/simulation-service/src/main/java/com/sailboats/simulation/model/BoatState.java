@@ -174,6 +174,8 @@ public class BoatState {
     private long pumpAt;
     private double pumpEfficiency;
     private long surfLockUntil;
+    // Where the swell travels relative to the board's nose (deg, + = right; NaN = no swell).
+    private double surfDir = Double.NaN;
     // Foiling craft (service/Foils): up on the foil, the hull's / board's height
     // above the water (m), the speed the flight control (rider, wand) is trimmed
     // for (units/s), still climbing out after the take-off, how far a hard turn

@@ -121,6 +121,21 @@ class FoilTest {
     // ---- take-off and landing ------------------------------------------------------
 
     @Test
+    void aSailThatFlogsForAMomentDoesNotDropAFlyingCat() {
+        LakeWorld world = lake();
+        BoatState cat = flying(world, VesselClass.FOILCAT, 6.0, 600);
+        long now = T0 + 600 * 50L;
+        // At speed the apparent wind swings far forward: one tick the sails flog (no
+        // drive), the next they draw again. Only the lost speed may bring her down.
+        for (int t = 0; t < 40; t++) {
+            boolean flog = t % 2 == 0;
+            now = sail(world, cat, now, 1, 6.0, 0.2, true,
+                i -> new ControlInput(ID, 0, flog ? 0.0 : 1.0, flog ? 0.0 : 0.54, false));
+            assertThat(cat.isFoiling()).as("tick %s at %s u/s", t, cat.getSpeed()).isTrue();
+        }
+    }
+
+    @Test
     void theWindfoilTakesOffAboveItsTakeOffSpeedAndLandsOnlyWellBelowIt() {
         Foils.Spec spec = Foils.spec(VesselClass.WINDFOIL);
         assertThat(spec.touchdown()).isLessThan(spec.takeoff());

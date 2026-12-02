@@ -1,5 +1,6 @@
 // Surf helm: a surfboard or a foil board.
-//  - W paddles (prone: up to about 5 kn), S stops paddling,
+//  - W paddles (prone: up to about 5 kn) - with the wave: the board points where
+//    the swell travels and the wave comes up from behind; S stops paddling,
 //  - A/D turn: paddling they swing the board, on a wave they carve (bottom turn, cutback),
 //  - Space pops up (when the wave lifts the tail: not too early, not too late),
 //  - Shift pumps the foil (rhythmic, about every 0.8 s) to keep it flying between waves.
@@ -63,15 +64,19 @@ export interface SurfHud {
   ready: number;
   foilHeight: number;
   flying: boolean;
+  /** Where the swell travels relative to the board's nose (deg, + = right; 0 = from behind, as it should), or null. */
+  waveRel: number | null;
 }
 
 export const MIN_CATCH_WAVE_M = 0.4;
+/** The board points this close to where the swell travels: lined up to catch it. */
+export const WAVE_LINED_UP_DEG = 35;
 
 const NOTES: Record<string, string> = {
   small: 'Za mała fala — poniżej 0,4 m nie złapiesz',
   early: 'Za wcześnie — fala przeszła pod deską',
   late: 'Za późno — fala uciekła',
-  slow: 'Za wolno — rozpędź się wiosłując (W) w stronę fali',
+  slow: 'Za wolno — wiosłuj (W) z falą: dziób tam, dokąd idzie fala, ona nadchodzi od tyłu',
   wipeout: 'Wywrotka!',
   up: 'Na fali!',
   lost: 'Zwolniłeś — fala odeszła',
@@ -88,6 +93,7 @@ export function surfHud(
   foilHeight: number | undefined,
   note: string | undefined,
   foil: boolean,
+  waveDir?: number,
 ): SurfHud {
   const h = Number.isFinite(waveHeight) ? (waveHeight as number) : 0;
   const pos = Number.isFinite(wavePos) ? (wavePos as number) : null;
@@ -117,18 +123,33 @@ export function surfHud(
     ready: rdy,
     foilHeight: fh,
     flying: foil && fh > 0.25,
+    waveRel: Number.isFinite(waveDir) ? (waveDir as number) : null,
   };
+}
+
+/** How to turn the board so the swell comes from behind ('' when it already does, or no swell). */
+export function lineUpHint(waveRel: number | null): string {
+  if (waveRel === null || Math.abs(waveRel) <= WAVE_LINED_UP_DEG) {
+    return '';
+  }
+  if (Math.abs(waveRel) >= 135) {
+    return 'Płyniesz pod falę — zawróć (A/D): fala ma nadchodzić od tyłu, dziób tam, dokąd ona idzie.';
+  }
+  return waveRel > 0
+    ? 'Fala idzie w prawo — skręć w prawo (D), aż będzie nadchodzić od tyłu.'
+    : 'Fala idzie w lewo — skręć w lewo (A), aż będzie nadchodzić od tyłu.';
 }
 
 /** The line of advice under the deck. */
 export function surfHint(hud: SurfHud, foil: boolean): string {
+  const lineUp = hud.state === 'paddle' || hud.state === 'catching' ? lineUpHint(hud.waveRel) : '';
   switch (hud.state) {
     case 'tiny':
       return 'Fala jest za mała, żeby ją złapać (poniżej 0,4 m). Poszukaj rafy z falą albo poczekaj na wiatr.';
     case 'catching':
       return hud.ready >= 1
         ? 'Masz prędkość i stok fali — teraz Spacja, żeby wstać!'
-        : 'Wiosłuj (W) w stronę, w którą idzie fala, żeby dorównać jej prędkości.';
+        : lineUp || 'Wiosłuj mocno (W) z falą, żeby dorównać jej prędkości, i wstań Spacją, gdy pasek się zazieleni.';
     case 'riding':
       return foil
         ? 'A/D skręt po stoku, Shift co ok. 0,8 s pompuje i trzyma foil w powietrzu. Prosto w dół zjedziesz z fali.'
@@ -136,6 +157,9 @@ export function surfHint(hud: SurfHud, foil: boolean): string {
     case 'wipeout':
       return 'Wywrotka — za chwilę znów wiosłujesz.';
     default:
-      return 'Wiosłuj (W) twarzą do fali; gdy poniesie ci tył deski, wstań Spacją. Największe fale łamią się na rafach.';
+      return (
+        lineUp ||
+        'Ustaw się tyłem do nadchodzącej fali i wiosłuj (W) z nią; gdy uniesie ci tył deski, wstań Spacją. Największe fale łamią się na rafach.'
+      );
   }
 }

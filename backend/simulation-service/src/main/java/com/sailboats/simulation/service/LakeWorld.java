@@ -1045,7 +1045,10 @@ public class LakeWorld {
             // Foils (service/Foils): take-off, ride height, landing, splash-downs.
             String splash = null;
             if (vessel.foil()) {
-                boolean sailing = (boat.getSailTrim() > FOIL_MIN_TRIM || motorShare > 0) && nextSpeed > 0;
+                // Taking off needs the sails drawing. Once up, a sail that luffs for a
+                // moment (the apparent wind far forward at speed) does not drop the
+                // foil: the speed it loses does, below the touchdown speed.
+                boolean sailing = (boat.isFoiling() || boat.getSailTrim() > FOIL_MIN_TRIM || motorShare > 0) && nextSpeed > 0;
                 splash = Foils.fly(boat, Math.max(0, nextSpeed), turn, 0, sailing,
                     !terrain.inShoal(boat.getX(), boat.getY()), DELTA_SECONDS, now);
                 nextSpeed *= Foils.kept(vessel, splash);
@@ -2234,6 +2237,7 @@ public class LakeWorld {
                         && now - boat.getSplashdownAt() < Foils.SPLASH_SHOW_MS ? boat.getSplashdown() : null)
                     .pumping(v.pumps() && now - boat.getPumpAt() < Foils.PUMP_SHOW_MS ? Boolean.TRUE : null)
                     .wingSize(v.wing() && boat.getWingSize() > 0 ? round1(boat.getWingSize()) : null)
+                    .surfDir(surfer && !Double.isNaN(boat.getSurfDir()) ? (double) Math.round(boat.getSurfDir()) : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()

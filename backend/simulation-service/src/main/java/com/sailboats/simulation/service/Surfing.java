@@ -16,16 +16,17 @@ import com.sailboats.simulation.model.VesselClass;
  *   stays on the face longer.</li>
  *   <li><b>Pop-up</b> (Space): needs the face ({@link #WINDOW_EARLY} >= t >=
  *   {@link #WINDOW_LATE}) and enough speed along the wave
- *   ({@code need} x celerity, less on a steep face), else the wave passes under:
- *   too early (still low on the face), too late (at the lip), too slow. A late
- *   pop-up on a steep face (a big or breaking wave) is a wipeout. A swell under
- *   {@link #MIN_WAVE_M} cannot be caught at all.</li>
+ *   ({@code need} x celerity, less on a steep face, never more than
+ *   {@link #NEED_MAX}), else the wave passes under: too early (still low on the
+ *   face), too late (at the lip), too slow. A late pop-up on a steep, breaking
+ *   face is a wipeout. A swell under {@link #MIN_WAVE_M} cannot be caught at all.</li>
  *   <li><b>Riding</b> (standing): the board is pulled down the face by gravity
  *   (exaggerated by {@link #SLOPE_GAIN}, as the drawn faces are gentle) and the
  *   water's own orbital motion, with water drag; A / D carve (bottom turn, cut-
  *   back), straight down the face outruns the wave and ends the ride. Over the
- *   back loses the wave; a too-steep drop (nose-dive) is a wipeout; then the
- *   surfer is in the water for {@link #WIPEOUT_MS} before paddling again.</li>
+ *   back loses the wave; past the drop-in ({@link #DROP_GRACE_MS}) pointing
+ *   straight down a too-steep face (nose-dive) is a wipeout; then the surfer is
+ *   in the water for {@link #WIPEOUT_MS} before paddling again.</li>
  *   <li><b>Foil</b>: above {@link #FOIL_LIFT} units/s the foil lifts the board
  *   0.5 m clear of the water with very little drag; below {@link #FOIL_STALL} it
  *   sinks and touches down. Pumping (the lift key, rhythmic, about every
@@ -51,11 +52,21 @@ final class Surfing {
     static final double NEED_SHARE = 0.40;
     static final double NEED_SLOPE_GAIN = 3.0;
     static final double NEED_MIN_SHARE = 0.18;
-    /** Face slope (x breaking) above which a late pop-up is a wipeout. */
+    /**
+     * ...but never more than this (units/s, a strong paddle): a long, fast swell
+     * is caught with its face's push, not by outpaddling it.
+     */
+    static final double NEED_MAX = 0.8;
+    /** Face slope (x breaking) above which a late pop-up is a wipeout, on a face that is breaking at least this much. */
     static final double LATE_WIPEOUT_SLOPE = 0.04;
-    /** Downhill slope along the heading (x breaking) that is a nose-dive / too-steep drop. */
+    static final double LATE_WIPEOUT_BREAK = 0.3;
+    /** Downhill slope of the face itself along the heading that is a nose-dive / too-steep drop. */
     static final double NOSEDIVE_SLOPE = 0.10;
     static final double FOIL_NOSEDIVE_SLOPE = 0.13;
+    /** The drop-in after the pop-up: straight down the face is how every ride starts, no nose-dive yet. */
+    static final long DROP_GRACE_MS = 1200;
+    /** A failed pop-up breaks the stroke: the speed kept. */
+    static final double FAILED_POP_KEEP = 0.8;
     /** The drawn faces are gentle (about 2 deg), so gravity along them is exaggerated. */
     static final double SLOPE_GAIN = 20;
     static final double BREAK_GAIN = 1.5;
@@ -125,14 +136,17 @@ final class Surfing {
         double slopePeak = haveSwell ? swell[4] * (1 + BREAK_GAIN * swell[6]) : 0;
         double heightM = haveSwell ? swell[5] : 0;
         double along = 0; // the board's speed along the wave's travel
+        boat.setSurfDir(Double.NaN);
         if (haveSwell) {
             double phi = swell[3] - 2 * Math.PI * Math.floor(swell[3] / (2 * Math.PI));
             t = (phi - Math.PI / 2) / Math.PI;
             double h = Math.toRadians(boat.getHeading());
             along = speed * (Math.cos(h) * swell[0] + Math.sin(h) * swell[1]);
+            double travel = Math.toDegrees(Math.atan2(swell[1], swell[0]));
+            boat.setSurfDir(((travel - boat.getHeading()) % 360 + 540) % 360 - 180);
         }
         double faceSlope = Double.isNaN(t) || t < 0 || t > 1 ? 0 : slopePeak * Math.sin(Math.PI * t);
-        double need = c * Math.max(NEED_MIN_SHARE, NEED_SHARE - NEED_SLOPE_GAIN * faceSlope);
+        double need = Math.min(NEED_MAX, c * Math.max(NEED_MIN_SHARE, NEED_SHARE - NEED_SLOPE_GAIN * faceSlope));
         boolean inWindow = !Double.isNaN(t) && t >= WINDOW_LATE && t <= WINDOW_EARLY;
         boat.setSurfWave(t);
         boat.setSurfHeightM(heightM);
@@ -148,7 +162,7 @@ final class Surfing {
             if (boat.getJumpLatch() > 0) {
                 boat.setJumpLatch(0);
                 if (now >= boat.getSurfLockUntil()) {
-                    popUp(boat, now, haveSwell, heightM, t, along, need, c, faceSlope, slopePeak);
+                    popUp(boat, now, haveSwell, heightM, t, along, need, c, slopePeak, haveSwell ? swell[6] : 0);
                 }
             }
         }
@@ -161,7 +175,7 @@ final class Surfing {
     }
 
     private void popUp(BoatState boat, long now, boolean haveSwell, double heightM, double t, double along,
-                       double need, double c, double faceSlope, double slopePeak) {
+                       double need, double c, double slopePeak, double breaking) {
         if (!haveSwell || heightM < MIN_WAVE_M) {
             note(boat, "small", now);
             boat.setSurfLockUntil(now + RETRY_LOCK_MS);
@@ -170,8 +184,8 @@ final class Surfing {
         if (t > WINDOW_EARLY) {
             note(boat, "early", now);
         } else if (t < WINDOW_LATE) {
-            // At the lip. On a steep (big or breaking) face it drops the surfer.
-            if (t > OVER_THE_BACK && slopePeak >= LATE_WIPEOUT_SLOPE) {
+            // At the lip. On a steep face that is breaking it throws the surfer.
+            if (t > OVER_THE_BACK && slopePeak >= LATE_WIPEOUT_SLOPE && breaking >= LATE_WIPEOUT_BREAK) {
                 wipeoutNow(boat, now, "wipeout");
                 return;
             }
@@ -188,7 +202,7 @@ final class Surfing {
             return;
         }
         boat.setSurfLockUntil(now + RETRY_LOCK_MS);
-        boat.setSpeed(boat.getSpeed() * 0.6); // the stroke is broken
+        boat.setSpeed(boat.getSpeed() * FAILED_POP_KEEP); // the stroke is broken
     }
 
     private void paddle(BoatState boat, SeaState sea, SeaState.Depths depths, long now, double dt,
@@ -222,7 +236,8 @@ final class Surfing {
         double breaking = haveSwell ? swell[6] : 0;
         sea.gradient(boat.getX(), boat.getY(), now, depths, grad);
         double gain = 1 + BREAK_GAIN * breaking;
-        double slopeAlong = (grad[0] * Math.cos(hr) + grad[1] * Math.sin(hr)) * gain; // + = uphill
+        double faceAlong = grad[0] * Math.cos(hr) + grad[1] * Math.sin(hr); // + = uphill
+        double slopeAlong = faceAlong * gain; // the broken wave's whitewater pushes harder
         double lift = boat.getFoilLift();
         boolean flying = foil && lift > 0.5;
         speed += -SeaState.GRAVITY * SLOPE_GAIN * slopeAlong * dt;
@@ -254,8 +269,10 @@ final class Surfing {
         double heelTarget = 32 * rudder * Math.min(1, speed / 2.0);
         boat.setHeel(boat.getHeel() + (heelTarget - boat.getHeel()) * 0.2);
 
-        double down = -slopeAlong;
-        if (speed >= 1.0 && down >= (flying ? FOIL_NOSEDIVE_SLOPE : NOSEDIVE_SLOPE)) {
+        // The nose digs in on the face itself (not the whitewater's push), once past the drop-in.
+        double down = -faceAlong;
+        boolean dropping = now - boat.getSurfSince() < DROP_GRACE_MS;
+        if (!dropping && speed >= 1.0 && down >= (flying ? FOIL_NOSEDIVE_SLOPE : NOSEDIVE_SLOPE)) {
             wipeoutNow(boat, now, "wipeout");
             return;
         }
