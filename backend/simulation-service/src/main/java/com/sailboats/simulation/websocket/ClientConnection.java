@@ -46,6 +46,8 @@ final class ClientConnection {
     static final double MARK_OP_BURST = 5;
     static final double MARK_OPS_PER_SECOND = 2;
     final TokenBucket markOps = new TokenBucket(MARK_OP_BURST, MARK_OPS_PER_SECOND);
+    // Boarding requests / answers / getting off: a few clicks, then one a second.
+    final TokenBucket crewOps = new TokenBucket(4, 1);
 
     private final long stallTimeoutMs;
     private final AtomicBoolean sending = new AtomicBoolean(false);

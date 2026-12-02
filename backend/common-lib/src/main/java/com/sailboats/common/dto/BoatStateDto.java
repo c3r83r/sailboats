@@ -1,6 +1,7 @@
 package com.sailboats.common.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
 import lombok.Builder;
 
 /**
@@ -73,6 +74,11 @@ public record BoatStateDto(
     Double throttle,
     // True only while going astern (outboard, jet ski): the hull moves stern first,
     // the speed above stays positive (else omitted).
-    Boolean reversing
+    Boolean reversing,
+    // Players aboard as crew (besides the captain), in boarding order; omitted when none.
+    List<CrewMemberDto> crew,
+    // Milliseconds until the guns can fire again: one reload for the boat, shared by
+    // everyone aboard (omitted when ready or unarmed).
+    Long reloadMs
 ) {
 }

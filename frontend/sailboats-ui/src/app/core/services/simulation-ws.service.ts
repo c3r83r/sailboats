@@ -181,6 +181,33 @@ export class SimulationWsService {
     this.send({ type: 'clearMarks', shared });
   }
 
+  // ---- Crew: `id` is the other player ------------------------------------------
+
+  /** Ask to come aboard the boat `id`. */
+  sendBoardRequest(id: string): void {
+    this.send({ type: 'boardRequest', id });
+  }
+
+  /** Withdraw our request. */
+  sendBoardCancel(): void {
+    this.send({ type: 'boardCancel' });
+  }
+
+  /** Captain: let the player `id` aboard, or not. */
+  sendBoardAnswer(id: string, accept: boolean): void {
+    this.send({ type: 'boardAnswer', id, accept });
+  }
+
+  /** Crew: get off (our own boat goes back alongside). */
+  sendDisembark(): void {
+    this.send({ type: 'disembark' });
+  }
+
+  /** Captain: put the crew member `id` off. */
+  sendPutOff(id: string): void {
+    this.send({ type: 'putOff', id });
+  }
+
   private send(payload: object): void {
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(payload));

@@ -36,6 +36,7 @@ import { BoatInterpolator } from '../../render/boat-interpolator';
 import { TerrainField, terrainWindFactor } from '../../render/terrain-field';
 import { TownLayout, buildTownLayouts } from '../../render/town-layout';
 import { TerrainRaster } from '../../render/world2d/terrain-raster';
+import { drawCrew2D } from '../../render/world2d/crew-2d';
 import { Locals2D } from '../../render/world2d/locals-2d';
 import { Weather2D } from '../../render/world2d/weather-2d';
 import { drawIceSheet, makeIcePattern } from '../../render/world2d/ice-2d';
@@ -255,6 +256,9 @@ const FALLBACK_LAND = '#86a860';
     canvas.dragging {
       cursor: grabbing;
     }
+    canvas.over-boat:not(.dragging) {
+      cursor: pointer;
+    }
     `,
   ],
 })
@@ -300,6 +304,12 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() readonly placeMark = new EventEmitter<MarkPlacement>();
   /** A right click on one of the player's own marks: its id. */
   @Output() readonly removeMark = new EventEmitter<string>();
+  /** The boat the view follows when not our own: the one we ride as crew. */
+  @Input() focusBoatId: string | null = null;
+  /** The boat under the pointer changed (null = none); a click on one (instead of dropping a mark). */
+  @Output() readonly boatHover = new EventEmitter<string | null>();
+  @Output() readonly boatClick = new EventEmitter<string>();
+  private hoverId: string | null = null;
   @ViewChild('canvas') canvasRef?: ElementRef<HTMLCanvasElement>;
 
   private readonly zone = inject(NgZone);
@@ -546,6 +556,7 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.dragging) {
+      this.setHover(this.boatUnder(event.clientX, event.clientY));
       return;
     }
     const wasDrag = this.gesture.dragging;
@@ -567,10 +578,52 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly onPointerUp = (event: PointerEvent): void => {
     const click = this.gesture.up(event.shiftKey);
     this.setDragging(false);
+    if (event.type === 'pointerleave') {
+      this.setHover(null);
+    }
     if (click && event.type === 'pointerup') {
+      // A click on another player's boat asks to board it; elsewhere it drops a mark.
+      const boat = click.button === 0 ? this.boatUnder(event.clientX, event.clientY) : null;
+      if (boat) {
+        this.zone.run(() => this.boatClick.emit(boat));
+        return;
+      }
       this.onMapClick(event.clientX, event.clientY, click.button, click.shift);
     }
   };
+
+  // The boat under the pointer (its hull, at least a fingertip wide), not ours or the one we ride.
+  private boatUnder(clientX: number, clientY: number): string | null {
+    const canvas = this.canvasRef?.nativeElement;
+    if (!canvas || this.cssWidth === 0 || !(this.worldWidth > 0)) {
+      return null;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const view = this.viewNow();
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const boat of this.boats) {
+      if (boat.boatId === this.playerBoatId || boat.boatId === this.focusBoatId) {
+        continue;
+      }
+      const pose = this.interp.get(boat.boatId);
+      const d = Math.hypot(view.ox + (pose ? pose.x : boat.x) * view.ppu - (clientX - rect.left),
+        view.oy + (pose ? pose.y : boat.y) * view.ppu - (clientY - rect.top));
+      if (d <= Math.max(10, (vesselOf(boat.vessel).length / 2) * view.ppu) && d < bestD) {
+        best = boat.boatId;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private setHover(id: string | null): void {
+    if (id !== this.hoverId) {
+      this.hoverId = id;
+      this.canvasRef?.nativeElement.classList.toggle('over-boat', id !== null);
+      this.zone.run(() => this.boatHover.emit(id));
+    }
+  }
 
   // Double-click: snap back to following the player at the default zoom (its
   // clicks drop no marks).
@@ -733,7 +786,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
 
   /** Smoothed player position (or the lake centre before the boat appears). */
   private playerFocus(): Point {
-    const pose = this.playerBoatId ? this.interp.get(this.playerBoatId) : undefined;
+    const id = this.focusBoatId ?? this.playerBoatId; // as crew: the boat we ride
+    const pose = id ? this.interp.get(id) : undefined;
     return pose ? { x: pose.x, y: pose.y } : { x: this.worldWidth / 2, y: this.worldHeight / 2 };
   }
 
@@ -1156,6 +1210,9 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       engineOn: boat.engineOn === true,
       throttle: finiteOr(boat.throttle, 0),
     });
+    if (boat.crew?.length && !sunk) {
+      drawCrew2D(ctx, x, y, headingDeg, ppu, vessel, boat.crew.length);
+    }
   }
 
   // Navigation lights of the keelboats at night (red / green / white, anchor

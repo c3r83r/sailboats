@@ -49,6 +49,14 @@ describe('simulationReducer: player marks', () => {
     expect(state.myMarks.map((m) => m.id)).toEqual(['m4']);
   });
 
+  it('keeps the boarding view while frames carry it and drops it when they stop', () => {
+    const crew = { requests: [{ id: 'user-2', name: 'Ala', expiresInMs: 20_000 }], notice: { seq: 3, code: 'joined', name: 'Ola' } };
+    let state = received(initial(), snapshot({ crew }));
+    expect(state.crew).toEqual(crew);
+    state = received(state, snapshot({ serverTime: 2 }));
+    expect(state.crew).toBeNull();
+  });
+
   it('copes with a marks fragment missing one of its lists', () => {
     const state = received(
       received(initial(), snapshot({ marks: { shared: [mark('m1', true, 1)], mine: [mark('m2', false, 1)] } })),
