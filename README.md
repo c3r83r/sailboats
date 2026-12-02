@@ -248,6 +248,20 @@ i laguny mają głębokość jak wyżej), a dalej otwarta woda szybko robi się 
 dużym akwenie, do ok. 27 m na otwartym morzu mega i giga. Huraganowa fala ma tam 9–16 m, a na
 płyciznach przy brzegu się załamuje. W lagunie zostaje z niej drobna
 zmarszczka. Na krawędzi akwenu jednostka ślizga się wzdłuż granicy, zamiast się na niej zatrzymywać.
+
+**Fale to fizyka, nie tylko obraz.** Serwer liczy morze akwenu (`SeaState`), a klient w 3D rysuje
+dokładnie tę samą powierzchnię w tej samej chwili zegara serwera, więc łódź płynie po tych falach, które
+ją niosą. Morze to układy fal: długa martwa fala z wiatrem, krótsza fala krzyżująca i drobna zmarszczka.
+Każdy układ ma stały kierunek i długość fali. Gdy wiatr skręci albo zmieni się okres, nowy układ narasta,
+a stary w ciągu ok. 45 s wygasa. Nic się nie przeskakuje ani nie obraca w miejscu. Fala działa na kadłub
+tak jak w liniowej teorii fal:
+- woda pod powierzchnią krąży (na grzbiecie płynie z falą, w dolinie pod falę) i przenosi łódź po dnie;
+- prędkość łodzi względem wody rośnie, gdy zjeżdża po przedniej ścianie fali, i spada na tylnej ścianie
+  fali przed nią. Łódź płynąca mniej więcej z prędkością fali łapie ją i jest niesiona (zalążek surfingu).
+
+Działa to na łodzie żaglowe, deski, skuter i motorówkę. Liczy się różnica między dziobem a rufą, więc długi
+trimaran przejeżdża po krótkiej fali, a deskę ona szarpie. Skoki windsurfera wychodzą z prawdziwych ścian
+tych samych fal. Na kotwicy i na lodzie fal nie ma.
 Szlaki mają oznakowanie śródlądowe: jeden kierunek na szlak (z południa na północ albo ze wschodu na zachód), czerwone walce po prawej, zielone stożki po lewej.
 
 **Mega i giga akweny.** Poza małymi, średnimi i dużymi są dwa ogromne rozmiary: **mega** (ok. 4,2 × 2,4 km,

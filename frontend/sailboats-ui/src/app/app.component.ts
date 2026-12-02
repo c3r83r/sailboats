@@ -85,6 +85,7 @@ import {
   selectWorld,
   selectWorldMap,
   selectWeather,
+  selectSea,
   selectForecast,
   selectLightning,
   selectWeatherReceivedAt,
@@ -293,6 +294,7 @@ export class AppComponent implements OnInit, OnDestroy {
   world$ = this.store.select(selectWorld);
   worldMap$ = this.store.select(selectWorldMap);
   weather$ = this.store.select(selectWeather);
+  sea$ = this.store.select(selectSea);
   forecast$ = this.store.select(selectForecast);
   lightning$ = this.store.select(selectLightning);
   weatherReceivedAt$ = this.store.select(selectWeatherReceivedAt);

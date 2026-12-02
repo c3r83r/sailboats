@@ -444,6 +444,26 @@ export interface SimulationSnapshot {
   lakes?: LakeSummary[];
   /** Season of the lake: sent only when it is not summer (missing = summer). */
   season?: Season;
+  /** The lake's wave systems, about once a second (keep the last ones otherwise; [] = flat water or ice). */
+  sea?: WaveSystem[];
+}
+
+/**
+ * One wave system of the lake's sea as the server simulates it (simulation-service
+ * SeaState): a swell, a cross chop and a ripple travelling toward `direction`, with
+ * fixed wavelengths, so its phase is a pure function of the server clock.
+ */
+export interface WaveSystem {
+  /** Server time (ms) its phases count from. */
+  epoch: number;
+  /** Direction the waves travel toward (deg, world angle: 0 = +x, 90 = +y). */
+  direction: number;
+  /** Wavenumber multiplier (angular frequency x its square root). */
+  kScale: number;
+  /** Amplitude multiplier of the swell and the chop (1 = the fair-weather sea). */
+  swell: number;
+  /** Amplitude multiplier of the ripple. */
+  ripple: number;
 }
 
 export interface SimulationState {
@@ -459,6 +479,8 @@ export interface SimulationState {
   weather: WeatherState | null;
   /** Client time (ms) when `weather` arrived, to extrapolate cloud drift. */
   weatherReceivedAt: number;
+  /** The lake's waves from the server (null until the first snapshot that carried them). */
+  sea: WaveSystem[] | null;
   forecast: Forecast | null;
   /** Strikes from the latest snapshot that carried any (renderers flash new ids). */
   lightning: LightningStrike[];

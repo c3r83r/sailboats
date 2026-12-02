@@ -27,6 +27,8 @@ public record SimulationSnapshotDto(
     // Present only in ticks with a strike.
     List<LightningDto> lightning,
     // Season of the lake (the envelope sends it only when it is not summer).
-    Season season
+    Season season,
+    // The lake's wave systems, about once a second (empty = flat water or ice; clients keep the last).
+    List<WaveSystemDto> sea
 ) {
 }
