@@ -671,7 +671,9 @@ public class LakeWorld {
             boolean aircraft = boat.getVessel().aircraft();
             boolean surf = boat.getVessel().surf();
             boat.setAnchored(!board && !aircraft && !surf && input.anchored());
-            boat.setAirLift((aircraft || surf) && Double.isFinite(input.lift()) ? clampFinite(input.lift(), -1, 1) : 0);
+            // The up/down control; surfers and the pumped foils: the pump key.
+            boolean lifts = aircraft || surf || boat.getVessel().pumps();
+            boat.setAirLift(lifts && Double.isFinite(input.lift()) ? clampFinite(input.lift(), -1, 1) : 0);
             boat.setRake(clampFinite(input.rake(), -1, 1));
             boat.setKitePosTarget(clampFinite(input.kitePos(), -1, 1));
             boat.setZenith(input.zenith());
@@ -1088,6 +1090,10 @@ public class LakeWorld {
                 // moment (the apparent wind far forward at speed) does not drop the
                 // foil: the speed it loses does, below the touchdown speed.
                 boolean sailing = (boat.isFoiling() || boat.getSailTrim() > FOIL_MIN_TRIM || motorShare > 0) && nextSpeed > 0;
+                // The Moth and the cat pump the mainsheet in rhythm (the pump key).
+                if (vessel.pumps() && Foils.pumpPressed(boat) && boat.getSailTrim() > FOIL_MIN_TRIM && nextSpeed >= 0) {
+                    nextSpeed = Math.min(vessel.maxSpeed(), nextSpeed + Foils.pump(boat, now, nextSpeed, drive));
+                }
                 splash = Foils.fly(boat, Math.max(0, nextSpeed), turn, 0, sailing,
                     !terrain.inShoal(boat.getX(), boat.getY()), DELTA_SECONDS, now);
                 nextSpeed *= Foils.kept(vessel, splash);
@@ -1701,15 +1707,20 @@ public class LakeWorld {
             nextSpeed *= 0.8; // standing next to the board
         }
         nextSpeed *= lakeEdgeBrake(nextX, nextY, headingRad);
-        // Foil boards: pumped up (windfoil, wingfoil: the jump key), then take-off,
+        // Foil boards: pumped up in rhythm (the pump key; the windfoil and the
+        // wingfoil the jump key too - the kite's is its jump), then take-off,
         // ride height, landing and splash-downs (service/Foils).
         String splash = null;
         if (v.foil()) {
-            if (v.pumps() && rigUp && boat.getJumpLatch() > 0) {
+            boolean stroke = v.pumps() && Foils.pumpPressed(boat);
+            if (!kite && v.pumps() && boat.getJumpLatch() > 0) {
                 boat.setJumpLatch(0);
-                nextSpeed = Math.min(v.maxSpeed(), nextSpeed + Foils.pump(boat, now, drive));
+                stroke = true;
             }
-            double pitch = v.pumps() ? boat.getRake() : 0;
+            if (stroke && rigUp) {
+                nextSpeed = Math.min(v.maxSpeed(), nextSpeed + Foils.pump(boat, now, nextSpeed, drive));
+            }
+            double pitch = kite ? 0 : boat.getRake();
             splash = Foils.fly(boat, nextSpeed, turn, pitch, rigUp && !frozen, !standing, DELTA_SECONDS, now);
             nextSpeed *= Foils.kept(v, splash);
         }

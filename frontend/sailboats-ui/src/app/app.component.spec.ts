@@ -7,7 +7,7 @@ import { AuthService } from './core/services/auth.service';
 import { PublicStatsService } from './core/services/public-stats.service';
 import { SimulationWsService } from './core/services/simulation-ws.service';
 import { SimulationActions } from './store/simulation/simulation.actions';
-import { Mark } from './store/simulation/simulation.models';
+import { HelmControlState, Mark } from './store/simulation/simulation.models';
 import { simulationFeatureKey, simulationReducer } from './store/simulation/simulation.reducer';
 
 // The 3D view (three.js examples are ES modules jest does not transform) is
@@ -285,5 +285,103 @@ describe('AppComponent: motor yacht lever and inboard engines', () => {
     expect(app.controls.engineDown).toBeFalsy();
     expect(app.controls.engineOn).toBe(true);
     expect(app.controls.throttle).toBe(0.5);
+  });
+});
+
+/** The pump key: Shift on every craft that pumps (Space too on the windfoil and the wingfoil), in rhythm. */
+describe('AppComponent: the pump key', () => {
+  const ME = 'user-1';
+  let app: AppComponent;
+  type Inside = {
+    pumpUntil: number;
+    pumpTracker: { strokes: number };
+    pressed: Set<string>;
+    controls: HelmControlState;
+    withPumpKey(c: HelmControlState): HelmControlState;
+  };
+  const inside = () => app as unknown as Inside;
+
+  const start = (vessel: string) => {
+    jest.useFakeTimers();
+    const state = {
+      ...simulationReducer(undefined, { type: '@@init' }),
+      playerBoatId: ME,
+      boats: [{ boatId: ME, x: 5, y: 5, heading: 0, speed: 0.3, rudder: 0, sailTrim: 0, vessel }],
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideMockStore({ initialState: { [simulationFeatureKey]: state } }),
+        { provide: AuthService, useValue: { refresh: () => throwError(() => new Error('no session')), token: null } },
+        { provide: PublicStatsService, useValue: { stats$: of(null), refresh: () => undefined } },
+        { provide: SimulationWsService, useValue: { status$: () => NEVER, isOpen: false } },
+      ],
+    });
+    jest.spyOn(TestBed.inject(MockStore), 'dispatch').mockImplementation(() => undefined);
+    app = TestBed.runInInjectionContext(() => new AppComponent());
+    app.ngOnInit();
+    app.started = true;
+  };
+
+  afterEach(() => {
+    app.ngOnDestroy();
+    jest.useRealTimers();
+  });
+
+  const down = (code: string, init: KeyboardEventInit = {}) =>
+    app.onKeyDown(new KeyboardEvent('keydown', { code, key: code === 'Space' ? ' ' : code.replace(/^Key/, '').toLowerCase(), ...init }));
+  const up = (code: string) => app.onKeyUp(new KeyboardEvent('keyup', { code, key: code.replace(/^Key/, '').toLowerCase() }));
+  const shift = (init: KeyboardEventInit = {}) => down('ShiftLeft', { key: 'Shift', ...init });
+  const lift = () => inside().withPumpKey(inside().controls).lift ?? 0;
+
+  it('Moth: Shift is a stroke once per press, sent as the lift for a tap, timed on the deck - and still reefs', () => {
+    start('moth');
+    // The main up: pumping it helps before the take-off, so the deck shows the metronome.
+    inside().controls = { ...inside().controls, main: { ...inside().controls.main, deploy: 1 } };
+    shift();
+    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'Shift', strokes: 1, verdict: 'start' });
+    expect(lift()).toBe(1);
+    shift({ repeat: true });
+    expect(app.pumpDeck!.strokes).toBe(1);
+    down('KeyG', { shiftKey: true });
+    expect(inside().pressed.has('g') && inside().pressed.has('shift')).toBe(true);
+    up('ShiftLeft');
+    up('KeyG');
+    jest.advanceTimersByTime(300);
+    expect(lift()).toBe(0);
+    jest.advanceTimersByTime(700); // one beat after the first stroke
+    shift();
+    expect(app.pumpDeck).toEqual({ rhythm: { beat: 1, band: 0.25 }, key: 'Shift', strokes: 2, verdict: 'ideal' });
+    up('ShiftLeft');
+    jest.advanceTimersByTime(300);
+    shift();
+    expect(app.pumpDeck!.verdict).toBe('fast');
+  });
+
+  it('the Ultim is far too big: Shift is no stroke there, only the reefing modifier', () => {
+    start('foiltri');
+    shift();
+    expect(inside().pumpUntil).toBe(0);
+    expect(lift()).toBe(0);
+    expect(app.pumpDeck).toBeNull();
+    expect(inside().pressed.has('shift')).toBe(true);
+  });
+
+  it('windfoil: Space pumps as well; kitefoil: Space stays the jump and Shift pumps the board', () => {
+    start('windfoil');
+    down('Space');
+    expect(inside().pumpTracker.strokes).toBe(1); // timed on the deck
+    expect(inside().pumpUntil).toBe(0); // and sent as the jump key, as before
+    shift();
+    expect(inside().pumpTracker.strokes).toBe(2);
+    expect(lift()).toBe(1);
+    app.ngOnDestroy();
+    TestBed.resetTestingModule();
+    start('kitefoil');
+    down('Space');
+    expect(inside().pumpTracker.strokes).toBe(0); // the jump
+    shift();
+    expect(inside().pumpTracker.strokes).toBe(1);
+    expect(lift()).toBe(1);
+    expect(inside().pumpUntil).toBeGreaterThan(0);
   });
 });

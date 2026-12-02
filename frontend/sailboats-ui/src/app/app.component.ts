@@ -30,8 +30,10 @@ import {
   foilDeckInfo,
   foilHint,
   foilTooHigh,
+  pumpUseful,
   splashdownText,
 } from './features/simulation/helm/foil-helm';
+import { PumpDeck, PumpTracker, beatText, pumpDeck, pumpRhythmOf } from './features/simulation/helm/pump-rhythm';
 import {
   PACE_LABELS,
   PACE_ORDER,
@@ -224,6 +226,10 @@ export class AppComponent implements OnInit, OnDestroy {
   // A quick Space tap is held this long, so it reaches the server's tick.
   private jumpUntil = 0;
   private pumpUntil = 0;
+  /** The player's pump strokes, timed for the deck's metronome (the server times them for their effect). */
+  private readonly pumpTracker = new PumpTracker();
+  /** The pump metronome on the deck while pumping helps (null otherwise). */
+  pumpDeck: PumpDeck | null = null;
   /** Surfers: the deck's numbers from the server's surf state. */
   surfHud: SurfHud | null = null;
   private readonly JUMP_TAP_MS = 220;
@@ -963,6 +969,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.playerBoat = player;
     this.updateAirHud();
     this.updateSurfHud();
+    this.refreshPumpDeck();
   }
 
   /** The surfer panel's numbers: the server's wave, state and foil. */
@@ -1113,6 +1120,15 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // The pump key (Shift) on every craft that pumps, in rhythm: a tap is held
+    // a moment so it reaches the 20 Hz server; the deck's metronome times it at
+    // once. It still reaches the keys below (Shift+G reefs, Shift+B a mark).
+    const rhythm = pumpRhythmOf(this.vessel);
+    if (key === 'shift' && rhythm && !event.repeat) {
+      this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
+      this.pumpStroke();
+    }
+
     const board = this.boardKind;
     if (board) {
       switch (key) {
@@ -1128,9 +1144,12 @@ export class AppComponent implements OnInit, OnDestroy {
             this.recomputeAndDispatch();
           }
           return;
-        case ' ': // jump (kite: hold = kite at 12)
+        case ' ': // jump (kite: hold = kite at 12); the windfoil and the wingfoil pump with it too
           if (!event.repeat) {
             this.jumpUntil = performance.now() + this.JUMP_TAP_MS;
+            if (board !== 'kite' && rhythm) {
+              this.pumpStroke();
+            }
           }
           this.pressed.add(key);
           return;
@@ -1193,10 +1212,7 @@ export class AppComponent implements OnInit, OnDestroy {
           }
           this.pressed.add(key);
           return;
-        case 'shift': // pump the foil: held a moment so a tap reaches the 20 Hz server
-          if (!event.repeat) {
-            this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
-          }
+        case 'shift': // pump the foil (the stroke is timed above)
           this.pressed.add(key);
           return;
         case 'g': // no sails, no anchor, no motor
@@ -1949,6 +1965,7 @@ export class AppComponent implements OnInit, OnDestroy {
       if (jump !== !!this.controls.jump) {
         this.controls = { ...this.controls, jump };
       }
+      this.controls = this.withPumpKey(this.controls);
       this.recomputeAndDispatch();
       return;
     }
@@ -1975,8 +1992,51 @@ export class AppComponent implements OnInit, OnDestroy {
       },
     );
     this.winged = step.winged;
-    this.controls = step.controls;
+    this.controls = this.withPumpKey(step.controls);
     this.recomputeAndDispatch();
+  }
+
+  /** The pump key held, or a tap still on its way to the server: the lift control of a craft that pumps. */
+  private withPumpKey(c: HelmControlState): HelmControlState {
+    const lift = pumpRhythmOf(this.vessel) && (this.pressed.has('shift') || performance.now() < this.pumpUntil) ? 1 : 0;
+    return (c.lift ?? 0) === lift ? c : { ...c, lift };
+  }
+
+  /** A pump stroke from the keyboard: timed for the deck's metronome at once. */
+  private pumpStroke(): void {
+    const rhythm = pumpRhythmOf(this.vessel);
+    if (rhythm) {
+      this.pumpTracker.press(performance.now(), rhythm);
+      this.refreshPumpDeck();
+    }
+  }
+
+  /** The deck's pump metronome: shown while pumping helps, the same object while nothing changed. */
+  private refreshPumpDeck(): void {
+    const rhythm = pumpRhythmOf(this.vessel);
+    this.pumpDeck = pumpDeck(rhythm && this.pumpHelps() ? rhythm : null, this.pumpTracker, performance.now(), this.pumpDeck);
+  }
+
+  /** Before the take-off and flying slowly (riding the foil surfboard: always), with the rig / sails up. */
+  private pumpHelps(): boolean {
+    if (this.aboardBoat || this.playerCapsized) {
+      return false;
+    }
+    if (this.vessel.surf) {
+      return this.surfHud?.state === 'riding';
+    }
+    const foil = this.foilInfo;
+    if (!foil || !pumpUseful(foil)) {
+      return false;
+    }
+    const b = this.boardInfo;
+    return this.boardKind ? !b.rigDown && !b.walking && !b.swimming : this.controls.main.deploy > 0.05;
+  }
+
+  /** The craft's beat for the keyboard help: " (co ok. 0,6 s)", '' for a craft that does not pump. */
+  get pumpBeatHelp(): string {
+    const rhythm = pumpRhythmOf(this.vessel);
+    return rhythm ? ` (co ok. ${beatText(rhythm)})` : '';
   }
 
   private recomputeAndDispatch(): void {
@@ -2082,6 +2142,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.controls = fresh;
     this.autoTrim = false;
     this.winged = false;
+    this.pumpUntil = 0;
+    this.pumpTracker.reset();
+    this.pumpDeck = null;
     this.lastSent = {
       rudder: 0,
       sailTrim: 0,

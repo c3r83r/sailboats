@@ -62,6 +62,16 @@ export interface VesselSpec {
   span?: number;
   /** Foiling craft (server: Foils): it rises on a hydrofoil and flies over the water. */
   foil?: FoilSpec;
+  /** Pumped in rhythm (server: Foils.Pump; the foil surfboard: Surfing): the windfoil, wingfoil, kitefoil, Moth, foiling cat. */
+  pump?: PumpRhythm;
+}
+
+/** How a craft pumps, as the server has it: the interval between strokes it pumps best at and the timing window (s). */
+export interface PumpRhythm {
+  /** The bigger the craft, the slower its beat. */
+  beat: number;
+  /** A stroke's quality is exp(-((interval - beat) / band)^2): 1 on the beat. */
+  band: number;
 }
 
 export type AircraftKind = 'helicopter' | 'floatplane' | 'paraglider' | 'paramotor' | 'balloon';
@@ -76,8 +86,6 @@ export interface FoilSpec {
   breachM: number;
   /** Waves lower than this (m) pass under it while it flies. */
   clearanceM: number;
-  /** Pumped onto the foil (Space): the windfoil and the wingfoil. */
-  pumps?: boolean;
 }
 
 export const VESSELS: Record<VesselClass, VesselSpec> = {
@@ -512,6 +520,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     meta: 'lot na foilu, pompowanie Shift',
     stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
     surf: 'foil',
+    pump: { beat: 0.8, band: 0.35 },
   },
   // ---- foiling craft: they rise on a hydrofoil (summer) ----
   windfoil: {
@@ -521,7 +530,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Windsurfing z foilem',
     short: 'Windfoil',
     description:
-      'Deska windsurfingowa na foilu: pod deską maszt z kadłubkiem i skrzydłami. Od ok. 4,5 kn prędkości foil wynosi deskę nad wodę i leci ona nad mniejszymi falami — dużo szybciej niż zwykły windsurfing, i to już przy słabym wietrze. Spacja: pompowanie na start. Za ostry skręt w locie albo dziób za długo w górze (E) i foil wypada z wody. Bez uzbrojenia.',
+      'Deska windsurfingowa na foilu: pod deską maszt z kadłubkiem i skrzydłami. Od ok. 4,5 kn prędkości foil wynosi deskę nad wodę i leci ona nad mniejszymi falami — dużo szybciej niż zwykły windsurfing, i to już przy słabym wietrze. Shift (lub Spacja): pompowanie w rytm, by wejść na foil przy słabszym wietrze. Za ostry skręt w locie albo dziób za długo w górze (E) i foil wypada z wody. Bez uzbrojenia.',
     length: 0.6,
     beam: 0.18,
     masts: 0,
@@ -532,7 +541,8 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     planingKnots: 0,
     meta: 'w górę od ok. 8 kn wiatru, do 24 kn',
     stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
-    foil: { takeoff: 1.1, touchdown: 0.8, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true },
+    foil: { takeoff: 1.1, touchdown: 0.8, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6 },
+    pump: { beat: 0.75, band: 0.19 },
   },
   kitefoil: {
     id: 'kitefoil',
@@ -541,7 +551,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Kitesurfing z foilem',
     short: 'Kitefoil',
     description:
-      'Latawiec i mała deska na długim foilu. Latawiec poleci już od ok. 8 kn wiatru, a od ok. 4 kn prędkości deska unosi się nad wodę: cicho, gładko i bardzo szybko, najostrzej na wiatr ze wszystkich desek. Pętla latawcem albo podmuch potrafią wynieść za wysoko — foil wyskakuje z wody i lądujesz w niej. Bez uzbrojenia.',
+      'Latawiec i mała deska na długim foilu. Latawiec poleci już od ok. 8 kn wiatru, a od ok. 4 kn prędkości deska unosi się nad wodę: cicho, gładko i bardzo szybko, najostrzej na wiatr ze wszystkich desek. Gdy brakuje mocy, Shift pompuje deską w rytm. Pętla latawcem albo podmuch potrafią wynieść za wysoko — foil wyskakuje z wody i lądujesz w niej. Bez uzbrojenia.',
     length: 0.55,
     beam: 0.16,
     masts: 0,
@@ -553,6 +563,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     meta: 'do 26 kn',
     stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
     foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.7, breachM: 1.05, clearanceM: 0.7 },
+    pump: { beat: 0.65, band: 0.16 },
   },
   wingfoil: {
     id: 'wingfoil',
@@ -561,7 +572,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Wingfoil',
     short: 'Wing',
     description:
-      'Deska na foilu i trzymane w rękach pompowane skrzydło (3–7 m², dobierane do wiatru: im słabiej wieje, tym większe) — bez masztu i bez linek. W/S przyciągasz / luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu. Na start trzeba pompować: krótko, kilka razy Spacja. W górze leci nad falami i trzyma się foila nawet w słabnącym wietrze. Bez uzbrojenia.',
+      'Deska na foilu i trzymane w rękach pompowane skrzydło (3–7 m², dobierane do wiatru: im słabiej wieje, tym większe) — bez masztu i bez linek. W/S przyciągasz / luzujesz skrzydło, A/D pochylasz deskę, Q/E skrzydło do przodu / do tyłu. Na start trzeba pompować w rytm: Shift (lub Spacja) co ok. 0,6 s. W górze leci nad falami i trzyma się foila nawet w słabnącym wietrze. Bez uzbrojenia.',
     length: 0.6,
     beam: 0.18,
     masts: 0,
@@ -572,7 +583,8 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     planingKnots: 0,
     meta: 'skrzydło 3–7 m², w górę od ok. 8 kn wiatru z pompowaniem',
     stats: { speed: 4, agility: 4, toughness: 1, firepower: 0 },
-    foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true },
+    foil: { takeoff: 1.0, touchdown: 0.7, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6 },
+    pump: { beat: 0.6, band: 0.15 },
   },
   moth: {
     id: 'moth',
@@ -581,7 +593,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Moth',
     short: 'Moth',
     description:
-      'Wąska, jednoosobowa łódka na foilach (International Moth): kadłub szeroki na dłoń, „skrzydła” do wychylania się, grot i mały fok. Od ok. 5 kn prędkości wynurza się metr nad wodę i leci dwa, trzy razy szybciej niż Omega. Wysokość trzyma sama (różdżka na dziobie), ale silny podmuch albo ostry skręt w locie kończą się kąpielą. Bez silnika i bez dział.',
+      'Wąska, jednoosobowa łódka na foilach (International Moth): kadłub szeroki na dłoń, „skrzydła” do wychylania się, grot i mały fok. Od ok. 5 kn prędkości wynurza się metr nad wodę i leci dwa, trzy razy szybciej niż Omega. Na start pompujesz grotem w rytm (Shift, co ok. 1 s). Wysokość trzyma sama (różdżka na dziobie), ale silny podmuch albo ostry skręt w locie kończą się kąpielą. Bez silnika i bez dział.',
     length: 0.68,
     beam: 0.45,
     masts: 1,
@@ -593,6 +605,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     meta: 'do 30 kn',
     stats: { speed: 5, agility: 4, toughness: 1, firepower: 0 },
     foil: { takeoff: 1.2, touchdown: 0.85, rideHeightM: 1.0, breachM: 1.5, clearanceM: 1.0 },
+    pump: { beat: 1.0, band: 0.25 },
   },
   foilcat: {
     id: 'foilcat',
@@ -605,7 +618,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Katamaran z foilem',
     short: 'Foil-kat',
     description:
-      'Regatowy katamaran na foilach (jak Nacra 17 czy F50): pod kadłubami zakrzywione miecze-skrzydła i stery w kształcie litery T. Od ok. 10 kn prędkości oba kadłuby wychodzą z wody i katamaran leci ponad metr nad falą — dwa razy szybciej niż zwykły. W locie skręcaj łagodnie; za wysoko foil wyskakuje z wody i katamaran koziołkuje. Bez silnika i bez dział.',
+      'Regatowy katamaran na foilach (jak Nacra 17 czy F50): pod kadłubami zakrzywione miecze-skrzydła i stery w kształcie litery T. Od ok. 10 kn prędkości oba kadłuby wychodzą z wody i katamaran leci ponad metr nad falą — dwa razy szybciej niż zwykły. Na start pompujesz grotem w wolnym rytmie (Shift). W locie skręcaj łagodnie; za wysoko foil wyskakuje z wody i katamaran koziołkuje. Bez silnika i bez dział.',
     length: 1.05,
     beam: 0.5,
     masts: 1,
@@ -617,6 +630,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     meta: 'do 36 kn',
     stats: { speed: 5, agility: 3, toughness: 1, firepower: 0 },
     foil: { takeoff: 2.4, touchdown: 1.7, rideHeightM: 1.2, breachM: 1.8, clearanceM: 1.2 },
+    pump: { beat: 1.4, band: 0.35 },
   },
   foiltri: {
     id: 'foiltri',
@@ -628,7 +642,7 @@ export const VESSELS: Record<VesselClass, VesselSpec> = {
     name: 'Trimaran z foilem',
     short: 'Foil-trimaran',
     description:
-      'Ultim na foilach: 32-metrowy trimaran oceaniczny, który od ok. 14 kn prędkości wstaje na foilach pływaków i steru i leci 2,5 m nad wodą, ponad falami. Najszybsza jednostka pod żaglami, ponad 50 kn, ale długo się rozpędza i skręca szerokim łukiem; za ostry skręt w locie i foil wypada z wody. Silnik stacjonarny do manewrów w porcie. Bez dział.',
+      'Ultim na foilach: 32-metrowy trimaran oceaniczny, który od ok. 14 kn prędkości wstaje na foilach pływaków i steru i leci 2,5 m nad wodą, ponad falami. Najszybsza jednostka pod żaglami, ponad 50 kn, ale długo się rozpędza (za duży, by go pompować) i skręca szerokim łukiem; za ostry skręt w locie i foil wypada z wody. Silnik stacjonarny do manewrów w porcie. Bez dział.',
     length: 6.4,
     beam: 4.6,
     masts: 1,

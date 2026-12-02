@@ -147,7 +147,7 @@ export interface BoatState {
   /**
    * Foiling craft only: up on the foil (omitted when not), the hull's / board's
    * height above the water (m, omitted at 0), the splash-down that just ended a
-   * flight (shown for a moment) and a pump stroke in progress (windfoil, wingfoil).
+   * flight (shown for a moment) and a pump stroke in progress (every foil but the big trimaran).
    */
   foiling?: boolean;
   rideHeight?: number;

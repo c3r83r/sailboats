@@ -1,18 +1,21 @@
 import { CommonModule } from '@angular/common';
 import { Component, Input } from '@angular/core';
+import { PumpDeck } from '../../helm/pump-rhythm';
 import { MIN_CATCH_WAVE_M, SurfHud, WAVE_LINED_UP_DEG } from '../../helm/surf-helm';
+import { PumpBeatComponent } from '../pump-beat/pump-beat.component';
 
 /**
  * The surfer's deck (in place of the sailing control deck): what the board
  * is doing ("łapanie fali", "na fali", wipeout, a wave too small to catch),
  * the swell's height, the speed, the foil's ride height, and the pop-up
  * timing bar - the wave face under the board from the trough (early) to the
- * crest (late) with the window to stand up in.
+ * crest (late) with the window to stand up in; riding the foil board, the
+ * pump metronome.
  */
 @Component({
   selector: 'app-surf-panel',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, PumpBeatComponent],
   template: `
     <section class="surf" *ngIf="hud as h" [class.overlay]="overlay" aria-label="Pulpit surfera">
       <header>
@@ -52,6 +55,7 @@ import { MIN_CATCH_WAVE_M, SurfHud, WAVE_LINED_UP_DEG } from '../../helm/surf-he
         </div>
         <span class="ends"><i>grzbiet (za późno)</i><i>dolina (za wcześnie)</i></span>
       </div>
+      <app-pump-beat *ngIf="pump" [pump]="pump" [compact]="true"></app-pump-beat>
       <div class="note" *ngIf="h.noteText">{{ h.noteText }}</div>
       <div class="hint" *ngIf="hint">{{ hint }}</div>
     </section>
@@ -106,6 +110,8 @@ export class SurfPanelComponent {
   @Input() health = 100;
   @Input() speedKnots = 0;
   @Input() hint = '';
+  /** Riding the foil board: the pump metronome (null otherwise). */
+  @Input() pump: PumpDeck | null = null;
 
   readonly minWave = MIN_CATCH_WAVE_M;
 
