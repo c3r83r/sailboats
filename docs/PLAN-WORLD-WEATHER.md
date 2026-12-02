@@ -88,8 +88,10 @@ interface WeatherState {
   waveHeight: number; wavePeriod: number;            // stan morza → amplituda fal 3D, opór łódek
   clouds: Cloud[];
   warnings: ('thunderstorm' | 'gale' | 'fog')[];
+  sky?: string[];                                    // widoczne chmury, najważniejsza pierwsza
 }
-// Chmury konwekcyjne jako komórki; warstwy (stratus/altostratus/cirrus) jako pokrycie 0..1 w `layers`.
+// Chmury konwekcyjne jako komórki; warstwy (stratus/altostratus/cirrus) jako pokrycie 0..1 w `layers`,
+// razem z częścią rozbitą w komórki (`stratocumulus`, `cirrocumulus`).
 interface Cloud { id: string; type: 'cumulus' | 'congestus' | 'cumulonimbus';
   x: number; y: number; r: number; base: number; top: number; vx: number; vy: number; rain: number; life: number }
 ```
@@ -149,10 +151,21 @@ interface ForecastEntry { fromMinutes: number; toMinutes: number; regime: string
    - cień i dysza między wyspami (z terenu, nie z okręgów).
 4. **Chmury jako komórki z cyklem życia** (wzrost, dojrzałość, zanik), dryfujące z wiatrem na
    wysokości (skręconym o ~20° w prawo):
-   - cumulus przy ładnej pogodzie;
+   - cumulus przy ładnej pogodzie, tylko za dnia (s. 132–133): rośnie od ok. 9, szczyt ok. 14–15,
+     znika do 20; noc w `calm`/`fair`/`breezy` jest bezchmurna, a `calm` (stabilny wyż, s. 138)
+     nie ma chmur wcale;
    - congestus i cumulonimbus w `showers`/`thunderstorm`/`gale` (opad przelotny); Cb mają deszcz,
      pioruny i porywy;
-   - stratus, altostratus i cirrus jako warstwy zależne od reżimu.
+   - stratus, altostratus i cirrus jako warstwy zależne od reżimu, ale pogoda ustalona nie ma
+     żadnej warstwy: cirrusy niosą tylko zwiastuny frontu (pkt 2) albo leżą ukryte nad Ns i Cb;
+   - zwiastun frontu chłodnego (i przelotnych opadów): cirrocumulusy od ok. 60 min, stratocumulusy
+     od ok. 30 min (s. 136–137); mgła podnosi się w niski stratus, który w ok. 45 min rozpada się w
+     stratocumulusy; zimą słabe słońce daje mało, płaskich cumulusów, `fair`/`breezy` mają szary
+     pokład Sc pod inwersją, a `calm` jest bezchmurny i mroźny;
+   - stan pogody niesie `layers` (pokrycie warstw oraz ich części w komórkach: `stratocumulus`,
+     `cirrocumulus`) i `sky`: nazwy widocznych chmur, najważniejsza pierwsza, które panel pogody
+     tłumaczy („Cirrusy — może zbliżać się ciepły front”). Klient rysuje tylko to, co przysłał
+     serwer.
 5. **Stan morza.** Wysokość fali dąży do równowagi zależnej od wiatru (~0,02·U², ze stałą czasu).
    Większa fala hamuje łódki i zwiększa przechył.
 6. **Prognozy.** Serwer generuje oś czasu z wyprzedzeniem (np. 3 h gry). Prognoza to ta oś z

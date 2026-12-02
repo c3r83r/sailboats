@@ -148,6 +148,53 @@ describe('3D weather modules', () => {
     expect(scene.children.length).toBe(0);
   });
 
+  it('draws only the decks the server sends: none under a clear sky, cells where it reports them', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const decks = scene.children.filter(
+      (o) => (o as THREE.Mesh).isMesh && !!((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms?.['uCover'],
+    ) as THREE.Mesh[];
+    const [low, mid, high] = decks;
+    const u = (m: THREE.Mesh) => (m.material as THREE.ShaderMaterial).uniforms;
+    const at = (w: WeatherState) => clouds.update({ ...frame(0, 'high'), weather: w, env: computeEnvironment(w, createEnvironment()) });
+    const fair: WeatherState = {
+      ...storm,
+      regime: 'fair',
+      windKnots: 6,
+      cloudCover: 0.3,
+      rain: 0,
+      warnings: [],
+      layers: { stratus: 0, altostratus: 0, cirrus: 0 },
+      clouds: [storm.clouds[1]],
+      sky: ['cumulus'],
+    };
+
+    // Settled weather: fair-weather cumulus under an empty sky, no deck at all (no cirrus by default).
+    at(fair);
+    expect(decks.some((d) => d.visible)).toBe(false);
+
+    // A cold front coming: cirrocumulus high, a broken stratocumulus deck low, both as cells.
+    at({ ...fair, layers: { stratus: 0.3, altostratus: 0, cirrus: 0.35, stratocumulus: 0.3, cirrocumulus: 0.35 } });
+    expect(low.visible && high.visible).toBe(true);
+    expect(mid.visible).toBe(false);
+    expect(u(low)['uCells'].value).toBeCloseTo(1, 6);
+    expect(u(high)['uCells'].value).toBeCloseTo(1, 6);
+
+    // A warm front coming: smooth cirrostratus and altostratus (an older server sends no cells either).
+    at({ ...fair, layers: { stratus: 0, altostratus: 0.4, cirrus: 0.8 } });
+    expect(mid.visible && high.visible).toBe(true);
+    expect(low.visible).toBe(false);
+    expect(u(mid)['uCells'].value).toBe(0);
+    expect(u(high)['uCells'].value).toBe(0);
+
+    // Fog lifting: a low deck half broken up into stratocumulus.
+    at({ ...fair, layers: { stratus: 0.4, altostratus: 0, cirrus: 0, stratocumulus: 0.2 } });
+    expect(u(low)['uCover'].value).toBeCloseTo(0.4, 6);
+    expect(u(low)['uCells'].value).toBeCloseTo(0.5, 6);
+
+    clouds.dispose();
+  });
+
   it('gives every puff its cloud base and top (flat bases) and fades far ones into the haze', () => {
     const scene = new THREE.Scene();
     const clouds = new CloudLayer(scene);

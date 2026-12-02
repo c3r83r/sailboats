@@ -53,6 +53,14 @@ public final class WeatherModel {
 
     enum CellType { CUMULUS, CONGESTUS, CUMULONIMBUS }
 
+    /** Cumulus cells per unit of lake area under a sky full of fair-weather cumulus. */
+    static final double CUMULUS_CELLS = 10;
+    /** A deck thinner than this is not named in the sky; nor a cell younger (less grown) than this. */
+    static final double NAMED_COVER = 0.08;
+    static final double NAMED_LIFE = 0.3;
+    /** Cirrus this thick is a milky veil: cirrostratus. */
+    static final double CIRROSTRATUS = 0.6;
+
     private static final class Cell {
         String id;
         CellType type;
@@ -217,8 +225,7 @@ public final class WeatherModel {
         // Layered cloud (stratus below, an altostratus sheet above) shades the
         // ground and damps convection; showers come from convective cells only,
         // steady warm-front rain falls from the nimbostratus deck.
-        double cumulus = (c.cloudCover() <= 0.7 ? c.cloudCover() * 14 : 2) * (1 - c.stratus())
-            * (1 - 0.4 * c.altostratus());
+        double cumulus = c.cumulus() * CUMULUS_CELLS * (1 - c.stratus()) * (1 - 0.4 * c.altostratus());
         double congestus = c.convectiveRain() * 6 * (1 - c.stratus() * 0.5);
         double cb = c.storm() * 1.6;
         Map<CellType, Integer> t = new EnumMap<>(CellType.class);
@@ -432,8 +439,62 @@ public final class WeatherModel {
             round2(c.windKnots()), round2(c.windKnots() * (1 + c.gustiness())), round2(pressure), round2(trend),
             round2(temperature), round2(c.cloudCover()), round2(c.rain()), round2(c.fog()), round2(visibility),
             round2(waveHeight), round2(wavePeriod),
-            new CloudLayersDto(round2(c.stratus()), round2(c.altostratus()), round2(c.cirrus())),
-            List.copyOf(clouds), warnings(gm, c), season.snowy() ? WeatherStateDto.SNOW : WeatherStateDto.RAIN);
+            new CloudLayersDto(round2(c.stratus()), round2(c.altostratus()), round2(c.cirrus()),
+                round2(c.stratocumulus()), round2(c.cirrocumulus())),
+            List.copyOf(clouds), warnings(gm, c), season.snowy() ? WeatherStateDto.SNOW : WeatherStateDto.RAIN,
+            sky(c));
+    }
+
+    /**
+     * The clouds seen from the lake, the most telling first (podręcznik
+     * s. 132-139): a cumulonimbus means a storm and squalls, nimbostratus
+     * steady rain, towering congestus showers; cirrocumulus herald a cold
+     * front, cirrus thickening into cirrostratus and then altostratus a warm
+     * one; stratus and stratocumulus mean stable, humid air (fog is stratus on
+     * the water), cumulus fair weather. Left out: clouds hidden above a closed
+     * low deck, and once the towers of showery or stormy weather have grown,
+     * its scud, anvil debris and young cumulus.
+     */
+    List<String> sky(WeatherTimeline.Conditions c) {
+        Map<CellType, Integer> grown = new EnumMap<>(CellType.class);
+        for (Cell cell : cells) {
+            if (cell.life() >= NAMED_LIFE) {
+                grown.merge(cell.type, 1, Integer::sum);
+            }
+        }
+        boolean towers = grown.containsKey(CellType.CUMULONIMBUS) || grown.containsKey(CellType.CONGESTUS);
+        boolean nimbostratus = c.stratus() >= 0.5 && c.rain() - c.convectiveRain() >= 0.2;
+        List<String> out = new ArrayList<>(4);
+        if (grown.containsKey(CellType.CUMULONIMBUS)) {
+            out.add("cumulonimbus");
+        }
+        if (nimbostratus) {
+            out.add("nimbostratus");
+        }
+        if (grown.containsKey(CellType.CONGESTUS)) {
+            out.add("congestus");
+        }
+        if (towers && (c.storm() >= 0.3 || c.convectiveRain() >= 0.2)) {
+            return List.copyOf(out); // showery or stormy weather: its towers say it all
+        }
+        boolean highSeen = c.stratus() < 0.6 && c.cirrus() >= NAMED_COVER;
+        boolean cellular = c.cirrocumulus() >= 0.5 * c.cirrus();
+        if (highSeen && cellular) {
+            out.add("cirrocumulus");
+        }
+        if (c.stratus() < 0.8 && c.altostratus() >= NAMED_COVER) {
+            out.add("altostratus");
+        }
+        if (highSeen && !cellular) {
+            out.add(c.cirrus() >= CIRROSTRATUS ? "cirrostratus" : "cirrus");
+        }
+        if (!nimbostratus && c.stratus() >= NAMED_COVER) {
+            out.add(c.stratocumulus() >= 0.5 * c.stratus() ? "stratocumulus" : "stratus");
+        }
+        if (grown.containsKey(CellType.CUMULUS) && c.stratus() < 0.8) {
+            out.add("cumulus");
+        }
+        return List.copyOf(out);
     }
 
     /**

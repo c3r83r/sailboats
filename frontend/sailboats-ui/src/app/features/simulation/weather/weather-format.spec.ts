@@ -1,4 +1,15 @@
-import { beaufort, clock, daysText, displayKnots, moonPhaseText, pressureTendency, settingsLabel, windFromName } from './weather-format';
+import {
+  CLEAR_SKY_LABEL,
+  beaufort,
+  clock,
+  daysText,
+  displayKnots,
+  moonPhaseText,
+  pressureTendency,
+  settingsLabel,
+  skyLabels,
+  windFromName,
+} from './weather-format';
 
 describe('weather format', () => {
   it('maps knots to the Beaufort scale', () => {
@@ -62,5 +73,19 @@ describe('weather format', () => {
     expect(daysText(1.5)).toBe('1,5 dnia');
     expect(daysText(0.3)).toBe('0,5 dnia');
     expect(daysText(7.9)).toBe('8 dni');
+  });
+
+  it('names the clouds in the sky, the most telling first, as the server lists them', () => {
+    expect(skyLabels({ sky: ['cumulus'] })).toEqual(['Cumulusy — chmury dobrej pogody']);
+    expect(skyLabels({ sky: ['altostratus', 'cirrostratus', 'cumulus'] })).toEqual([
+      'Altostratus — ciepły front blisko, wkrótce opady',
+      'Cirrostratus (halo) — ciepły front coraz bliżej',
+    ]);
+    expect(skyLabels({ sky: ['cirrus'] })[0]).toBe('Cirrusy — może zbliżać się ciepły front');
+    expect(skyLabels({ sky: ['cumulonimbus', 'congestus'] })[0]).toBe('Cumulonimbus — burza, szkwały');
+    // A clear sky is said so; an older server that does not name clouds gets no line at all.
+    expect(skyLabels({ sky: [] })).toEqual([CLEAR_SKY_LABEL]);
+    expect(skyLabels({})).toEqual([]);
+    expect(skyLabels(null)).toEqual([]);
   });
 });

@@ -60,6 +60,29 @@ describe('WeatherPanelComponent barometer', () => {
   });
 });
 
+describe('WeatherPanelComponent sky', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [WeatherPanelComponent] }));
+
+  function skyRow(w: WeatherState): HTMLElement | null {
+    const fixture = TestBed.createComponent(WeatherPanelComponent);
+    fixture.componentInstance.weather = w;
+    fixture.detectChanges();
+    return fixture.nativeElement.querySelector('.wx-sky');
+  }
+
+  it('names the most telling clouds the server sees, in Polish', () => {
+    const row = skyRow({ ...weather(-6), sky: ['cirrostratus', 'cumulus', 'stratus'] });
+    const lines = Array.from(row?.querySelectorAll('span') ?? []).map((s) => s.textContent?.trim());
+    expect(lines).toEqual(['Cirrostratus (halo) — ciepły front coraz bliżej', 'Cumulusy — chmury dobrej pogody']);
+    expect(row?.previousElementSibling?.textContent).toBe('Niebo');
+  });
+
+  it('says so under a clear sky and stays silent when an older server names nothing', () => {
+    expect(skyRow({ ...weather(0), sky: [] })?.textContent?.trim()).toBe('Bezchmurnie');
+    expect(skyRow(weather(0))).toBeNull();
+  });
+});
+
 describe('WeatherPanelComponent moon', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [WeatherPanelComponent] }));
 
