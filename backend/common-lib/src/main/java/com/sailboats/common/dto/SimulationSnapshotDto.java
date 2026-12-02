@@ -25,6 +25,8 @@ public record SimulationSnapshotDto(
     WeatherStateDto weather,
     ForecastDto forecast,
     // Present only in ticks with a strike.
-    List<LightningDto> lightning
+    List<LightningDto> lightning,
+    // Season of the lake (the envelope sends it only when it is not summer).
+    Season season
 ) {
 }

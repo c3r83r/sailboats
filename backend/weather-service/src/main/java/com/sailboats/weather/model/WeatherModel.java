@@ -7,6 +7,7 @@ import com.sailboats.common.dto.ForecastEntryDto;
 import com.sailboats.common.dto.LakeWeatherDto;
 import com.sailboats.common.dto.LakeWeatherRequest;
 import com.sailboats.common.dto.LightningDto;
+import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.common.dto.WeatherStateDto;
 import java.util.ArrayDeque;
@@ -82,7 +83,18 @@ public final class WeatherModel {
     private record Strike(LightningDto dto, long at) {
     }
 
+    // Winter: a cold day around WINTER_MEAN C (this lake WINTER_SPREAD warmer or colder),
+    // the sun lifting it by up to WINTER_DIURNAL, a cloud blanket keeping it milder.
+    static final double WINTER_MEAN = -4;
+    static final double WINTER_SPREAD = 2;
+    static final double WINTER_DIURNAL = 4;
+    static final double WINTER_CLOUD_WARMTH = 1.5;
+    static final double WINTER_MIN = -12;
+    static final double WINTER_MAX = 2;
+
     private final LakeWeatherRequest lake;
+    private final Season season;
+    private final double winterOffset;
     private final double s;        // lake width relative to the small lake
     private final double rs;       // cloud size scale
     // Cloud height scale: like rs, but no higher than on a large lake - the 3D
@@ -111,22 +123,32 @@ public final class WeatherModel {
         this.rh = Math.pow(Math.min(s, LARGE_S), 0.25);
         this.rng = new Random(lake.seed() ^ 0xC0FFEEL);
         this.gustSeed = lake.seed() * 31 + 7;
+        this.season = Season.orSummer(lake.season());
+        // Each winter lake has its own cold: a few degrees either way.
+        this.winterOffset = (new Random(lake.seed() ^ 0x5EA5L).nextDouble() - 0.5) * 2 * WINTER_SPREAD;
         double startHour = 9 + new Random(lake.seed()).nextDouble() * 5; // late morning .. early afternoon
         WeatherSettingsDto settings = WeatherSettingsDto.normalize(lake.settings());
         Regime first;
         if (settings.regime() != null) {
             // Fixed weather, or the weather a dynamic lake was asked to start with.
             first = Regime.valueOf(settings.regime().toUpperCase(Locale.ROOT));
+            if (season.snowy() && first == Regime.THUNDERSTORM) {
+                first = Regime.SHOWERS; // no thunder in winter: heavy snow showers instead
+            }
         } else {
             // A new lake opens with friendly weather; what follows is up to the dice.
             Regime[] gentle = {Regime.CALM, Regime.FAIR, Regime.FAIR, Regime.BREEZY};
             first = gentle[new Random(lake.seed() + 1).nextInt(gentle.length)];
         }
-        this.timeline = new WeatherTimeline(lake.seed(), startHour, first, settings);
+        this.timeline = new WeatherTimeline(lake.seed(), startHour, first, settings, season);
         this.timeline.extendTo(6 * 60);
         this.pressure = timeline.at(PRESSURE_LEAD_MINUTES).pressure();
-        this.waveHeight = equilibriumWave(timeline.at(0));
+        this.waveHeight = seaFor(timeline.at(0));
         this.lastUpdateMs = lake.createdAtMs();
+    }
+
+    public Season season() {
+        return season;
     }
 
     /** Game minutes of barometer history needed before a trend is reported. */
@@ -161,14 +183,14 @@ public final class WeatherModel {
             // A model (re)built mid-life (e.g. after a weather-service restart)
             // starts settled instead of sweeping from a stale value.
             pressure = target;
-            waveHeight = equilibriumWave(c);
+            waveHeight = seaFor(c);
         }
         pressure += (target - pressure) * (1 - Math.exp(-dt / 25.0));
         pressureHistory.addLast(new double[] {gm, pressure});
         while (pressureHistory.size() > 2 && pressureHistory.peekFirst()[0] < gm - 60) {
             pressureHistory.removeFirst();
         }
-        waveHeight += (equilibriumWave(c) - waveHeight) * (1 - Math.exp(-dt / 60.0));
+        waveHeight += (seaFor(c) - waveHeight) * (1 - Math.exp(-dt / 60.0));
 
         if (firstUpdate) {
             seedInitialCells(c, windDir);
@@ -394,8 +416,9 @@ public final class WeatherModel {
                 trend = (pressure - first[1]) / span * 60;
             }
         }
-        double temperature = 15 + 6 * Math.sin((hour - 9) / 24 * Math.PI * 2) - 3 * c.cloudCover() - 4 * c.rain();
-        double visibility = (40 - 37 * c.fog()) * (1 - 0.4 * c.rain());
+        double temperature = temperature(hour, c);
+        // Falling snow hides the shore sooner than rain does.
+        double visibility = (40 - 37 * c.fog()) * (1 - (season.snowy() ? 0.55 : 0.4) * c.rain());
         List<CloudCellDto> clouds = new ArrayList<>(cells.size());
         for (Cell cell : cells) {
             double life = cell.life();
@@ -403,12 +426,35 @@ public final class WeatherModel {
                 round2(cell.r), round2(cell.base), round2(cell.top), round3(cell.vx), round3(cell.vy),
                 round2(cell.rainMax * life), round2(life)));
         }
+        // A frozen lake has no sea at all (no height, no period).
+        double wavePeriod = season.frozen() ? 0 : 2 + 2 * Math.sqrt(waveHeight);
         return new WeatherStateDto(round2(gm), round2(hour), name(c.regime()), round2(windDir),
             round2(c.windKnots()), round2(c.windKnots() * (1 + c.gustiness())), round2(pressure), round2(trend),
             round2(temperature), round2(c.cloudCover()), round2(c.rain()), round2(c.fog()), round2(visibility),
-            round2(waveHeight), round2(2 + 2 * Math.sqrt(waveHeight)),
+            round2(waveHeight), round2(wavePeriod),
             new CloudLayersDto(round2(c.stratus()), round2(c.altostratus()), round2(c.cirrus())),
-            List.copyOf(clouds), warnings(gm, c));
+            List.copyOf(clouds), warnings(gm, c), season.snowy() ? WeatherStateDto.SNOW : WeatherStateDto.RAIN);
+    }
+
+    /**
+     * Air temperature (C): a summer day of 9..21 C, or in winter a frosty one
+     * of about -10..+2 C - warmest early in the afternoon, colder under rain
+     * in summer, milder under a cloud blanket in winter (clear winter skies
+     * freeze hardest).
+     */
+    private double temperature(double hour, WeatherTimeline.Conditions c) {
+        double day = Math.sin((hour - 9) / 24 * Math.PI * 2);
+        if (!season.snowy()) {
+            return 15 + 6 * day - 3 * c.cloudCover() - 4 * c.rain();
+        }
+        double t = WINTER_MEAN + winterOffset + WINTER_DIURNAL * day * (1 - 0.5 * c.cloudCover())
+            + WINTER_CLOUD_WARMTH * (c.cloudCover() - 0.5);
+        return Math.max(WINTER_MIN, Math.min(WINTER_MAX, t));
+    }
+
+    /** The sea the wind builds up to; nothing at all on a frozen lake. */
+    private double seaFor(WeatherTimeline.Conditions c) {
+        return season.frozen() ? 0 : equilibriumWave(c);
     }
 
     private List<String> warnings(double gm, WeatherTimeline.Conditions c) {

@@ -16,9 +16,11 @@
             <li
               *ngFor="let l of lakesOf(col.size); trackBy: trackByLakeId"
               [class.current]="l.id === currentLakeId"
+              [class.winter]="l.season === 'winter'"
               (click)="joinLake(l.id)">
               <span class="ll-name">{{ l.name }}</span>
               <span class="ll-meta">{{ l.boats }}/{{ l.capacity }} · {{ l.bots ? 'boty' : 'bez botów' }}</span>
+              <span class="ll-meta ll-season" *ngIf="lakeSeasonLabel(l) as season">{{ season }} · lód, bojery</span>
               <span class="ll-meta" *ngIf="lakeWeatherLabel(l) as wx">{{ wx }}</span>
             </li>
             <li class="ll-empty" *ngIf="lakesOf(col.size).length === 0">brak akwenów</li>
@@ -48,6 +50,16 @@
         <span>Boty na akwenie</span>
         <input type="checkbox" class="switch" name="createBots" [(ngModel)]="createBots" />
       </label>
+      <div class="create-row create-season">
+        <span>Pora roku</span>
+        <div class="seg" role="radiogroup" aria-label="Pora roku">
+          @for (s of seasonOptions; track s.value) {
+            <button type="button" role="radio" [class.active]="createSeason === s.value" [title]="s.hint"
+              [attr.aria-checked]="createSeason === s.value" (click)="setCreateSeason(s.value)">{{ s.icon }} {{ s.label }}</button>
+          }
+        </div>
+      </div>
+      <p class="create-hint create-season-hint">{{ createSeasonHint }}</p>
       <div class="create-row create-wind">
         <span>Kierunek wiatru</span>
         <div class="wind-rose" role="radiogroup" aria-label="Kierunek wiatru">
@@ -104,7 +116,13 @@
           }
         </div>
       }
-      <p class="create-hint">Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli, w huraganie (65 kn, fale ponad 12 m) lepiej nie wypływać.</p>
+      <p class="create-hint">
+        @if (createSeason === 'winter') {
+          Zimą burz nie ma, a sztorm (zamieć) na lodzie wymaga luzowania szotów, bo bojer łatwo się kładzie.
+        } @else {
+          Zmienna pogoda ma prognozy i ostrzeżenia; burza i sztorm wymagają refowania żagli, w huraganie (65 kn, fale ponad 12 m) lepiej nie wypływać.
+        }
+      </p>
       <div class="create-actions">
         <button type="button" class="secondary" (click)="backToBrowser()">Wstecz</button>
         <button type="button" class="primary" (click)="createLake()">Stwórz i wpłyń</button>
@@ -116,9 +134,12 @@
     <div class="lake-browser">
       <div class="browser-card vessel-card">
         <div class="browser-head">
-          <h2>Wybierz jednostkę</h2>
+          <h2>{{ winter ? 'Wybierz jednostkę na lód' : 'Wybierz jednostkę' }}</h2>
           <button type="button" class="browser-close" (click)="closeVesselPicker()">✕</button>
         </div>
+        @if (winter) {
+          <p class="vessel-season">❄️ Jezioro jest zamarznięte: pływają tylko bojery i deski na łyżwach.</p>
+        }
         @if (vesselLockMs > 0) {
           <p class="vessel-lock">⚔ Jesteś w walce — zmiana jednostki możliwa za {{ (vesselLockMs / 1000) | number: '1.0-0' }} s.</p>
         }
@@ -136,6 +157,7 @@
               </span>
               <span class="vo-meta">
                 {{ v.gunsPerSide ? v.gunsPerSide + ' dział. na burtę' : 'bez dział' }}
+                @if (v.crew) { · załoga: {{ v.crew }} }
                 @if (v.minWindKnots) { · od {{ v.minWindKnots }} kn wiatru }
                 @if (v.planingKnots) { · ślizg od {{ v.planingKnots }} kn }
                 @if (v.meta) { · {{ v.meta }} }
@@ -217,12 +239,16 @@
   </header>
 
   <div class="kbd-help" *ngIf="boardKind === 'windsurf'">
-    <span><b>A</b>/<b>D</b> pochyl deskę (skręt; w ślizgu mocniej)</span>
+    <span><b>A</b>/<b>D</b> pochyl deskę (skręt{{ winter ? ': łyżwy tną lód' : '; w ślizgu mocniej' }})</span>
     <span><b>W</b>/<b>S</b> szot: dociągnij / luzuj &middot; <b>X</b> puść żagiel</span>
     <span><b>Q</b>/<b>E</b> maszt do dziobu (odpadanie) / do rufy (ostrzenie)</span>
-    <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
+    @if (winter) {
+      <span><b>G</b> postaw / połóż pędnik &middot; na lodzie nie ma fali do wybicia</span>
+    } @else {
+      <span><b>G</b> wyciągnij / połóż pędnik &middot; <b>Spacja</b> wybicie z fali</span>
+    }
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
-    <span><b>T</b> auto-szot &middot; pędnik położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+    <span><b>T</b> auto-szot &middot; pędnik położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <div class="kbd-help" *ngIf="boardKind === 'kite'">
@@ -230,8 +256,8 @@
     <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec skręca i leci tam, gdzie ma nos (trzymane = pętla); puszczony leci prosto i staje na krawędzi okna &middot; <b>T</b> autopilot</span>
     <span><b>W</b>/<b>S</b> bar: więcej / mniej mocy &middot; <b>X</b> pełny depower</span>
     <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca</span>
-    <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie</span>
-    <span>latawiec położony na płyciźnie / plaży: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
+    <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie{{ winter ? ' (lód jest twardy!)' : '' }}</span>
+    <span>latawiec położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
@@ -251,7 +277,15 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
-  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor">
+  <div class="kbd-help" *ngIf="vessel.iceboat">
+    <span><b>A</b>/<b>D</b> płoza sterowa (potrzebna prędkość; przy dużej skręcaj łagodnie)</span>
+    <span><b>G</b> postaw żagiel &middot; <b>Shift+G</b> zrzuć &middot; <b>W</b>/<b>S</b> szot &middot; <b>X</b> puść szot</span>
+    <span>hamowanie: tylko ostrząc do wiatru &middot; <b>K</b> hamulec postojowy (przy nabrzeżu: naprawa)</span>
+    <span><b>T</b> auto-szot (luzuje, gdy nawietrzna płoza idzie w górę)</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
+  </div>
+  <div class="kbd-help" *ngIf="!boardKind && !vessel.motor && !vessel.iceboat">
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
@@ -334,6 +368,7 @@
         [keyboardEnabled]="keyboardEnabled"
         [sharedMarks]="(sharedMarks$ | async) ?? []"
         [myMarks]="(myMarks$ | async) ?? []"
+        [season]="season"
         (placeMark)="onPlaceMark($event)"
         (removeMark)="onRemoveMark($event)">
       </app-water-canvas>
@@ -363,6 +398,7 @@
             [keyboardEnabled]="keyboardEnabled"
             [sharedMarks]="(sharedMarks$ | async) ?? []"
             [myMarks]="(myMarks$ | async) ?? []"
+            [season]="season"
             (webglUnavailable)="onWebglUnavailable()"
             (qualityFallback)="onQualityFallback($event)">
           </app-scene-3d>

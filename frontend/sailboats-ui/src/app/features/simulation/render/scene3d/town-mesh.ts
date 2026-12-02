@@ -9,6 +9,8 @@ import { TerrainRelief } from './terrain-mesh';
 // Houses are drawn at their layout size (one world unit ~ 5 m: a rider is
 // ~0.4 units tall), with doors and windows sized for people: a door of
 // 1 x 2.1 m, windows of 1 x 1.1 m with the sill a metre up.
+/** Snow lying on the roofs in winter (the roof's own colour shows a little at the eaves). */
+const ROOF_SNOW = new THREE.Color('#f2f6fa');
 const WINDOW_WIDTH = 0.2;
 const WINDOW_HEIGHT = 0.22;
 const WINDOW_SILL = 0.2;
@@ -80,8 +82,10 @@ export class TownMesh {
     this.postGeo = new THREE.CylinderGeometry(PIER_POST_RADIUS, PIER_POST_RADIUS, 1, 6);
   }
 
-  build(towns: readonly TownLayout[], field: TerrainField, relief: TerrainRelief): void {
+  /** `winter`: the roofs under snow. */
+  build(towns: readonly TownLayout[], field: TerrainField, relief: TerrainRelief, winter = false): void {
     this.clear();
+    this.plazaMat.color.set(winter ? '#eef3f8' : '#cbbf9f');
     const houses = towns.reduce((n, t) => n + t.houses.length, 0);
     const piers = towns.filter((t) => t.pier).length;
 
@@ -121,7 +125,7 @@ export class TownMesh {
             this.s.set(h.length + ROOF_OVERHANG * 2, h.roofHeight, h.width + ROOF_OVERHANG * 2),
           );
           roofs.setMatrixAt(k, this.m);
-          roofs.setColorAt(k, this.c.set(h.roofColor));
+          roofs.setColorAt(k, winter ? this.c.set(h.roofColor).lerp(ROOF_SNOW, 0.88) : this.c.set(h.roofColor));
           // Along the ridge (ux, uy) and out of the long walls (nx, ny).
           const ux = Math.cos(h.angle);
           const uy = Math.sin(h.angle);

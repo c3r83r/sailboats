@@ -36,6 +36,8 @@ export class Locals2D {
   private readonly lift = createJumpLift2D();
   private readonly main: SailControl = { deploy: 1, sheet: 0.8, side: 0 };
   private readonly cond: BeachConditions = { windDirection: 0, windStrength: 0, daylight: 1, waveHeight: 0.4 };
+  /** A frozen lake this frame. */
+  private winter = false;
   private readonly colors = new Map<string, VesselColors>();
   private readonly lee = new Map<string, number>();
   private readonly drawn = new Set<string>();
@@ -69,7 +71,10 @@ export class Locals2D {
     windStrength: number,
     daylight: number,
     waveHeight: number | undefined,
+    /** A frozen lake: the riders are on skates, on the ice. */
+    winter = false,
   ): void {
+    this.winter = winter;
     if (map !== this.mapRef) {
       this.mapRef = map;
       this.life = beachLifeFor(map);
@@ -145,7 +150,8 @@ export class Locals2D {
     main.deploy = r.rigDown ? 0 : 1;
     main.sheet = r.sheet;
     f.key = r.id;
-    f.vessel = r.vessel;
+    // Winter: the same riders on skates (the ice-board drawings: blades, no spray, no wading).
+    f.vessel = this.winter ? (r.vessel === 'kite' ? 'ice_kite' : 'ice_windsurf') : r.vessel;
     f.isPlayer = false;
     f.color = this.colorOf(r.id);
     f.windAngleLocal = windAngleLocal;

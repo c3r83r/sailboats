@@ -149,6 +149,11 @@ describe('vessel models', () => {
       luxcat: 0,
       trimaran: 0,
       motoryacht: 0,
+      iceboat_dn: 0,
+      iceboat_duo: 0,
+      iceboat_classic: 0,
+      ice_windsurf: 0,
+      ice_kite: 0,
     };
     for (const vessel of VESSEL_ORDER) {
       expect(factory.createBoat('g', false, vessel).cannonPivots.length).toBe(guns[vessel]);

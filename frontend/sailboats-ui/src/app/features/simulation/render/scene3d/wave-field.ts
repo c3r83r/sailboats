@@ -336,8 +336,25 @@ export class WaveField {
     return this.sF;
   }
 
+  /**
+   * A frozen lake: no waves at all - every sample is the flat ice sheet
+   * (height 0, normal straight up), whatever the wind and the sea state say.
+   */
+  setFrozen(frozen: boolean): void {
+    this.frozen = frozen;
+  }
+
+  get isFrozen(): boolean {
+    return this.frozen;
+  }
+
+  private frozen = false;
+
   /** Surface height at world (x, z) and time t. */
   height(wx: number, wz: number, t: number): number {
+    if (this.frozen) {
+      return 0;
+    }
     const along = wx * this.dx + wz * this.dz;
     const cross = -wx * this.dz + wz * this.dx;
     const a = this.gustFactor * this.heightScale;
@@ -363,6 +380,13 @@ export class WaveField {
    * central differences over the shoal reach.
    */
   sampleInto(wx: number, wz: number, t: number, pos: Float32Array, nrm: Float32Array, i: number): void {
+    if (this.frozen) {
+      pos[i + 1] = 0;
+      nrm[i] = 0;
+      nrm[i + 1] = 1;
+      nrm[i + 2] = 0;
+      return;
+    }
     const dx = this.dx;
     const dz = this.dz;
     const a = this.gustFactor * this.heightScale;
@@ -431,6 +455,15 @@ export class WaveField {
     nrm: Float32Array,
     shoal: Float32Array | null,
   ): void {
+    if (this.frozen) {
+      for (let o = 0, n = 3 * cols * rows; o < n; o += 3) {
+        pos[o + 1] = 0;
+        nrm[o] = 0;
+        nrm[o + 1] = 1;
+        nrm[o + 2] = 0;
+      }
+      return;
+    }
     const dx = this.dx;
     const dz = this.dz;
     const a = this.gustFactor * this.heightScale;

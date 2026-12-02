@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { clamp, hashId, RAD2DEG, smoothingFactor } from '../../shared/sim-math';
 import { BoardDesign, DESIGN_CANVAS, KITE_TUBE_LIGHT, boardDesign, kiteBays, paintDesign } from '../board-designs';
 import { KITE_LINE_LENGTH, WindowVec, estimateKiteElevationDeg, kiteNoseVector, kiteOffset, parkedKiteHeading } from '../sim-render-utils';
@@ -243,6 +244,8 @@ export class KiteKit implements VesselKit {
     private readonly res: ModelResources,
     private readonly shaper: SailShaper,
     private readonly sprayKit: SprayKit,
+    /** The class the visuals are built for (the same kit on skates is 'ice_kite'). */
+    private readonly vessel: VesselClass = 'kite',
   ) {
     this.rider = new RiderKit(res);
     // The body between the outer struts and the wingtip panels (both printed with the design).
@@ -268,7 +271,7 @@ export class KiteKit implements VesselKit {
 
   create(boatId: string, highlighted: boolean): BoatVisual {
     const hull = (highlighted ? this.hullGlow : this.hull).clone();
-    const visual = new BoatVisual('kite', hull, highlighted, KB_LABEL_Y, 0.12);
+    const visual = new BoatVisual(this.vessel, hull, highlighted, KB_LABEL_Y, 0.12);
     const decalMat = this.res.styleOwned(identityMaterial(boatId), 0.6);
     const board = new THREE.Group();
     visual.body.remove(hull);

@@ -1,5 +1,5 @@
 import type { PerspectiveCamera } from 'three';
-import { GraphicsQuality, LightningStrike, WeatherState } from '../../../../store/simulation/simulation.models';
+import { GraphicsQuality, LightningStrike, Season, WeatherState } from '../../../../store/simulation/simulation.models';
 import { Environment } from '../weather-visuals';
 import type { QualityProfile } from './quality';
 import { WaveField } from './wave-field';
@@ -54,6 +54,13 @@ export interface FrameContext {
   worldWidth: number;
   /** The chase camera, already placed for this frame. */
   camera: PerspectiveCamera;
+  /** Season of the lake (missing = summer): in winter it is frozen and snowy. */
+  season?: Season;
+}
+
+/** A frozen (winter) lake this frame. */
+export function frozenLake(frame: Pick<FrameContext, 'season'>): boolean {
+  return frame.season === 'winter';
 }
 
 /**

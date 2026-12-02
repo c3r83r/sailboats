@@ -1,10 +1,15 @@
 import * as THREE from 'three';
-import { WorldMap } from '../../../../store/simulation/simulation.models';
+import { VesselClass, WorldMap } from '../../../../store/simulation/simulation.models';
 import { deg2rad, pointOfSailBeta, smoothingFactor } from '../../shared/sim-math';
-import { BeachConditions, BeachLife, BeachObstacle, LocalRider, beachLifeFor } from '../locals/beach-life';
+import { BeachConditions, BeachLife, BeachObstacle, LocalRider, LocalVessel, beachLifeFor } from '../locals/beach-life';
 import { windGust } from '../sim-render-utils';
 import { BoatModelFactory, BoatVisual, RigParams, createRigParams } from './boat-model-factory';
-import { FrameContext, VIEW_RADIUS } from './scene-types';
+import { FrameContext, VIEW_RADIUS, frozenLake } from './scene-types';
+
+/** A local rider's craft: their board, or in winter the same on skates. */
+export function localVessel(vessel: LocalVessel, winter: boolean): VesselClass {
+  return winter ? (vessel === 'kite' ? 'ice_kite' : 'ice_windsurf') : vessel;
+}
 
 /** A rider gets a model within this distance of the view's centre (world units) and loses it past the second. */
 const SHOW_RADIUS = VIEW_RADIUS + 4;
@@ -42,6 +47,8 @@ export class LocalsLayer {
   private picked = new Uint8Array(0);
   private life: BeachLife | null = null;
   private mapRef: WorldMap | null = null;
+  /** A frozen lake: the riders' boards stand on skates. */
+  private winter = false;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -61,8 +68,10 @@ export class LocalsLayer {
 
   /** Advances the beach life and poses the riders near the view (call once per frame). */
   update(frame: FrameContext, map: WorldMap | null, boats: readonly BeachObstacle[]): void {
-    if (map !== this.mapRef) {
+    const winter = frozenLake(frame);
+    if (map !== this.mapRef || winter !== this.winter) {
       this.mapRef = map;
+      this.winter = winter;
       this.life = beachLifeFor(map);
       this.clear();
     }
@@ -74,7 +83,8 @@ export class LocalsLayer {
     cond.windDirection = frame.windDirection;
     cond.windStrength = frame.windStrength;
     cond.daylight = frame.env.daylight;
-    cond.waveHeight = frame.weather?.waveHeight ?? 0.4;
+    // A frozen lake: the riders come out on skates and ride the flat ice.
+    cond.waveHeight = winter ? 0 : frame.weather?.waveHeight ?? 0.4;
     // Nobody further than this ever gets a model: out of sight for the beach life.
     cond.viewX = frame.focusX;
     cond.viewY = frame.focusY;
@@ -93,7 +103,7 @@ export class LocalsLayer {
         continue;
       }
       if (!visual) {
-        visual = this.factory.createBoat(r.id, false, r.vessel);
+        visual = this.factory.createBoat(r.id, false, localVessel(r.vessel, this.winter));
         visual.heelRad = deg2rad(r.heelDeg);
         this.visuals.set(r.id, visual);
         this.scene.add(visual.group);
@@ -208,7 +218,7 @@ export class LocalsLayer {
     p.ramp = r.ramp;
     p.richFx = frame.quality !== 'low';
     p.walking = r.walking;
-    p.ashore = r.ashore;
+    p.ashore = r.ashore || this.winter; // on the ice nobody wades
     p.speed = r.speed;
     p.stowed = r.stowed;
     p.kiteHeading = r.kiteHeading;

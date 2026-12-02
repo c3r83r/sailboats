@@ -1,5 +1,6 @@
 package com.sailboats.simulation.model;
 
+import com.sailboats.common.dto.Season;
 import java.util.Locale;
 
 /**
@@ -52,7 +53,27 @@ public enum VesselClass {
     // the drive itself is in service/MotorYacht.
     MOTORYACHT(  "motoryacht", 13.5, 0.020,  34,   0,       90,     8000,     220, 0,    0,    1.80,  1.60, 1.00,      0,      0,      1.0,
         new double[] {0, 180},
-        new double[] {0, 0});
+        new double[] {0, 0}),
+    // Winter (frozen lake) craft. Iceboats (bojery) sail on IceSailing's
+    // apparent-wind model: maxSpd is the hard cap, turn the runner steering
+    // rate at speed, heelGain the hiking (deg per unit of side force above the
+    // lift-off), and the polar only the terminal speed / true wind by course for
+    // the bots and the HUD. Ice boards ride the board physics on the ice.
+    ICEBOAT_DN(  "iceboat_dn", 14.0, 0.05,  95,   1.6,     30,     3500,     50,  0,    0,    0.38,  0.34, 1.00,      0,      0,      1.0,
+        new double[] {0, 25, 30, 35, 45, 60, 90, 110, 135, 160, 180},
+        new double[] {0, 0, 2.9, 3.8, 5.5, 6.9, 7.4, 7.4, 7.0, 4.2, 1.3}),
+    ICEBOAT_DUO( "iceboat_duo", 13.5, 0.05, 80,   1.8,     32,     4500,     70,  0,    0,    0.55,  0.50, 1.00,      0,      0,      1.0,
+        new double[] {0, 25, 30, 35, 45, 60, 90, 110, 135, 160, 180},
+        new double[] {0, 0, 2.6, 3.5, 5.1, 6.4, 6.9, 6.8, 6.5, 2.7, 1.2}),
+    ICEBOAT_CLASSIC("iceboat_classic", 15.0, 0.05, 50, 2.0, 30,     6000,     120, 0,    0,    1.20,  1.10, 1.00,      0,      0,      1.0,
+        new double[] {0, 27, 32, 37, 47, 62, 90, 110, 135, 160, 180},
+        new double[] {0, 0, 3.0, 4.0, 5.8, 7.5, 7.9, 7.9, 7.5, 2.2, 1.0}),
+    ICE_WINDSURF("ice_windsurf", 8.0,  0.100,  110,  30,      50,     2500,     40,  0,    0,    0.40,  0.35, 2.00,      0,      0,      1.0,
+        new double[] {0, 35, 45, 55, 70, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 1.2, 2.0, 2.8, 3.2, 3.3, 2.8, 2.0, 1.4}),
+    ICE_KITE(    "ice_kite",  8.5,  0.150,  130,  26,      55,     3000,     40,  0,    0,    0.40,  0.35, 4.50,      4.0,    0,      1.0,
+        new double[] {0, 32, 40, 48, 60, 90, 120, 145, 165, 180},
+        new double[] {0, 0, 0.55, 0.85, 1.05, 1.15, 1.10, 0.90, 0.65, 0.50});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
     public static final double KITE_OVERPOWER = 3.6;
@@ -170,14 +191,14 @@ public enum VesselClass {
         return this == JETSKI || this == MOTORYACHT;
     }
 
-    /** Boards (windsurf, kite): a rider, a rig that can lie in the water, no anchor. */
+    /** Boards (windsurf, kite; on water or on ice): a rider, a rig that can lie down, no anchor. */
     public boolean board() {
-        return this == WINDSURF || this == KITE;
+        return windsurf() || kite();
     }
 
-    /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran). */
+    /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran; on ice the iceboats too). */
     public boolean shallowDraft() {
-        return board() || this == JETSKI || this == CATAMARAN;
+        return board() || this == JETSKI || this == CATAMARAN || iceboat();
     }
 
     /** Sailing multihulls (catamarans, the trimaran): heel and capsize follow service/Multihulls. */
@@ -202,6 +223,11 @@ public enum VesselClass {
             case CATAMARAN -> 0.35;
             case LUXCAT, MOTORYACHT -> 1.4;
             case TRIMARAN -> 1.5;
+            // Ice craft are light frames on runners (but they close fast).
+            case ICE_WINDSURF, ICE_KITE -> 0.2;
+            case ICEBOAT_DN -> 0.3;
+            case ICEBOAT_DUO -> 0.4;
+            case ICEBOAT_CLASSIC -> 0.7;
             default -> 1.0;
         };
     }
@@ -314,5 +340,63 @@ public enum VesselClass {
 
     public double planingBoost() {
         return planingBoost;
+    }
+
+    // ---- Seasons --------------------------------------------------------------
+
+    /** Iceboats (bojery): a sail on three runners (physics in IceSailing). */
+    public boolean iceboat() {
+        return this == ICEBOAT_DN || this == ICEBOAT_DUO || this == ICEBOAT_CLASSIC;
+    }
+
+    /** Ice craft: only on a frozen lake. Everything else only on open water. */
+    public boolean ice() {
+        return iceboat() || this == ICE_WINDSURF || this == ICE_KITE;
+    }
+
+    /** A kite (on water or on skates): the kite flight and its wind window. */
+    public boolean kite() {
+        return this == KITE || this == ICE_KITE;
+    }
+
+    /** A windsurf rig (on water or on skates). */
+    public boolean windsurf() {
+        return this == WINDSURF || this == ICE_WINDSURF;
+    }
+
+    /**
+     * The craft a sailor of this one takes out in {@code season}: itself when it
+     * belongs there, else its counterpart (on ice the yacht becomes the
+     * two-person iceboat, the schooner, the luxury catamaran, the trimaran and
+     * the motor yacht the big classic one, the dinghy and the jet ski the
+     * one-person DN, the boards go on skates; any other summer craft (the beach
+     * catamaran) the two-person iceboat; and back again on open water).
+     */
+    public VesselClass forSeason(Season season) {
+        boolean frozen = Season.orSummer(season).frozen();
+        if (frozen == ice()) {
+            return this;
+        }
+        return frozen ? onIce() : onWater();
+    }
+
+    private VesselClass onIce() {
+        return switch (this) {
+            case SCHOONER, LUXCAT, TRIMARAN, MOTORYACHT -> ICEBOAT_CLASSIC; // the big ones: the big crew boat
+            case OMEGA, JETSKI -> ICEBOAT_DN;
+            case WINDSURF -> ICE_WINDSURF;
+            case KITE -> ICE_KITE;
+            default -> ICEBOAT_DUO;
+        };
+    }
+
+    private VesselClass onWater() {
+        return switch (this) {
+            case ICEBOAT_DN -> OMEGA;
+            case ICEBOAT_CLASSIC -> SCHOONER;
+            case ICE_WINDSURF -> WINDSURF;
+            case ICE_KITE -> KITE;
+            default -> SLOOP;
+        };
     }
 }

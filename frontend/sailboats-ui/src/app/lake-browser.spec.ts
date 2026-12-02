@@ -96,4 +96,108 @@ describe('lake browser', () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: SimulationActions.createLake.type, size: 'GIGA' }));
     fixture.destroy();
   });
+
+  it('chooses the season of a new lake (summer by default) and marks winter lakes in the list', () => {
+    const store = TestBed.inject(Store);
+    store.dispatch(
+      SimulationActions.snapshotReceived({
+        snapshot: {
+          serverTime: 1,
+          windDirection: 90,
+          windStrength: 5,
+          boats: [],
+          lakes: [lake('s', 'SMALL', 5), { ...lake('w', 'SMALL', 5), name: 'Mroźny', season: 'winter' }],
+        },
+      }),
+    );
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    app.showLakeBrowser = true;
+    fixture.detectChanges();
+    const items = Array.from(fixture.nativeElement.querySelectorAll('.lake-list li')) as HTMLElement[];
+    const winter = items.find((li) => li.textContent?.includes('Mroźny')) as HTMLElement;
+    expect(winter.classList).toContain('winter');
+    expect(winter.textContent).toContain('❄️ zima');
+    expect(items.find((li) => li.textContent?.includes('Akwen s'))?.textContent).not.toContain('zima');
+
+    app.openCreatePanel('SMALL');
+    fixture.detectChanges();
+    const seasons = Array.from(fixture.nativeElement.querySelectorAll('.create-season button')) as HTMLButtonElement[];
+    expect(seasons.map((b) => b.textContent?.trim())).toEqual(['☀️ Lato', '❄️ Zima']);
+    expect(seasons[0].classList).toContain('active');
+    const dispatch = jest.spyOn(store, 'dispatch');
+    const lastCreate = () =>
+      dispatch.mock.calls
+        .map((c) => c[0] as { type: string })
+        .filter((a) => a.type === SimulationActions.createLake.type)
+        .pop();
+    app.createLake();
+    expect(lastCreate()).toEqual(expect.objectContaining({ season: 'summer' }));
+
+    app.openLakeBrowser();
+    app.openCreatePanel('SMALL');
+    app.createWeatherMode = 'fixed';
+    app.createWeatherRegime = 'thunderstorm';
+    fixture.detectChanges();
+    (Array.from(fixture.nativeElement.querySelectorAll('.create-season button')) as HTMLButtonElement[])[1].click();
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('.browser-card.create') as HTMLElement;
+    expect(panel.textContent).toContain('Zamarznięte jezioro');
+    // No thunderstorms to fix in winter: heavy snow showers instead.
+    expect(app.createWeatherRegime).toBe('showers');
+    expect(app.weatherRegimeOptions.map((o) => o.value)).not.toContain('thunderstorm');
+    expect(panel.textContent).toContain('Przelotny śnieg');
+    app.createLake();
+    expect(lastCreate()).toEqual(expect.objectContaining({ season: 'winter', weather: { mode: 'fixed', regime: 'showers' } }));
+    fixture.destroy();
+  });
+
+  it('offers only the ice craft on a frozen lake', () => {
+    const store = TestBed.inject(Store);
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const names = () => {
+      app.openVesselPicker();
+      fixture.detectChanges();
+      const out = (Array.from(fixture.nativeElement.querySelectorAll('.vessel-option .vo-name')) as HTMLElement[]).map((e) => e.textContent?.trim());
+      app.closeVesselPicker();
+      fixture.detectChanges();
+      return out;
+    };
+    expect(names()).toEqual([
+      'Jacht',
+      'Dwumasztowiec',
+      'Omega',
+      'Windsurfing',
+      'Kitesurfing',
+      'Skuter wodny',
+      'Katamaran',
+      'Katamaran luksusowy',
+      'Trimaran oceaniczny',
+      'Luksusowa motorówka',
+    ]);
+    store.dispatch(
+      SimulationActions.snapshotReceived({
+        snapshot: {
+          serverTime: 2,
+          windDirection: 90,
+          windStrength: 5,
+          season: 'winter',
+          yourBoatId: 'user-1',
+          boats: [{ boatId: 'user-1', x: 5, y: 5, heading: 0, speed: 0, rudder: 0, sailTrim: 0, vessel: 'iceboat_duo' }],
+        },
+      }),
+    );
+    fixture.detectChanges();
+    expect(app.winter).toBe(true);
+    expect(names()).toEqual(['Bojer DN', 'Bojer dwuosobowy', 'Bojer klasyczny', 'Windsurfing na łyżwach', 'Kite na łyżwach']);
+    expect(app.vessel.iceboat).toBe(true);
+    // Back on open water (no season in the frame = summer): the summer craft again.
+    store.dispatch(SimulationActions.snapshotReceived({ snapshot: { serverTime: 3, windDirection: 90, windStrength: 5, boats: [] } }));
+    fixture.detectChanges();
+    expect(names()).toContain('Jacht');
+    fixture.destroy();
+  });
 });

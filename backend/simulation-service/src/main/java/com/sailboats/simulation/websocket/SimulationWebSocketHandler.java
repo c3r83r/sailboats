@@ -2,6 +2,7 @@ package com.sailboats.simulation.websocket;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.SimulationSnapshotDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
@@ -137,8 +138,8 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
             case "createLake" -> {
                 if (connection.lakeOps.tryConsume()) {
                     LakeSize size = LakeSize.fromString(payload.size(), LakeSize.SMALL);
-                    simulationEngine.createAndJoinLake(
-                        boatId, size, payload.bots(), payload.windDirection(), payload.name(), payload.weather());
+                    simulationEngine.createAndJoinLake(boatId, size, payload.bots(), payload.windDirection(),
+                        payload.name(), payload.weather(), Season.fromId(payload.season(), Season.SUMMER));
                 }
             }
             case "chooseVessel" -> {
@@ -296,6 +297,9 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         envelope.put("lakeBoats", snapshot.lakeBoats());
         envelope.put("lakeCapacity", snapshot.lakeCapacity());
         envelope.put("lakeTotal", snapshot.lakeTotal());
+        if (snapshot.season() != null && snapshot.season() != Season.SUMMER) {
+            envelope.put("season", snapshot.season()); // absent = summer
+        }
         if (snapshot.weather() != null) {
             envelope.put("weather", snapshot.weather());
         }
@@ -359,12 +363,13 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
     }
 
     // Marks: `shared` (placeMark, clearMarks), the spot `x` / `y` (placeMark;
-    // both absent = at the boat) and the mark `id` (removeMark).
+    // both absent = at the boat) and the mark `id` (removeMark). `season`:
+    // createLake ("summer" / "winter"; absent = summer).
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
                           String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
-                          boolean shared, Double x, Double y, String id) {
+                          boolean shared, Double x, Double y, String id, String season) {
     }
 }

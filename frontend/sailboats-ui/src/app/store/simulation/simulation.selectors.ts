@@ -32,6 +32,7 @@ export const selectMyMarks = createSelector(selectSimulationState, (state) => st
 export const selectPlayerBoatId = createSelector(selectSimulationState, (state) => state.playerBoatId);
 export const selectControls = createSelector(selectSimulationState, (state) => state.controls);
 export const selectLakes = createSelector(selectSimulationState, (state) => state.lakes);
+export const selectSeason = createSelector(selectSimulationState, (state) => state.season);
 
 export const selectWind = createSelector(selectWindDirection, selectWindStrength, (direction, strength) => ({
   direction,
