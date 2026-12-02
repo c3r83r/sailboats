@@ -48,6 +48,13 @@ export function foilDeckInfo(spec: VesselSpec, boat: BoatState | null | undefine
   };
 }
 
+/**
+ * Up on the foil a sailboat (Moth, cat, trimaran) sails in its own wind: the
+ * apparent wind comes from far forward, and the hard-sheeted sails flog only
+ * closer to the bow than this (deg), not at the boat's no-go angle.
+ */
+export const FOIL_LUFF_DEG = 12;
+
 /** Flying too close to where the foil breaks the surface. */
 export function foilTooHigh(info: FoilDeckInfo): boolean {
   return info.foiling && info.height > info.rideHeight + 0.6 * (info.breach - info.rideHeight);

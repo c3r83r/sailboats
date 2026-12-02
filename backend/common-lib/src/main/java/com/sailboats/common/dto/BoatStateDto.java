@@ -127,6 +127,10 @@ public record BoatStateDto(
     String splashdown,
     Boolean pumping,
     // Wingfoil only: the size of the hand-held wing (m2, 3..7), picked for the wind.
-    Double wingSize
+    Double wingSize,
+    // Surfers only: where the swell travels, relative to the board's nose (deg,
+    // -180..180, + = to the right; 0 = the wave comes from behind, as it should
+    // when paddling for it). Omitted without a swell.
+    Double surfDir
 ) {
 }

@@ -1,6 +1,7 @@
 package com.sailboats.simulation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import com.sailboats.simulation.model.BoatState;
 import com.sailboats.simulation.model.VesselClass;
@@ -15,9 +16,14 @@ class SurfingTest {
 
     /** A running sea of the given wave height, waves travelling toward +y (90 deg). */
     private static SeaState sea(double waveHeight) {
+        return sea(waveHeight, 4.31);
+    }
+
+    /** The same with the swell's period (s): a longer one runs faster. */
+    private static SeaState sea(double waveHeight, double period) {
         SeaState sea = new SeaState();
         for (int t = 0; t <= 200; t++) {
-            sea.update(T0 + t * 50L, 90, 5, waveHeight, 4.31, false);
+            sea.update(T0 + t * 50L, 90, 5, waveHeight, period, false);
         }
         return sea;
     }
@@ -73,7 +79,7 @@ class SurfingTest {
         return faceAt(sea, now, t, DEEP);
     }
 
-    /** Paddles toward the waves and pops up in the middle of the window. */
+    /** Paddles with the waves (they come from behind) and pops up in the middle of the window. */
     private static void paddleAndPop(Run run, double wantT) {
         run.boat.setThrottle(1);
         for (int i = 0; i < 20 * 40; i++) {
@@ -104,6 +110,71 @@ class SurfingTest {
         assertThat(run.boat.getSurfState()).isEqualTo(Surfing.RIDING);
         double mean = (run.boat.getY() - y0) / ((run.now - t0) / 1000.0);
         assertThat(mean).isBetween(0.75 * c, 1.3 * c);
+    }
+
+    @Test
+    void aLongFastSwellIsCaughtWithAStrongPaddleAndTheFacesPush() {
+        SeaState sea = sea(1.0, 9.0);
+        double[] sw = new double[7];
+        sea.swellAt(0, 0, T0 + 10_000, DEEP, sw);
+        assertThat(sw[2]).as("the swell runs at over 2.5x the paddle").isGreaterThan(2.5 * Surfing.PADDLE_MAX);
+        assertThat(sw[5]).isGreaterThanOrEqualTo(Surfing.MIN_WAVE_M);
+        Run run = new Run(sea, surfer(VesselClass.SURFING, 0));
+        run.boat.setY(faceAt(sea, run.now, 0.9));
+        paddleAndPop(run, 0.6);
+        assertThat(run.boat.getSurfState()).isEqualTo(Surfing.RIDING);
+    }
+
+    @Test
+    void theDeckIsToldWhereTheSwellTravelsRelativeToTheBoard() {
+        SeaState sea = sea(1.33);
+        double[] sw = new double[7];
+        sea.swellAt(0, 0, T0 + 10_000, DEEP, sw);
+        double travel = Math.toDegrees(Math.atan2(sw[1], sw[0]));
+        // Lined up: the board points where the swell travels, the wave comes from behind.
+        BoatState with = surfer(VesselClass.SURFING, 0);
+        with.setHeading(travel);
+        new Surfing().step(with, sea, DEEP, T0 + 10_000, DT);
+        assertThat(with.getSurfDir()).isCloseTo(0, within(0.5));
+        // The swell goes off to the right (the heading grows toward it, as D turns the board).
+        BoatState across = surfer(VesselClass.SURFING, 0);
+        across.setHeading(travel - 90);
+        new Surfing().step(across, sea, DEEP, T0 + 10_000, DT);
+        assertThat(across.getSurfDir()).isCloseTo(90, within(0.5));
+        // Paddling into it.
+        BoatState against = surfer(VesselClass.SURFING, 0);
+        against.setHeading(travel + 180);
+        new Surfing().step(against, sea, DEEP, T0 + 10_000, DT);
+        assertThat(Math.abs(against.getSurfDir())).isCloseTo(180, within(0.5));
+    }
+
+    @Test
+    void theDropInStraightDownASteepFaceIsNotANoseDiveYet() {
+        SeaState sea = sea(5.5);
+        Run run = new Run(sea, surfer(VesselClass.SURFING, 0));
+        run.boat.setY(faceAt(sea, run.now, 0.5));
+        run.boat.setSurfState(Surfing.RIDING);
+        run.boat.setSurfSince(run.now);
+        run.boat.setSpeed(3);
+        for (int i = 0; i < 20; i++) { // the first second after the pop-up
+            run.tick();
+        }
+        assertThat(run.boat.getSurfState()).isEqualTo(Surfing.RIDING);
+    }
+
+    @Test
+    void aLatePopUpOnASteepFaceThatIsNotBreakingOnlyMissesTheWave() {
+        SeaState sea = sea(3.0);
+        BoatState b = surfer(VesselClass.SURFING, faceAt(sea, T0 + 10_000, 0.04));
+        double[] sw = new double[7];
+        sea.swellAt(b.getX(), b.getY(), T0 + 10_000, DEEP, sw);
+        assertThat(sw[4]).as("steep").isGreaterThan(Surfing.LATE_WIPEOUT_SLOPE);
+        assertThat(sw[6]).as("unbroken in deep water").isZero();
+        b.setSpeed(1.3);
+        b.setJumpLatch(2);
+        new Surfing().step(b, sea, DEEP, T0 + 10_000, DT);
+        assertThat(b.getSurfState()).isEqualTo(Surfing.PADDLE);
+        assertThat(b.getSurfNote()).isEqualTo("late");
     }
 
     @Test
@@ -259,7 +330,7 @@ class SurfingTest {
         Run run = new Run(sea, surfer(VesselClass.SURFING, 0));
         run.boat.setY(faceAt(sea, run.now, 0.5));
         run.boat.setSurfState(Surfing.RIDING);
-        run.boat.setSurfSince(run.now);
+        run.boat.setSurfSince(run.now - 5_000); // riding a while, past the drop-in: now pointed straight down
         run.boat.setSpeed(3);
         boolean wiped = false;
         for (int i = 0; i < 20 * 5 && !wiped; i++) {

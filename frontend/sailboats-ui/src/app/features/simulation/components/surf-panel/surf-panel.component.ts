@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, Input } from '@angular/core';
-import { MIN_CATCH_WAVE_M, SurfHud } from '../../helm/surf-helm';
+import { MIN_CATCH_WAVE_M, SurfHud, WAVE_LINED_UP_DEG } from '../../helm/surf-helm';
 
 /**
  * The surfer's deck (in place of the sailing control deck): what the board
@@ -28,6 +28,11 @@ import { MIN_CATCH_WAVE_M, SurfHud } from '../../helm/surf-helm';
         <div class="tile">
           <span class="lbl">Prędkość</span>
           <span class="val">{{ speedKnots | number : '1.0-0' }}<i>kn</i></span>
+        </div>
+        <div class="tile" *ngIf="h.waveRel !== null" [class.good]="linedUp(h.waveRel)"
+             [title]="'Strzałka: dokąd idzie fala względem dziobu (w górę = fala nadchodzi od tyłu)'">
+          <span class="lbl">Fala idzie</span>
+          <span class="val"><b class="arrow" [style.transform]="'rotate(' + h.waveRel + 'deg)'">&#8593;</b><i>{{ waveWord(h.waveRel) }}</i></span>
         </div>
         <div class="tile" *ngIf="h.flying || h.foilHeight > 0">
           <span class="lbl">Foil nad wodą</span>
@@ -76,6 +81,9 @@ import { MIN_CATCH_WAVE_M, SurfHud } from '../../helm/surf-helm';
       .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
       .tile { display: grid; gap: 2px; padding: 6px 8px; border-radius: 10px; background: rgba(4, 18, 33, 0.5); min-width: 0; }
       .tile.warn { box-shadow: inset 0 0 0 1px rgba(255, 99, 99, 0.6); }
+      .tile.good { box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.6); }
+      .arrow { display: inline-block; font-weight: 900; color: #ffd166; transition: transform 0.15s linear; }
+      .tile.good .arrow { color: #4ade80; }
       .lbl, .ml { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #8fc9e6; }
       .val { font-size: 1.15rem; font-weight: 800; }
       .val i { font-style: normal; font-size: 0.66rem; margin-left: 2px; color: #a8d8ee; }
@@ -100,6 +108,17 @@ export class SurfPanelComponent {
   @Input() hint = '';
 
   readonly minWave = MIN_CATCH_WAVE_M;
+
+  /** The swell comes from behind: lined up to paddle for it. */
+  linedUp(rel: number): boolean {
+    return Math.abs(rel) <= WAVE_LINED_UP_DEG;
+  }
+
+  /** The swell's travel in a word, relative to the board. */
+  waveWord(rel: number): string {
+    const a = Math.abs(rel);
+    return a <= WAVE_LINED_UP_DEG ? 'z tyłu ✓' : a >= 135 ? 'na ciebie' : rel > 0 ? 'w prawo' : 'w lewo';
+  }
 
   stateClass(state: SurfHud['state']): string {
     return state === 'riding' ? 'green' : state === 'catching' ? 'amber' : state === 'wipeout' || state === 'tiny' ? 'red' : '';

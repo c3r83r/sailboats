@@ -140,6 +140,8 @@ export interface BoatState {
   foilHeight?: number;
   surfNote?: string;
   surfPump?: number;
+  /** Surfers: where the swell travels relative to the board's nose (deg, + = right; 0 = from behind). */
+  surfDir?: number;
   /**
    * Foiling craft only: up on the foil (omitted when not), the hull's / board's
    * height above the water (m, omitted at 0), the splash-down that just ended a

@@ -23,7 +23,15 @@ import {
 } from './features/simulation/crew/crew';
 import { LoginComponent } from './features/auth/login.component';
 import { VESSELS, VesselSpec, hullFlying, isMultihull, vesselForSeason, vesselOf, vesselsForSeason } from './features/simulation/vessels/vessel-catalog';
-import { FoilControl, FoilDeckInfo, foilDeckInfo, foilHint, foilTooHigh, splashdownText } from './features/simulation/helm/foil-helm';
+import {
+  FOIL_LUFF_DEG,
+  FoilControl,
+  FoilDeckInfo,
+  foilDeckInfo,
+  foilHint,
+  foilTooHigh,
+  splashdownText,
+} from './features/simulation/helm/foil-helm';
 import {
   PACE_LABELS,
   PACE_ORDER,
@@ -958,7 +966,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private updateSurfHud(): void {
     const b = this.playerBoat;
     this.surfHud = this.vessel.surf && b
-      ? surfHud(b.surf, b.surfHeight, b.surfWave, b.surfCatch, b.foilHeight, b.surfNote, this.vessel.surf === 'foil')
+      ? surfHud(b.surf, b.surfHeight, b.surfWave, b.surfCatch, b.foilHeight, b.surfNote, this.vessel.surf === 'foil', b.surfDir)
       : null;
   }
 
@@ -1959,7 +1967,11 @@ export class AppComponent implements OnInit, OnDestroy {
     } else {
       // Sails are trimmed to the wind they feel (apparent); the course name and
       // the polar stay relative to the true wind (podręcznik s. 31).
-      const drive = computeDrive(this.controls, this.playerHeading, this.apparentWindDir, this.vessel.hasJib, this.vessel.noGoDeg);
+      // Up on a foil the boat sails in its own wind: at two or three times the
+      // wind's speed it comes from far forward, and the hard-sheeted sails still
+      // draw there - only much closer to the bow do they flog.
+      const luffDeg = this.foilInfo?.foiling ? Math.min(this.vessel.noGoDeg, FOIL_LUFF_DEG) : this.vessel.noGoDeg;
+      const drive = computeDrive(this.controls, this.playerHeading, this.apparentWindDir, this.vessel.hasJib, luffDeg);
       this.mainThrust = drive.mainThrust;
       this.jibThrust = drive.jibThrust;
       this.mainState = drive.mainState;
