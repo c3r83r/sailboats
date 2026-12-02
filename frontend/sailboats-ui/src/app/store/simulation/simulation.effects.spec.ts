@@ -8,12 +8,31 @@ import { SimulationEffects } from './simulation.effects';
 
 describe('SimulationEffects: player marks', () => {
   let actions$: Subject<Action>;
-  let ws: { sendPlaceMark: jest.Mock; sendRemoveMark: jest.Mock; sendClearMarks: jest.Mock };
+  let ws: Record<
+    | 'sendPlaceMark'
+    | 'sendRemoveMark'
+    | 'sendClearMarks'
+    | 'sendBoardRequest'
+    | 'sendBoardCancel'
+    | 'sendBoardAnswer'
+    | 'sendDisembark'
+    | 'sendPutOff',
+    jest.Mock
+  >;
   let effects: SimulationEffects;
 
   beforeEach(() => {
     actions$ = new Subject<Action>();
-    ws = { sendPlaceMark: jest.fn(), sendRemoveMark: jest.fn(), sendClearMarks: jest.fn() };
+    ws = {
+      sendPlaceMark: jest.fn(),
+      sendRemoveMark: jest.fn(),
+      sendClearMarks: jest.fn(),
+      sendBoardRequest: jest.fn(),
+      sendBoardCancel: jest.fn(),
+      sendBoardAnswer: jest.fn(),
+      sendDisembark: jest.fn(),
+      sendPutOff: jest.fn(),
+    };
     TestBed.configureTestingModule({
       providers: [SimulationEffects, provideMockActions(() => actions$), { provide: SimulationWsService, useValue: ws }],
     });
@@ -21,6 +40,24 @@ describe('SimulationEffects: player marks', () => {
     effects.placeMark$.subscribe();
     effects.removeMark$.subscribe();
     effects.clearMarks$.subscribe();
+    effects.crew$.subscribe();
+  });
+
+  it('hands the boarding flow to the socket: ask, answer, withdraw, get off, put off', () => {
+    actions$.next(SimulationActions.requestBoarding({ boatId: 'user-1' }));
+    actions$.next(SimulationActions.answerBoarding({ boatId: 'user-2', accept: true }));
+    actions$.next(SimulationActions.answerBoarding({ boatId: 'user-3', accept: false }));
+    actions$.next(SimulationActions.cancelBoarding());
+    actions$.next(SimulationActions.disembark());
+    actions$.next(SimulationActions.putOffCrew({ boatId: 'user-4' }));
+    expect(ws.sendBoardRequest).toHaveBeenCalledWith('user-1');
+    expect(ws.sendBoardAnswer.mock.calls).toEqual([
+      ['user-2', true],
+      ['user-3', false],
+    ]);
+    expect(ws.sendBoardCancel).toHaveBeenCalledTimes(1);
+    expect(ws.sendDisembark).toHaveBeenCalledTimes(1);
+    expect(ws.sendPutOff).toHaveBeenCalledWith('user-4');
   });
 
   it('hands every mark action to the socket', () => {

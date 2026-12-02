@@ -10,6 +10,15 @@ import { ControlPanelComponent } from './features/simulation/components/control-
 import { MarkPlacement, WaterCanvasComponent } from './features/simulation/components/water-canvas/water-canvas.component';
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
+import { CrewDeckComponent, CrewPromptsComponent } from './features/simulation/components/crew-panel/crew-panel.component';
+import {
+  BASE_RELOAD_MS,
+  boardingRefusal,
+  carrierOf,
+  crewMessage,
+  crewPlaces,
+  reloadFactor,
+} from './features/simulation/crew/crew';
 import { LoginComponent } from './features/auth/login.component';
 import { VESSELS, VesselSpec, hullFlying, isMultihull, vesselForSeason, vesselOf, vesselsForSeason } from './features/simulation/vessels/vessel-catalog';
 import {
@@ -83,9 +92,12 @@ import {
   selectSharedMarks,
   selectMyMarks,
   selectSeason,
+  selectCrewView,
 } from './store/simulation/simulation.selectors';
 import {
   BoatState,
+  CrewMember,
+  CrewView,
   FireSide,
   GraphicsQuality,
   HelmControlState,
@@ -117,6 +129,8 @@ type ConnectionState = 'offline' | 'connecting' | 'live';
     Scene3dComponent,
     WeatherPanelComponent,
     LoginComponent,
+    CrewPromptsComponent,
+    CrewDeckComponent,
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
@@ -287,6 +301,19 @@ export class AppComponent implements OnInit, OnDestroy {
   myMarks$ = this.store.select(selectMyMarks);
   // Every mark the player sees (N looks for the nearest own one).
   private marks: Mark[] = [];
+
+  // Crew: the boat we ride (null = we sail our own), our crew as captain, the
+  // boarding requests / outcomes, the boat under the pointer, a short message.
+  aboardBoat: BoatState | null = null;
+  myCrew: CrewMember[] = [];
+  myPlaces = 0;
+  crewView: CrewView | null = null;
+  private boats: BoatState[] = [];
+  private hoverBoatId: string | null = null;
+  private crewToast = '';
+  private crewToastTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastNoticeSeq = 0;
+  private readonly CREW_TOAST_MS = 4000;
 
   // Persistent side the jib is poled out to on a run (-1/+1), 0 = self-tacking.
   private jibWing = 0;
@@ -637,6 +664,18 @@ export class AppComponent implements OnInit, OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(([shared, mine]) => (this.marks = visibleMarks(shared, mine)));
 
+    this.store
+      .select(selectCrewView)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((view) => {
+        this.crewView = view;
+        // A new outcome (seq grows): say it once.
+        if (view?.notice && view.notice.seq !== this.lastNoticeSeq) {
+          this.lastNoticeSeq = view.notice.seq;
+          this.showCrewToast(crewMessage(view.notice.code, view.notice.name));
+        }
+      });
+
     this.ws
       .status$()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -665,14 +704,34 @@ export class AppComponent implements OnInit, OnDestroy {
       clearTimeout(this.awayTimer);
       this.awayTimer = null;
     }
+    if (this.crewToastTimer !== null) {
+      clearTimeout(this.crewToastTimer);
+    }
   }
 
   private onSnapshot(boats: BoatState[], playerBoatId: string | null): void {
     this.playerBoatId = playerBoatId;
-    this.players = boats
-      .filter((boat) => !boat.bot)
+    this.boats = boats;
+    // Crew aboard other boats are players too (their own boats are out of the water).
+    const crew: BoatState[] = boats.flatMap((b) =>
+      (b.crew ?? []).map((m) => ({ boatId: m.id, name: m.name, kills: m.kills, deaths: m.deaths, x: b.x, y: b.y, heading: 0, speed: 0, rudder: 0, sailTrim: 0 })),
+    );
+    this.players = [...boats.filter((boat) => !boat.bot), ...crew]
       .sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0) || (a.deaths ?? 0) - (b.deaths ?? 0));
     const player = playerBoatId ? boats.find((b) => b.boatId === playerBoatId) : undefined;
+    const carrier = carrierOf(boats, playerBoatId) ?? null;
+    if (this.aboardBoat && !carrier && player) {
+      // Off the boat we rode: ours is back alongside, at rest (sails down, anchored).
+      this.resetControls();
+    }
+    this.aboardBoat = carrier;
+    this.myCrew = player?.crew ?? [];
+    this.myPlaces = crewPlaces(player?.vessel);
+    // The guns' reload is the boat's (whoever fired): follow the server's.
+    const gunBoat = carrier ?? player;
+    if (gunBoat?.reloadMs) {
+      this.fireReadyAt = Math.max(this.fireReadyAt, performance.now() + gunBoat.reloadMs);
+    }
     if (!player) {
       return;
     }
@@ -789,16 +848,35 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // Captain: Enter lets the oldest boarding request aboard, Esc turns it down.
+    const request = this.crewView?.requests?.[0];
+    if (request && (key === 'enter' || key === 'escape')) {
+      event.preventDefault();
+      if (!event.repeat) {
+        this.answerBoarding({ id: request.id, accept: key === 'enter' });
+      }
+      return;
+    }
+
     // Guns: 1 = port broadside, 2 = starboard. Charge while held, fire on release.
+    // Crew man the guns of the boat they ride.
     const side = this.fireKeyToSide(key);
     if (side) {
-      if (!this.vessel.gunsPerSide) {
-        return; // boards carry no guns
+      if (!vesselOf(this.aboardBoat ? this.aboardBoat.vessel : this.playerVessel).gunsPerSide) {
+        return; // boards and the jet ski carry no guns
       }
       if (this.chargingSide === null && performance.now() >= this.fireReadyAt) {
         this.chargingSide = side;
         this.chargeStart = performance.now();
         this.chargeLevel = 0;
+      }
+      return;
+    }
+
+    // Crew: no helm, no marks (the server knows no boat of ours); L gets off.
+    if (this.aboardBoat) {
+      if (key === 'l' && !event.repeat) {
+        this.disembark();
       }
       return;
     }
@@ -993,8 +1071,76 @@ export class AppComponent implements OnInit, OnDestroy {
     const power = this.chargeLevel;
     this.chargingSide = null;
     this.chargeLevel = 0;
-    this.fireReadyAt = performance.now() + this.FIRE_COOLDOWN_MS;
+    // A manned battery reloads faster (the snapshots then keep it in step with the server).
+    const hands = (this.aboardBoat ?? this.boats.find((b) => b.boatId === this.playerBoatId))?.crew?.length ?? 0;
+    this.fireReadyAt = performance.now() + BASE_RELOAD_MS * reloadFactor(hands);
     this.store.dispatch(SimulationActions.fire({ side, power }));
+  }
+
+  // ---- Crew -----------------------------------------------------------------------
+
+  /** The line over the lake: the latest outcome, else what a click on the boat under the pointer would do. */
+  get crewHint(): string {
+    if (this.crewToast) {
+      return this.crewToast;
+    }
+    const boat = this.hoverBoatId ? this.boats.find((b) => b.boatId === this.hoverBoatId) : undefined;
+    if (!boat) {
+      return '';
+    }
+    const me = this.boats.find((b) => b.boatId === this.playerBoatId);
+    const refusal = boardingRefusal(me, boat, !!this.aboardBoat);
+    return refusal ? crewMessage(refusal, boat.name) : `Kliknij, aby poprosić o wejście na pokład łodzi ${boat.name ?? ''}`;
+  }
+
+  /** Wind at the boat we ride, display knots. */
+  get crewWindKnots(): number {
+    return displayKnots(this.aboardBoat?.windKnots ?? this.windStrength);
+  }
+
+  onBoatHover(boatId: string | null): void {
+    this.hoverBoatId = boatId;
+  }
+
+  /** A click on another boat: ask to board it, or say why not. */
+  onBoatClick(boatId: string): void {
+    const boat = this.boats.find((b) => b.boatId === boatId);
+    if (!boat) {
+      return;
+    }
+    const refusal = boardingRefusal(this.boats.find((b) => b.boatId === this.playerBoatId), boat, !!this.aboardBoat);
+    if (refusal) {
+      this.showCrewToast(crewMessage(refusal, boat.name));
+      return;
+    }
+    this.store.dispatch(SimulationActions.requestBoarding({ boatId }));
+  }
+
+  answerBoarding(answer: { id: string; accept: boolean }): void {
+    this.store.dispatch(SimulationActions.answerBoarding({ boatId: answer.id, accept: answer.accept }));
+  }
+
+  cancelBoarding(): void {
+    this.store.dispatch(SimulationActions.cancelBoarding());
+  }
+
+  putOffCrew(boatId: string): void {
+    this.store.dispatch(SimulationActions.putOffCrew({ boatId }));
+  }
+
+  disembark(): void {
+    this.store.dispatch(SimulationActions.disembark());
+  }
+
+  private showCrewToast(text: string): void {
+    this.crewToast = text;
+    if (this.crewToastTimer !== null) {
+      clearTimeout(this.crewToastTimer);
+    }
+    this.crewToastTimer = setTimeout(() => {
+      this.crewToastTimer = null;
+      this.crewToast = '';
+    }, this.CREW_TOAST_MS);
   }
 
   // ---- Lake browser -------------------------------------------------------------
@@ -1315,6 +1461,9 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (!this.keyboardEnabled && this.pressed.size > 0) {
       this.pressed.clear();
+    }
+    if (this.aboardBoat) {
+      return; // crew: the captain has the helm
     }
     if (this.vessel.motor) {
       const left = this.pressed.has('a');

@@ -227,8 +227,8 @@
       <button type="button" class="lake-btn" (click)="openLakeBrowser()" [disabled]="(connected$ | async) !== true">
         Zmień akwen
       </button>
-      <button type="button" class="lake-btn vessel-btn" (click)="openVesselPicker()" [disabled]="connectionState !== 'live'"
-        [title]="'Jednostka: ' + vessel.name">
+      <button type="button" class="lake-btn vessel-btn" (click)="openVesselPicker()" [disabled]="connectionState !== 'live' || !!aboardBoat"
+        [title]="aboardBoat ? 'Jesteś załogą — najpierw wysiądź (L)' : 'Jednostka: ' + vessel.name">
         ⛵ {{ vessel.short }}
       </button>
     </div>
@@ -238,6 +238,13 @@
     <button type="button" class="logout-btn" *ngIf="started" (click)="logout()">Wyloguj</button>
   </header>
 
+  <div class="kbd-help" *ngIf="aboardBoat">
+    <span>Jesteś załogą: sterem i żaglami zajmuje się kapitan</span>
+    <span><b>L</b> wysiądź (twoja łódź wraca obok)</span>
+    <span><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej (działa łodzi, jeśli je ma)</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+  </div>
+  <ng-container *ngIf="!aboardBoat">
   <div class="kbd-help" *ngIf="boardKind === 'windsurf'">
     <span><b>A</b>/<b>D</b> pochyl deskę (skręt{{ winter ? ': łyżwy tną lód' : '; w ślizgu mocniej' }})</span>
     <span><b>W</b>/<b>S</b> szot: dociągnij / luzuj &middot; <b>X</b> puść żagiel</span>
@@ -297,10 +304,12 @@
     <span *ngIf="vessel.hulls">w bryzie unosi nawietrzny {{ vessel.hulls === 3 ? 'pływak' : 'kadłub' }} &mdash; przeciążony się wywraca: luzuj szoty</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
-  <!-- Player marks: the same keys on every vessel; the mouse only in 2D. -->
+  </ng-container>
+  <!-- Player marks: the same keys on every vessel; the mouse only in 2D. Crew: boarding by a click. -->
   <ng-template #markKeys>
     <span><b>B</b> boja prywatna &middot; <b>Shift+B</b> boja wspólna (I–III) &middot; <b>N</b> usuń najbliższą swoją &middot; <b>Shift+N</b> usuń prywatne</span>
     <span *ngIf="viewMode === '2d'"><b>klik</b> / <b>Shift+klik</b> na wodzie: boja prywatna / wspólna &middot; <b>prawy klik</b> na swojej: usuń</span>
+    <span><b>klik</b> na łodzi gracza obok: poproś o wejście na pokład &middot; prośba do ciebie: <b>Enter</b> przyjmij / <b>Esc</b> odrzuć</span>
   </ng-template>
 
   <section class="content" [class.fullscreen]="fullscreen">
@@ -369,6 +378,9 @@
         [sharedMarks]="(sharedMarks$ | async) ?? []"
         [myMarks]="(myMarks$ | async) ?? []"
         [season]="season"
+        [focusBoatId]="aboardBoat?.boatId ?? null"
+        (boatHover)="onBoatHover($event)"
+        (boatClick)="onBoatClick($event)"
         (placeMark)="onPlaceMark($event)"
         (removeMark)="onRemoveMark($event)">
       </app-water-canvas>
@@ -399,6 +411,9 @@
             [sharedMarks]="(sharedMarks$ | async) ?? []"
             [myMarks]="(myMarks$ | async) ?? []"
             [season]="season"
+            [focusBoatId]="aboardBoat?.boatId ?? null"
+            (boatHover)="onBoatHover($event)"
+            (boatClick)="onBoatClick($event)"
             (webglUnavailable)="onWebglUnavailable()"
             (qualityFallback)="onQualityFallback($event)">
           </app-scene-3d>
@@ -409,6 +424,15 @@
         }
       }
       <p class="view-notice" *ngIf="viewNotice">{{ viewNotice }}</p>
+      <app-crew-prompts
+        [view]="crewView"
+        [crew]="myCrew"
+        [places]="myPlaces"
+        [hint]="crewHint"
+        (answer)="answerBoarding($event)"
+        (cancel)="cancelBoarding()"
+        (putOff)="putOffCrew($event)">
+      </app-crew-prompts>
       <button
         type="button"
         class="view-toggle"
@@ -427,7 +451,20 @@
       </button>
     </div>
 
+    <!-- Riding another player's boat: its deck, read-only, instead of our helm. -->
+    <app-crew-deck
+      *ngIf="aboardBoat"
+      [carrier]="aboardBoat"
+      [playerBoatId]="playerBoatId"
+      [windKnots]="crewWindKnots"
+      [overlay]="fullscreen"
+      [cannonCharge]="cannonCharge"
+      [cannonCooldown]="cannonCooldown"
+      [armedSide]="chargingSide"
+      (disembark)="disembark()">
+    </app-crew-deck>
     <app-control-panel
+      *ngIf="!aboardBoat"
       [overlay]="fullscreen"
       [controls]="controls"
       [mainThrust]="mainThrust"

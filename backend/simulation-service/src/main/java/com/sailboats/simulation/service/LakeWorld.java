@@ -232,7 +232,7 @@ public class LakeWorld {
     private static final long FIRE_COOLDOWN_MS = 2000;
     private static final double PROJECTILE_SPEED = 9.0;
     private static final double PROJECTILE_TTL = 1.1;
-    private static final long RESPAWN_MS = 5000;
+    static final long RESPAWN_MS = 5000;
 
     // AI bots: each lake is topped up so that roughly half the boats are bots
     // ("50% graczy stanowia boty"). They wander the lake and hunt human players.
@@ -327,6 +327,8 @@ public class LakeWorld {
     // WebSocket threads queue up in arrival order, a player leaving included.
     private final PlayerMarks marks = new PlayerMarks();
     private final Queue<MarkOrder> pendingMarks = new ConcurrentLinkedQueue<>();
+    // Players aboard other players' boats (their own boats are out of the water meanwhile).
+    private final Crew crew;
 
     private enum MarkOp { PLACE, REMOVE, CLEAR, FORGET }
 
@@ -395,6 +397,7 @@ public class LakeWorld {
         this.islandDtos = map.islands();
         this.mapDto = map.dto();
         this.docks = map.docks();
+        this.crew = new Crew(boats, terrain, keelTerrain, docks, worldWidth, worldHeight, this::respawn, RESPAWN_MS);
         this.seed = seed;
         this.createdAtMs = createdAtMs;
         this.weatherSettings = WeatherSettingsDto.normalize(weatherSettings);
@@ -445,8 +448,17 @@ public class LakeWorld {
         return botsEnabled;
     }
 
-    /** Number of human (non-bot) boats currently on this lake. */
+    /** Number of human players on this lake: their boats plus the crew aboard other boats. */
     public int humanCount() {
+        return humanBoats() + crew.aboardCount();
+    }
+
+    /** Players aboard other players' boats: boarding requests, crew, put-offs (package: the engine). */
+    Crew crew() {
+        return crew;
+    }
+
+    private int humanBoats() {
         int n = 0;
         for (BoatState boat : boats.values()) {
             if (!boat.isBot()) {
@@ -524,7 +536,8 @@ public class LakeWorld {
     }
 
     public void removeBoat(String boatId) {
-        boats.remove(boatId);
+        // Its crew is put off next tick (a crew member's own boat just goes with them).
+        crew.left(boatId, boats.remove(boatId));
         pendingControls.remove(boatId);
         // Leaving the lake takes the player's marks along (applied on the next tick).
         pendingMarks.add(new MarkOrder(MarkOp.FORGET, boatId, false, null, null, null));
@@ -546,7 +559,7 @@ public class LakeWorld {
 
     /** Queue a broadside (applied on the next tick, subject to the cooldown). */
     public void fire(String boatId, String side, double power) {
-        if (side != null && boats.containsKey(boatId)) {
+        if (side != null && (boats.containsKey(boatId) || crew.isAboard(boatId))) {
             pendingFire.add(new FireOrder(boatId, side, power));
         }
     }
@@ -617,7 +630,9 @@ public class LakeWorld {
         }
         FireOrder order;
         while ((order = pendingFire.poll()) != null) {
-            fireNow(order.boatId(), order.side(), order.power());
+            // Crew man the guns of the boat they sail on: it is that boat that fires.
+            String carrier = crew.carrierOf(order.boatId());
+            fireNow(carrier != null ? carrier : order.boatId(), order.side(), order.power());
         }
         Iterator<Map.Entry<String, VesselClass>> vit = pendingVessel.entrySet().iterator();
         long now = System.currentTimeMillis();
@@ -697,7 +712,7 @@ public class LakeWorld {
             return;
         }
         long now = System.currentTimeMillis();
-        if (now - boat.getLastFireAt() < FIRE_COOLDOWN_MS) {
+        if (now - boat.getLastFireAt() < reloadMs(boat)) {
             return;
         }
         boat.setLastFireAt(now);
@@ -734,6 +749,11 @@ public class LakeWorld {
         }
     }
 
+    // One reload for both broadsides; crew at the guns shorten it (see Crew.reloadFactor).
+    private long reloadMs(BoatState boat) {
+        return Math.round(FIRE_COOLDOWN_MS * Crew.reloadFactor(crew.handsOn(boat.getBoatId())));
+    }
+
     private void spawn(BoatState owner, double x, double y, double dirX, double dirY, double speed, double ttl) {
         String id = owner.getBoatId() + "-" + projectileSeq.incrementAndGet();
         projectiles.add(new Projectile(id, owner.getBoatId(), x, y, dirX * speed, dirY * speed, ttl));
@@ -760,6 +780,7 @@ public class LakeWorld {
      */
     public void advance(long now, LakeWeatherDto latestWeather) {
         applyPendingInput();
+        crew.tick(now); // before the physics: a wreck's crew relaunches with it
         maintainBots(now);
         strikesThisTick = weather.beginTick(now, latestWeather);
         strikesToSend.addAll(strikesThisTick);
@@ -1872,6 +1893,7 @@ public class LakeWorld {
     private SimulationSnapshotDto buildSnapshot(long now) {
         List<LightningDto> strikes = strikesToSend.isEmpty() ? null : List.copyOf(strikesToSend);
         strikesToSend.clear();
+        long wall = System.currentTimeMillis(); // the guns' clock (see fireNow)
         return SimulationSnapshotDto.builder()
             .serverTime(now)
             .windDirection(round3(weather.baseDirection()))
@@ -1886,6 +1908,7 @@ public class LakeWorld {
                 // The bar as it is held: the rider's own tilt, or what the autopilot applies.
                 double barTilt = clampFinite(boat.getKiteBarTilt(), -1, 1);
                 long lock = Math.max(0, VESSEL_SWITCH_LOCK_MS - (now - boat.getLastDamagedAt()));
+                long reload = v.armed() ? Math.max(0, reloadMs(boat) - (wall - boat.getLastFireAt())) : 0;
                 boolean jumped = board && boat.getLastJumpHeight() > 0;
                 return BoatStateDto.builder()
                     .boatId(boat.getBoatId())
@@ -1937,6 +1960,8 @@ public class LakeWorld {
                     .throttle(jet ? Double.valueOf(round2(boat.getThrottle()))
                         : engine && boat.isEngineOn() ? round2(boat.getThrottle()) : null)
                     .reversing(boat.isReversing() && boat.getSpeed() > 0 ? Boolean.TRUE : null)
+                    .crew(crew.membersOf(boat.getBoatId()))
+                    .reloadMs(reload > 0 ? reload : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()
@@ -2026,7 +2051,7 @@ public class LakeWorld {
 
     // Keep bot numbers at ~50% of the lake population: one bot per human, capped.
     private void maintainBots(long now) {
-        int humans = humanCount();
+        int humans = humanBoats(); // one bot per boat on the water: crew ride along
         int bots = boats.size() - humans;
         if (!botsEnabled || humans == 0) {
             if (bots > 0) {

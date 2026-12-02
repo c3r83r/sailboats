@@ -33,6 +33,7 @@ const initialState: SimulationState = {
   lightning: [],
   sharedMarks: [],
   myMarks: [],
+  crew: null,
   playerBoatId: null,
   windDirection: 0,
   windStrength: 0,
@@ -66,6 +67,8 @@ export const simulationReducer = createReducer(
     // Marks come only when they change: keep the last ones in between.
     sharedMarks: snapshot.marks ? snapshot.marks.shared ?? [] : state.sharedMarks,
     myMarks: snapshot.marks ? snapshot.marks.mine ?? [] : state.myMarks,
+    // Sent in every frame while something is pending: absent = nothing.
+    crew: snapshot.crew ?? null,
     playerBoatId: snapshot.yourBoatId ?? state.playerBoatId,
     windDirection: snapshot.windDirection,
     windStrength: snapshot.windStrength,

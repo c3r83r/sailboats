@@ -7,6 +7,7 @@ import com.sailboats.common.dto.SimulationSnapshotDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
 import com.sailboats.simulation.model.LakeSize;
+import com.sailboats.simulation.service.CrewView;
 import com.sailboats.simulation.service.MarkBoard;
 import com.sailboats.simulation.service.SimulationEngine;
 import com.sailboats.simulation.service.SimulationEngine.LakeSummary;
@@ -164,6 +165,18 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                     simulationEngine.clearMarks(boatId, payload.shared());
                 }
             }
+            // Crew: `id` is the other player (the captain asked, the requester answered, the crew member put off).
+            case "boardRequest", "boardCancel", "boardAnswer", "disembark", "putOff" -> {
+                if (connection.crewOps.tryConsume()) {
+                    switch (type) {
+                        case "boardRequest" -> simulationEngine.requestBoarding(boatId, payload.id());
+                        case "boardCancel" -> simulationEngine.cancelBoarding(boatId);
+                        case "boardAnswer" -> simulationEngine.answerBoarding(boatId, payload.id(), payload.accept());
+                        case "disembark" -> simulationEngine.disembark(boatId);
+                        default -> simulationEngine.putOffCrew(boatId, payload.id());
+                    }
+                }
+            }
             case "controls" -> simulationEngine.updateControls(
                 new ControlInput(boatId, payload.rudder(), payload.sailTrim(), payload.heelLoad(), payload.anchored(),
                     payload.rake(), payload.kitePos(), payload.rigDown(), payload.zenith(), payload.jump(), payload.walk(),
@@ -263,7 +276,10 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
                 String marks = needsMarks
                     ? marksFragment(sharedMarksByLake.computeIfAbsent(lakeId, id -> toJson(board.shared())), mine)
                     : null;
-                if (connection.offer(compose(connection.quotedBoatId, join(geography, marks), base))) {
+                // Boarding requests and outcomes: only to the player concerned, in every frame while there are any.
+                CrewView crew = simulationEngine.crewViewOf(connection.boatId);
+                String crewFragment = crew == null ? null : "\"crew\":" + toJson(crew);
+                if (connection.offer(compose(connection.quotedBoatId, join(join(geography, marks), crewFragment), base))) {
                     if (needsIslands) {
                         connection.islandsSentFor = lakeId;
                     }
@@ -364,12 +380,13 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
 
     // Marks: `shared` (placeMark, clearMarks), the spot `x` / `y` (placeMark;
     // both absent = at the boat) and the mark `id` (removeMark). `season`:
-    // createLake ("summer" / "winter"; absent = summer).
+    // createLake ("summer" / "winter"; absent = summer). Crew: `id` and the
+    // captain's `accept` (boardAnswer).
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
                           String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
-                          boolean shared, Double x, Double y, String id, String season) {
+                          boolean shared, Double x, Double y, String id, String season, boolean accept) {
     }
 }

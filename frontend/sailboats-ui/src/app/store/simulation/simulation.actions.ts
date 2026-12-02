@@ -17,6 +17,12 @@ export const SimulationActions = createActionGroup({
     'Remove Mark': props<{ id: string }>(),
     /** Remove all of our private (or all our shared) marks. */
     'Clear Marks': props<{ shared: boolean }>(),
+    /** Crew: ask to come aboard a boat, withdraw it, answer one (captain), get off, put one off (captain). */
+    'Request Boarding': props<{ boatId: string }>(),
+    'Cancel Boarding': emptyProps(),
+    'Answer Boarding': props<{ boatId: string; accept: boolean }>(),
+    Disembark: emptyProps(),
+    'Put Off Crew': props<{ boatId: string }>(),
     'Create Lake': props<{
       size: LakeSize;
       bots: boolean;

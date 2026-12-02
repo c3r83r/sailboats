@@ -202,6 +202,28 @@ lądowanie albo upadek, który kosztuje trochę „kadłuba”. Windsurfer nie m
 Mieszkańcy miasteczek zimą też wychodzą na lód na deskach z płozami, gdy wieje, a gdy nie wieje,
 siedzą w domu.
 
+## Załoga
+
+Większe jednostki zabierają załogę: **dwumasztowiec** 5 osób oprócz kapitana, **jacht** 3, **omega** 2,
+**skuter** 1 (na tylnym siodełku). Deski nie zabierają nikogo.
+
+- **Wejście na pokład:** podpłyń dowolną jednostką do łodzi innego gracza na ok. 20 m (burta do burty)
+  i kliknij ją (w 3D zwykły klik, nie przeciąganie kamery). Obie łodzie muszą płynąć wolno: każda do ok.
+  6 kn, względem siebie do ok. 3 kn. W walce (10 s po obrażeniach, jak przy zmianie jednostki) nie da się
+  przesiąść; boty nie zabierają załogi. Najechanie myszą na łódź podpowiada, czy się da.
+- **Kapitan** widzi prośbę „… chce wejść na pokład” i przyjmuje ją (**Enter** albo „Przyjmij”) lub
+  odrzuca (**Esc** albo „Odrzuć”). Bez odpowiedzi prośba wygasa po 20 s. Kilka próśb czeka w kolejce;
+  gdy zabraknie miejsc, reszta dostaje odmowę.
+- **Na pokładzie** twoja łódź znika z wody, a ty płyniesz łodzią kapitana: kamera podąża za nią, panel
+  pokazuje jej prędkość, wiatr, przechył i kadłub, ale steruje tylko kapitan. Załoga obsługuje działa
+  (**1**/**2**, jak kapitan): strzały są strzałami łodzi, przeładunek jest jeden dla wszystkich na pokładzie,
+  ale każdy członek załogi skraca go o 10% (najwyżej o 30%). Na pokładzie nie zmienisz jednostki.
+- **Zejście:** **L** albo „Wysiądź”: twoja łódź wraca obok, po stronie z większą ilością wody, w spoczynku
+  (gdy obok nie ma dla niej wody, np. kil w lagunie, przy najbliższym porcie). Kapitan może wysadzić
+  członka załogi (✕ przy nazwisku). Załoga schodzi sama, gdy kapitan opuści akwen albo zniknie z gry, gdy
+  zmieni łódź na mniejszą (schodzą ostatni, którzy weszli) oraz gdy łódź zatonie: wtedy, jak wrak,
+  wypływa z najbliższego portu.
+
 ## Mapy i laguny
 
 Ląd jest niski i łagodny: plaże przy brzegu, zalesione pagórki w głębi wysp. Na każdym akwenie jest
@@ -244,6 +266,11 @@ w sieci): nie da się w nich trafić ani w nie wpłynąć, a oni sami schodzą z
 Nawet na akwenach mega i giga nie przycinają obrazu: plaże i ścieżki miasteczek liczą się w tle,
 po kawałku w każdej klatce (najpierw te najbliżej gracza), a kto po flaucie wciąż jest daleko
 poza zasięgiem wzroku, ten po dwóch minutach jest już po prostu w domu.
+
+**Mewy.** Nad wodą w 3D krążą luźne stada mew (algorytm stada, boids): szybują, leniwie machają
+skrzydłami, przechylają się w zakrętach, a samotna mewa w świeżym wietrze potrafi zawisnąć pod wiatr.
+Latają tylko wokół gracza (koszt nie zależy od rozmiaru akwenu), o zmierzchu odlatują, a o świcie wracają,
+w deszczu i mgle jest ich mniej, w burzy i sztormie nie ma ich wcale, a ich liczba zależy od jakości grafiki.
 
 ## Boje graczy
 
