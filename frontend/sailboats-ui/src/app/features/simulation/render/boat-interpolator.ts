@@ -194,6 +194,15 @@ export class BoatInterpolator {
     }
   }
 
+  /**
+   * Server time (ms) the boats are shown at this frame (NaN before the first
+   * snapshot): the waves are drawn at this same moment, so a boat rides the
+   * very surface the server moved it on.
+   */
+  get clockMs(): number {
+    return this.renderTime;
+  }
+
   /** Server time to display this frame: real-time pace, slewed toward the offset target. */
   private advanceClock(nowMs: number): number {
     const target = nowMs - this.clockOffset - this.renderDelayMs;

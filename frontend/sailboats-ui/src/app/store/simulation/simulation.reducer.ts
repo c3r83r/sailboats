@@ -29,6 +29,7 @@ const initialState: SimulationState = {
   map: null,
   weather: null,
   weatherReceivedAt: 0,
+  sea: null,
   forecast: null,
   lightning: [],
   sharedMarks: [],
@@ -62,6 +63,7 @@ export const simulationReducer = createReducer(
     map: snapshot.map ?? state.map,
     weather: snapshot.weather ?? state.weather,
     weatherReceivedAt: snapshot.weather ? Date.now() : state.weatherReceivedAt,
+    sea: snapshot.sea ?? state.sea,
     forecast: snapshot.forecast ?? state.forecast,
     lightning: snapshot.lightning ?? state.lightning,
     // Marks come only when they change: keep the last ones in between.

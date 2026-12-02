@@ -319,6 +319,9 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         if (snapshot.weather() != null) {
             envelope.put("weather", snapshot.weather());
         }
+        if (snapshot.sea() != null) {
+            envelope.put("sea", snapshot.sea()); // the waves the boats ride (WaveSystemDto)
+        }
         if (snapshot.forecast() != null) {
             envelope.put("forecast", snapshot.forecast());
         }

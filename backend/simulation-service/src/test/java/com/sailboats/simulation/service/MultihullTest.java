@@ -379,7 +379,8 @@ class MultihullTest {
             world.tick(now, wind(now, 0.2));
             now += 50;
         }
-        assertThat(lux.getSpeed()).as("about 9 kn under power").isBetween(2.0, VesselClass.LUXCAT.motorSpeed());
+        // (the waves surge her a few hundredths either way)
+        assertThat(lux.getSpeed()).as("about 9 kn under power").isBetween(2.0, VesselClass.LUXCAT.motorSpeed() + 0.05);
         assertThat(lux.isEngineDown()).as("an inboard's props are in the water while it runs").isTrue();
         BoatStateDto dto = world.tick(now, wind(now, 0.2)).boats().get(0);
         now += 50;
