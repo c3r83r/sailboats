@@ -66,7 +66,7 @@ export class SimulationEffects {
     () =>
       this.actions$.pipe(
         ofType(SimulationActions.chooseVessel),
-        tap(({ vessel }) => this.simulationWsService.sendChooseVessel(vessel)),
+        tap(({ vessel, here }) => this.simulationWsService.sendChooseVessel(vessel, here === true)),
       ),
     { dispatch: false },
   );

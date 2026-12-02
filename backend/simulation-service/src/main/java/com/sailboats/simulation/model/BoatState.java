@@ -176,6 +176,10 @@ public class BoatState {
     private long surfLockUntil;
     // Where the swell travels relative to the board's nose (deg, + = right; NaN = no swell).
     private double surfDir = Double.NaN;
+    // The last craft change asked for "here": launched in place ("here") or sent
+    // to port as it did not fit there ("harbour"), and when.
+    private String vesselNote;
+    private long vesselNoteAt;
     // Foiling craft (service/Foils): up on the foil, the hull's / board's height
     // above the water (m), the speed the flight control (rider, wand) is trimmed
     // for (units/s), still climbing out after the take-off, how far a hard turn

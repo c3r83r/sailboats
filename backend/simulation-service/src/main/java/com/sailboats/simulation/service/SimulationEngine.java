@@ -306,6 +306,11 @@ public class SimulationEngine {
      * summer choice and must not swap the iceboat it picked on the ice).
      */
     public void chooseVessel(String boatId, com.sailboats.simulation.model.VesselClass vessel) {
+        chooseVessel(boatId, vessel, LakeWorld.Launch.DEFAULT);
+    }
+
+    /** The same, launched where the player is ({@code HERE}) or from the harbour ({@code HARBOUR}). */
+    public void chooseVessel(String boatId, com.sailboats.simulation.model.VesselClass vessel, LakeWorld.Launch launch) {
         if (vessel == null) {
             return;
         }
@@ -314,7 +319,7 @@ public class SimulationEngine {
         if (world != null) {
             boolean frozen = world.getSeason().frozen();
             if (vessel.ice() == frozen || !(frozen ? iceVessels : boatVessels).containsKey(boatId)) {
-                world.chooseVessel(boatId, vessel);
+                world.chooseVessel(boatId, vessel, launch);
             }
         }
     }

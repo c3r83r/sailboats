@@ -8,6 +8,7 @@ import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
 import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.service.CrewView;
+import com.sailboats.simulation.service.LakeWorld;
 import com.sailboats.simulation.service.MarkBoard;
 import com.sailboats.simulation.service.SimulationEngine;
 import com.sailboats.simulation.service.SimulationEngine.LakeSummary;
@@ -145,8 +146,12 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
             }
             case "chooseVessel" -> {
                 if (connection.vesselOps.tryConsume()) {
+                    // `here`: true = where the player is now, false = from the harbour (the same
+                    // craft too: back to port), absent = the first launch / an older client.
+                    Boolean here = payload.here();
                     simulationEngine.chooseVessel(boatId,
-                        com.sailboats.simulation.model.VesselClass.fromId(payload.vessel(), null));
+                        com.sailboats.simulation.model.VesselClass.fromId(payload.vessel(), null),
+                        here == null ? LakeWorld.Launch.DEFAULT : here ? LakeWorld.Launch.HERE : LakeWorld.Launch.HARBOUR);
                 }
             }
             // Player marks: no x/y = at the boat; one shared budget for all three.
@@ -410,12 +415,14 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
     // both absent = at the boat) and the mark `id` (removeMark). `season`:
     // createLake ("summer" / "winter"; absent = summer). Crew: `id` and the
     // captain's `accept` (boardAnswer). Aircraft: `lift`, the up/down control (controls).
+    // chooseVessel: `here` (see there).
     record ControlPayload(String type, double rudder, double sailTrim, double heelLoad, boolean anchored, String side,
                           double power, String lakeId, String size, boolean bots, Double windDirection,
                           String name, WeatherSettingsDto weather, String vessel, double rake, double kitePos,
                           boolean rigDown, boolean zenith, boolean jump, double walk, double kiteSteer,
                           boolean kiteAuto, boolean engineDown, boolean engineOn, double throttle,
                           boolean shared, Double x, Double y, String id, String season, boolean accept,
-                          double lift, String foresail, boolean winged, boolean switchStance, Integer gearIdx) {
+                          double lift, String foresail, boolean winged, boolean switchStance, Integer gearIdx,
+                          Boolean here) {
     }
 }

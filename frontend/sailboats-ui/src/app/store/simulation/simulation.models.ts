@@ -142,6 +142,8 @@ export interface BoatState {
   surfPump?: number;
   /** Surfers: where the swell travels relative to the board's nose (deg, + = right; 0 = from behind). */
   surfDir?: number;
+  /** A few seconds after a craft change asked for in place: 'here' (done) or 'harbour' (did not fit: from port). */
+  vesselNote?: 'here' | 'harbour';
   /**
    * Foiling craft only: up on the foil (omitted when not), the hull's / board's
    * height above the water (m, omitted at 0), the splash-down that just ended a

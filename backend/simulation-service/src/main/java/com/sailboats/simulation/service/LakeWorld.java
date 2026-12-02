@@ -325,9 +325,16 @@ public class LakeWorld {
     }
 
     // Vessel switches requested from WebSocket threads, applied on the tick thread.
-    private final Map<String, VesselClass> pendingVessel = new ConcurrentHashMap<>();
+    private final Map<String, VesselOrder> pendingVessel = new ConcurrentHashMap<>();
     // A boat that took damage this recently cannot switch (no escaping a fight).
     static final long VESSEL_SWITCH_LOCK_MS = 10_000;
+    /** A craft launched where the player was ("here"), or sent to port because it did not fit there ("harbour"). */
+    static final String VESSEL_NOTE_HERE = "here";
+    static final String VESSEL_NOTE_HARBOUR = "harbour";
+    /** How long the deck is told where the new craft was launched (ms). */
+    static final long VESSEL_NOTE_MS = 5000;
+    /** Water clearance (units) the deepest point of a craft launched in place needs, for its draught. */
+    private static final double HERE_CLEARANCE = 0.1;
 
     // Buoys the players drop (navigation aids, tick thread only); requests from
     // WebSocket threads queue up in arrival order, a player leaving included.
@@ -581,10 +588,28 @@ public class LakeWorld {
         }
     }
 
+    /**
+     * Where a new craft is launched. DEFAULT: from the harbour (boards: the
+     * lagoon, surfers: by a reef, aircraft: their landing site); the same craft
+     * again changes nothing (an aircraft back on the ground: to its site).
+     * HERE: where the player is now, if the new craft fits there (afloat, deep
+     * enough for its draught), else as DEFAULT, and the deck is told so.
+     * HARBOUR: as DEFAULT, and the same craft again goes back to port.
+     */
+    public enum Launch { DEFAULT, HERE, HARBOUR }
+
+    private record VesselOrder(VesselClass vessel, Launch launch) {
+    }
+
     /** Queue a vessel change (applied on the next tick unless the boat was hit recently). */
     public void chooseVessel(String boatId, VesselClass vessel) {
+        chooseVessel(boatId, vessel, Launch.DEFAULT);
+    }
+
+    /** The same, launched as {@code launch} says. */
+    public void chooseVessel(String boatId, VesselClass vessel, Launch launch) {
         if (vessel != null && boats.containsKey(boatId)) {
-            pendingVessel.put(boatId, vessel);
+            pendingVessel.put(boatId, new VesselOrder(vessel, launch == null ? Launch.DEFAULT : launch));
         }
     }
 
@@ -674,28 +699,42 @@ public class LakeWorld {
             String carrier = crew.carrierOf(order.boatId());
             fireNow(carrier != null ? carrier : order.boatId(), order.side(), order.power());
         }
-        Iterator<Map.Entry<String, VesselClass>> vit = pendingVessel.entrySet().iterator();
+        Iterator<Map.Entry<String, VesselOrder>> vit = pendingVessel.entrySet().iterator();
         long now = System.currentTimeMillis();
         while (vit.hasNext()) {
-            Map.Entry<String, VesselClass> e = vit.next();
+            Map.Entry<String, VesselOrder> e = vit.next();
             vit.remove();
             BoatState boat = boats.get(e.getKey());
+            Launch launch = e.getValue().launch();
             // Only the craft of this lake's season: a summer one asked for on the ice is its ice counterpart.
-            VesselClass wanted = e.getValue().forSeason(season);
-            // The same aircraft again, landed or afloat somewhere: back to its landing site.
-            boolean backToSite = boat != null && wanted.aircraft() && boat.getVessel() == wanted && !boat.isFlying();
-            if (boat == null || boat.isBot() || (boat.getVessel() == wanted && !backToSite)) {
+            VesselClass wanted = e.getValue().vessel().forSeason(season);
+            // The same aircraft again, landed or afloat somewhere: back to its landing site;
+            // the same craft from the harbour button: back to port (not out of the sky).
+            boolean same = boat != null && boat.getVessel() == wanted;
+            boolean backToSite = same && wanted.aircraft() && !boat.isFlying();
+            boolean backToPort = same && launch == Launch.HARBOUR && !boat.isFlying();
+            if (boat == null || boat.isBot() || (same && !backToSite && !backToPort)) {
                 continue;
             }
             if (now - boat.getLastDamagedAt() < VESSEL_SWITCH_LOCK_MS) {
                 continue; // still in a fight
             }
-            // New craft launched from a harbour (boards: from the lagoon). The hull
-            // keeps its percentage: switching is not a free repair.
-            double health = boat.isSunk() ? 100 : Math.max(1, boat.getHealth());
+            // New craft launched from a harbour (boards: from the lagoon), or where
+            // the player is. The hull keeps its percentage: switching is not a free repair.
+            boolean sunk = boat.isSunk();
+            double hereX = boat.getX();
+            double hereY = boat.getY();
+            double hereHeading = boat.getHeading();
+            double health = sunk ? 100 : Math.max(1, boat.getHealth());
             boat.setVessel(wanted);
             respawn(boat);
             boat.setHealth(health);
+            if (launch == Launch.HERE) {
+                // A wreck is towed to port; elsewhere the new craft needs water that carries it.
+                boolean placed = !sunk && launchHere(boat, hereX, hereY, hereHeading);
+                boat.setVesselNote(placed ? VESSEL_NOTE_HERE : VESSEL_NOTE_HARBOUR);
+                boat.setVesselNoteAt(now);
+            }
         }
         MarkOrder markOrder;
         while ((markOrder = pendingMarks.poll()) != null) {
@@ -1976,6 +2015,40 @@ public class LakeWorld {
         boat.setProvoked(false);
     }
 
+    /**
+     * Moves a craft {@link #respawn} has just launched to where the player was,
+     * on the same heading, if it fits there: inside the lake, its whole hull in
+     * water deep enough for its draught (a keel not on a lagoon shoal); an
+     * aircraft sits there on its floats. Returns false, leaving it where
+     * respawn put it, when it does not fit.
+     */
+    private boolean launchHere(BoatState boat, double x, double y, double heading) {
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(heading)
+            || x <= 1 || y <= 1 || x >= worldWidth - 1 || y >= worldHeight - 1) {
+            return false;
+        }
+        double fromX = boat.getX();
+        double fromY = boat.getY();
+        double fromHeading = boat.getHeading();
+        boat.setX(x);
+        boat.setY(y);
+        boat.setHeading(heading);
+        VesselClass v = boat.getVessel();
+        boolean fits = v.aircraft()
+            ? terrain.sdfAt(x, y) >= HERE_CLEARANCE
+            : HullFootprint.deepest(boat, v.shallowDraft() ? terrain : keelTerrain)[2] >= HERE_CLEARANCE;
+        if (!fits) {
+            boat.setX(fromX);
+            boat.setY(fromY);
+            boat.setHeading(fromHeading);
+            return false;
+        }
+        if (v.aircraft()) {
+            air.settle(boat); // on its floats, where it now is
+        }
+        return true;
+    }
+
     private void detectCollisions(long now) {
         var entries = new ArrayList<>(boats.values());
         for (int i = 0; i < entries.size(); i++) {
@@ -2238,6 +2311,9 @@ public class LakeWorld {
                     .pumping(v.pumps() && now - boat.getPumpAt() < Foils.PUMP_SHOW_MS ? Boolean.TRUE : null)
                     .wingSize(v.wing() && boat.getWingSize() > 0 ? round1(boat.getWingSize()) : null)
                     .surfDir(surfer && !Double.isNaN(boat.getSurfDir()) ? (double) Math.round(boat.getSurfDir()) : null)
+                    // Stamped on the wall clock when applied (applyPendingInput): read it the same way.
+                    .vesselNote(boat.getVesselNote() != null && System.currentTimeMillis() - boat.getVesselNoteAt() < VESSEL_NOTE_MS
+                        ? boat.getVesselNote() : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()

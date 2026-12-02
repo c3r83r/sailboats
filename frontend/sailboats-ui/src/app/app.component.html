@@ -149,8 +149,8 @@
         }
         <div class="vessel-grid">
           @for (v of vesselOptions; track v.id) {
-            <button type="button" class="vessel-option" [class.current]="v.id === playerVessel"
-              [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+            <div class="vessel-option" role="group" [attr.aria-label]="v.name" [class.current]="v.id === playerVessel"
+              [class.locked]="vesselLockMs > 0 && v.id !== playerVessel">
               <span class="vo-name">{{ v.name }}</span>
               <span class="vo-desc">{{ v.description }}</span>
               <span class="vo-stats">
@@ -166,15 +166,16 @@
                 @if (v.planingKnots) { · ślizg od {{ v.planingKnots }} kn }
                 @if (v.meta) { · {{ v.meta }} }
               </span>
-            </button>
+              <ng-container *ngTemplateOutlet="launchButtons; context: { $implicit: v }"></ng-container>
+            </div>
           }
         </div>
         @if (foilOptions.length) {
           <h3 class="vessel-group">Na foilu &middot; wynurzają się i lecą nad wodą: szybsze i pływają przy słabszym wietrze</h3>
           <div class="vessel-grid">
             @for (v of foilOptions; track v.id) {
-              <button type="button" class="foil-option" [class.current]="v.id === playerVessel"
-                [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+              <div class="foil-option" role="group" [attr.aria-label]="v.name" [class.current]="v.id === playerVessel"
+                [class.locked]="vesselLockMs > 0 && v.id !== playerVessel">
                 <span class="vo-name">{{ v.name }}</span>
                 <span class="vo-desc">{{ v.description }}</span>
                 <span class="vo-stats">
@@ -188,7 +189,8 @@
                   @if (v.foil) { · na foil od ok. {{ v.foil.takeoff * 4 | number: '1.0-1' }} kn prędkości, {{ v.foil.rideHeightM | number: '1.0-1' }} m nad wodą }
                   @if (v.meta) { · {{ v.meta }} }
                 </span>
-              </button>
+                <ng-container *ngTemplateOutlet="launchButtons; context: { $implicit: v }"></ng-container>
+              </div>
             }
           </div>
         }
@@ -196,8 +198,8 @@
           <h3 class="vessel-group">W powietrzu &middot; startują z własnych lądowisk, mają pływaki</h3>
           <div class="vessel-grid">
             @for (v of aircraftOptions; track v.id) {
-              <button type="button" class="air-option" [class.current]="v.id === playerVessel"
-                [disabled]="vesselLockMs > 0 && v.id !== playerVessel" (click)="chooseVessel(v.id)">
+              <div class="air-option" role="group" [attr.aria-label]="v.name" [class.current]="v.id === playerVessel"
+                [class.locked]="vesselLockMs > 0 && v.id !== playerVessel">
                 <span class="vo-name">{{ v.name }}</span>
                 <span class="vo-desc">{{ v.description }}</span>
                 <span class="vo-stats">
@@ -208,13 +210,32 @@
                 <span class="vo-meta">
                   bez dział · bez załogi
                   @if (v.meta) { · {{ v.meta }} }
-                  @if (v.id === playerVessel) { · wybierz ponownie po wylądowaniu: powrót na lądowisko }
                 </span>
-              </button>
+                <ng-container *ngTemplateOutlet="launchButtons; context: { $implicit: v }"></ng-container>
+              </div>
             }
           </div>
         }
-        <p class="create-hint">Nowa jednostka startuje przy porcie z pełnym kadłubem. Wybór zapamiętujemy w tej przeglądarce.</p>
+        <ng-template #launchButtons let-v>
+          <span class="vo-actions">
+            @if (onboarding === 'vessel') {
+              <button type="button" class="vo-go primary" (click)="chooseVessel(v.id)">Wypłyń</button>
+            } @else {
+              <button type="button" class="vo-go primary" [disabled]="!canLaunchHere(v)" [title]="hereTitle(v)"
+                (click)="chooseVessel(v.id, true)">Tutaj</button>
+              <button type="button" class="vo-go" [disabled]="!canLaunchAtSite(v)" [title]="siteTitle(v)"
+                (click)="chooseVessel(v.id, false)">{{ siteLabel(v) }}</button>
+            }
+          </span>
+        </ng-template>
+        <p class="create-hint">
+          @if (onboarding === 'vessel') {
+            Pierwsza jednostka startuje z portu (latające: z lądowiska). Wybór zapamiętujemy w tej przeglądarce.
+          } @else {
+            „Tutaj” — nowa jednostka w tym samym miejscu i kursie (jeśli się tu zmieści), „W porcie” — z portu, a latające z lądowiska.
+            Kadłub zachowuje swój stan. Wybór zapamiętujemy w tej przeglądarce.
+          }
+        </p>
       </div>
     </div>
   }
