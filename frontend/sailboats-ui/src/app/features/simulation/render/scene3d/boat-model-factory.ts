@@ -7,6 +7,8 @@ import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots }
 import { OmegaKit } from './dinghy-model';
 import { JetSkiKit } from './jetski-model';
 import { ModelResources } from './model-resources';
+import { MotorYachtKit } from './motoryacht-model';
+import { CatamaranKit, LuxCatKit, TrimaranKit } from './multihull-models';
 import { NAV_LIGHT_MOUNTS, NavLightKit } from './nav-lights';
 import { OutboardKit, OutboardMotor } from './outboard-motor';
 import { SprayKit } from './planing-spray';
@@ -146,6 +148,18 @@ export class BoatModelFactory {
           break;
         case 'jetski':
           kit = new JetSkiKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'catamaran':
+          kit = new CatamaranKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'luxcat':
+          kit = new LuxCatKit(this.res, this.shaper);
+          break;
+        case 'trimaran':
+          kit = new TrimaranKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'motoryacht':
+          kit = new MotorYachtKit(this.res, this.shaper, this.sprayKit());
           break;
         default:
           kit = this.kits.get('sloop') as VesselKit;

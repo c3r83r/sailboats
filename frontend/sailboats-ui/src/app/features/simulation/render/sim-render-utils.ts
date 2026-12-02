@@ -43,9 +43,11 @@ export function windGust(windStrength: number): number {
 /**
  * A display position further than this (world units) from the server position
  * is a teleport (respawn / lake change): snap instead of gliding across. No
- * boat can legitimately move this far between two 20 Hz snapshots.
+ * boat can legitimately move this far between two 20 Hz snapshots, even with
+ * a few of them dropped for a slow client: the motor yacht at 100 km/h covers
+ * 0.7 units per snapshot.
  */
-export const TELEPORT_SNAP_DIST = 3;
+export const TELEPORT_SNAP_DIST = 5;
 
 /**
  * Other boats only report a net drive ratio (`sailTrim`). Below this they are

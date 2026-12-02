@@ -138,6 +138,7 @@
                 {{ v.gunsPerSide ? v.gunsPerSide + ' dział. na burtę' : 'bez dział' }}
                 @if (v.minWindKnots) { · od {{ v.minWindKnots }} kn wiatru }
                 @if (v.planingKnots) { · ślizg od {{ v.planingKnots }} kn }
+                @if (v.meta) { · {{ v.meta }} }
               </span>
             </button>
           }
@@ -234,7 +235,15 @@
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
-  <div class="kbd-help" *ngIf="vessel.motor">
+  <div class="kbd-help" *ngIf="vessel.id === 'motoryacht'">
+    <span><b>W</b>/<b>S</b> manetka naprzód / wstecz &mdash; zostaje, gdzie ją ustawisz &middot; <b>X</b> luz</span>
+    <span><b>A</b>/<b>D</b> ster &mdash; przy dużej prędkości szeroki łuk</span>
+    <span><b>K</b> kotwica (manetka naprzód ją podnosi) &middot; na kotwicy przy nabrzeżu: naprawa</span>
+    <span>rozpędza się do ok. 54 kn (100 km/h) &middot; na fali trochę zwalnia</span>
+    <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
+    <ng-container *ngTemplateOutlet="markKeys"></ng-container>
+  </div>
+  <div class="kbd-help" *ngIf="vessel.motor && vessel.id !== 'motoryacht'">
     <span><b>W</b> gaz (trzymaj) &middot; <b>S</b> hamulec, potem wsteczny</span>
     <span><b>A</b>/<b>D</b> kierownica &mdash; skuter skręca tylko pod gazem</span>
     <span><b>K</b> kotwica (gaz ją podnosi) &middot; na kotwicy przy nabrzeżu: naprawa</span>
@@ -246,10 +255,12 @@
     <span><b>A</b>/<b>D</b> ster</span>
     <span><b>G</b> staw grot &middot; <b>Shift+G</b> refuj &middot; <b>W</b>/<b>S</b> talia</span>
     <span><b>F</b> staw fok &middot; <b>Shift+F</b> refuj &middot; <b>E</b>/<b>Q</b> szot</span>
-    <span><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
+    <span *ngIf="vessel.gunsPerSide"><b>1</b> lewa burta &middot; <b>2</b> prawa burta &middot; trzymaj = dalej</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>
     <span><b>T</b> auto-trym &middot; <b>K</b> kotwica &middot; <b>M</b> motyl (fordewind)</span>
-    <span><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz naprzód / wstecz</span>
+    <span *ngIf="vessel.engine && !vessel.inboard"><b>O</b> silnik w dół / w górę &middot; <b>P</b> start / stop &middot; <b>R</b>/<b>V</b> gaz naprzód / wstecz</span>
+    <span *ngIf="vessel.inboard"><b>P</b> silniki start / stop &middot; <b>R</b>/<b>V</b> manetka naprzód / wstecz</span>
+    <span *ngIf="vessel.hulls">w bryzie unosi nawietrzny {{ vessel.hulls === 3 ? 'pływak' : 'kadłub' }} &mdash; przeciążony się wywraca: luzuj szoty</span>
     <ng-container *ngTemplateOutlet="markKeys"></ng-container>
   </div>
   <!-- Player marks: the same keys on every vessel; the mouse only in 2D. -->
@@ -412,7 +423,11 @@
       [capsizeDeg]="vessel.capsizeDeg ?? null"
       [motor]="!!vessel.motor"
       [planing]="playerPlaning"
-      [astern]="playerReversing">
+      [astern]="playerReversing"
+      [inboard]="!!vessel.inboard"
+      [motorKind]="vessel.id === 'motoryacht' ? 'yacht' : 'jetski'"
+      [flying]="playerFlying"
+      [heelWarnDeg]="vessel.heelWarnDeg ?? null">
     </app-control-panel>
   </section>
 </main>

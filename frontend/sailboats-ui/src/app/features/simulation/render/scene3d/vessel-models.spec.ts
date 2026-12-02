@@ -138,7 +138,18 @@ describe('vessel models', () => {
 
   it('gives guns per side as in the catalogue', () => {
     const factory = new BoatModelFactory();
-    const guns: Record<VesselClass, number> = { sloop: 4, schooner: 6, omega: 2, windsurf: 0, kite: 0, jetski: 0 };
+    const guns: Record<VesselClass, number> = {
+      sloop: 4,
+      schooner: 6,
+      omega: 2,
+      windsurf: 0,
+      kite: 0,
+      jetski: 0,
+      catamaran: 0,
+      luxcat: 0,
+      trimaran: 0,
+      motoryacht: 0,
+    };
     for (const vessel of VESSEL_ORDER) {
       expect(factory.createBoat('g', false, vessel).cannonPivots.length).toBe(guns[vessel]);
     }

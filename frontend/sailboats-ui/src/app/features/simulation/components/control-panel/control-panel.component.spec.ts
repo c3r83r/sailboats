@@ -444,6 +444,53 @@ describe('ControlPanelComponent', () => {
       }
     });
 
+    it('motor yacht: its own card - the lever and the wheel - and the speed in km/h as well', () => {
+      const fixture = deck({ motor: true, motorKind: 'yacht', boatSpeed: 54, controls: controls({ throttle: 1, rudder: 0.3 }) });
+      expect(cardTitles(fixture)).toEqual(['Motorówka']);
+      expect(text(fixture, '.scooter .throttle .ml')).toBe('Manetka');
+      expect(root(fixture).querySelector('.throttle .track')?.getAttribute('aria-label')).toBe('Manetka motorówki');
+      expect(text(fixture, '.scooter .bars .ml')).toBe('Ster');
+      expect(text(fixture, '.scooter .badge')).toBe('CAŁA NAPRZÓD');
+      expect(text(fixture, '.ess .kmh')).toBe('100 km/h');
+      expect(text(fixture, '.scooter .hint')).toContain('zostaje, gdzie ją ustawisz');
+      // The jet ski keeps its card and shows no km/h.
+      const ski = deck({ motor: true, boatSpeed: 20 });
+      expect(cardTitles(ski)).toEqual(['Skuter']);
+      expect(root(ski).querySelector('.kmh')).toBeNull();
+    });
+
+    it('inboard engines: nothing to lower - P starts them, R/V the lever', () => {
+      const fixture = deck({ ...KEELBOAT, armed: false, inboard: true, controls: controls({ engineOn: false }) });
+      expect(cardTitles(fixture)).toEqual(['Ster', 'Grot', 'Fok', 'Silniki']);
+      expect(text(fixture, '.engine .badge')).toBe('WYŁĄCZONE');
+      expect(text(fixture, '.engine .hint')).toBe('P: uruchom silniki');
+      fixture.componentInstance.controls = controls({ engineOn: true, engineDown: true, throttle: -0.5 });
+      fixture.detectChanges();
+      expect(text(fixture, '.engine .badge')).toBe('PRACUJĄ');
+      expect(text(fixture, '.engine .hint')).toBe('R/V manetka: naprzód / wstecz · P: zgaś');
+      expect(root(fixture).querySelector('.engine .m em')?.textContent).toBe('PÓŁ WSTECZ');
+    });
+
+    it('multihulls: a chip while a hull flies, the heel warning well short of the capsize', () => {
+      const fixture = deck({ ...KEELBOAT, armed: false, engine: false, capsizeDeg: 30, heelWarnDeg: 20, heel: 12, flying: 'KADŁUB W GÓRZE' });
+      expect(text(fixture, '.chips')).toContain('KADŁUB W GÓRZE');
+      expect(root(fixture).querySelector('.heel-chip')).toBeNull();
+      fixture.componentInstance.heel = 21;
+      fixture.detectChanges();
+      expect(text(fixture, '.heel-chip')).toBe('⚠ MOCNY PRZECHYŁ');
+      expect(root(fixture).querySelector('.heel-chip')?.classList.contains('amber')).toBe(true);
+      fixture.componentInstance.heel = -27;
+      fixture.detectChanges();
+      expect(root(fixture).querySelector('.heel-chip')?.classList.contains('red')).toBe(true);
+      fixture.componentInstance.heel = 31;
+      fixture.detectChanges();
+      expect(text(fixture, '.heel-chip')).toBe('⚠ WYWROTKA!');
+      // No chip without a hull in the air.
+      fixture.componentInstance.flying = null;
+      fixture.detectChanges();
+      expect(text(fixture, '.chips')).not.toContain('W GÓRZE');
+    });
+
     it('renders an idle deck with missing optional controls', () => {
       const fixture = deck({ motor: true, controls: { rudder: 0, sailTrim: 0, jib: { deploy: 0, sheet: 0, side: 0 }, main: { deploy: 0, sheet: 0, side: 0 }, anchored: false } });
       expect(text(fixture, '.scooter .badge')).toBe('LUZ');
@@ -533,6 +580,12 @@ describe('ControlPanelComponent', () => {
       const fixture = deck({ motor: true, controls: controls({ throttle: 1 }) });
       expect(root(fixture).querySelector('.cards')).toBeNull();
       expect(Array.from(root(fixture).querySelectorAll('.ess .lbl')).map((el) => el.textContent?.trim())).toEqual(['Prędkość', 'Wiatr', 'Kadłub']);
+    });
+
+    it('a folded motor yacht deck still shows the speed in km/h', () => {
+      localStorage.setItem(FOLD_KEY, '1');
+      const fixture = deck({ motor: true, motorKind: 'yacht', boatSpeed: 54 });
+      expect(text(fixture, '.ess .kmh')).toBe('100 km/h');
     });
 
     it('starts folded as the small-screen dock, unless the player chose otherwise', () => {

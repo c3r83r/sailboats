@@ -1,6 +1,8 @@
 // Top-down 2D drawing of every vessel class: the sloop, the two-masted
 // schooner, the Omega dinghy, the windsurf board, the kiteboard and the jet
-// ski. Hulls and boards with their deck details and guns, rigs that follow the
+// ski here; the catamarans and the trimaran (multihulls-2d) and the motor
+// yacht (motoryacht-2d) reuse the sail and water primitives exported from
+// here. Hulls and boards with their deck details and guns, rigs that follow the
 // sail state and the heel, planing spray, the kite on its lines, the jet wash,
 // and the knocked-down / sunk looks. Pure canvas helpers (no Angular, no three.js). The water canvas calls
 // `Vessels2D.draw` per boat with the context already in the boat's local sprite
@@ -13,6 +15,9 @@ import { RAD2DEG, approach, clamp, deg2rad, hashId, signedAngleDelta, smoothingF
 import { VESSELS, VesselSpec } from '../../vessels/vessel-catalog';
 import { BoardDesign, boardDesign } from '../board-designs';
 import { canopyBays, drawCanopyDesign, drawSailDesign } from './board-designs-2d';
+// These two import helpers from this module back: neither side may use the other at load time.
+import { MotorYacht2D, motorYachtNavMount2D } from './motoryacht-2d';
+import { Multihulls2D, multihullNavMount2D } from './multihulls-2d';
 import {
   KITE_LINE_LENGTH,
   WindowVec,
@@ -31,14 +36,14 @@ export const HEEL_FULL_SCALE_DEG = 35;
 const SU = SPRITE_UNITS_PER_WORLD_UNIT;
 const TAU = Math.PI * 2;
 /** Rig shear per unit of normalised heel: the 2D lean of masts and sails. */
-const RIG_SHEAR = 0.18;
-const MAST_WOOD = '#3a2a12';
-const SPAR_WOOD = 'rgba(58, 42, 18, 0.9)';
-const WATER_TINT = 'rgba(26, 88, 118, 0.5)';
-const SPRAY = 'rgba(250, 253, 255, 0.95)';
-const RIPPLE = 'rgba(226, 244, 255, 0.5)';
-const RIDER_SUIT = '#1c2632';
-const RIDER_HEAD = '#d6a47a';
+export const RIG_SHEAR = 0.18;
+export const MAST_WOOD = '#3a2a12';
+export const SPAR_WOOD = 'rgba(58, 42, 18, 0.9)';
+export const WATER_TINT = 'rgba(26, 88, 118, 0.5)';
+export const SPRAY = 'rgba(250, 253, 255, 0.95)';
+export const RIPPLE = 'rgba(226, 244, 255, 0.5)';
+export const RIDER_SUIT = '#1c2632';
+export const RIDER_HEAD = '#d6a47a';
 const PLAYER_MARK = '#ffd166';
 const PLAYER_MARK_EDGE = 'rgba(40, 26, 6, 0.85)';
 /** Kite falls / relaunches at this rate (fraction of the way per second). */
@@ -214,11 +219,11 @@ export interface VesselLayout2D {
   wake: number;
 }
 
-function halfLength(spec: VesselSpec): number {
+export function halfLength(spec: VesselSpec): number {
   return (spec.length * SU) / 2;
 }
 
-function halfBeam(spec: VesselSpec): number {
+export function halfBeam(spec: VesselSpec): number {
   return (spec.beam * SU) / 2;
 }
 
@@ -226,18 +231,18 @@ function halfBeam(spec: VesselSpec): number {
 // The sloop keeps its hand-tuned sprite (hull 37 + rudder 8 units = 1.5 world
 // units); every other class is laid out from its catalogue length and beam.
 
-interface Pt {
+export interface Pt {
   x: number;
   y: number;
 }
 
-interface MainGeom {
+export interface MainGeom {
   mastX: number;
   footBase: number;
   footGain: number;
 }
 
-interface JibGeom {
+export interface JibGeom {
   tackX: number;
   luffBase: number;
   luffGain: number;
@@ -245,7 +250,7 @@ interface JibGeom {
   mastX: number;
 }
 
-interface SailPalette {
+export interface SailPalette {
   trim: string;
   luffMain: string;
   luffJib: string;
@@ -255,7 +260,7 @@ interface SailPalette {
   edge?: string;
 }
 
-const WHITE_SAILS: SailPalette = {
+export const WHITE_SAILS: SailPalette = {
   trim: '#ffffff',
   luffMain: 'rgba(255, 255, 255, 0.97)',
   luffJib: 'rgba(255, 255, 255, 0.95)',
@@ -264,7 +269,7 @@ const WHITE_SAILS: SailPalette = {
 };
 
 /** Traditional off-white canvas for the schooner, seamed so it reads over the deck. */
-const CANVAS_SAILS: SailPalette = {
+export const CANVAS_SAILS: SailPalette = {
   trim: '#fbf6e9',
   luffMain: 'rgba(251, 246, 233, 0.97)',
   luffJib: 'rgba(251, 246, 233, 0.95)',
@@ -274,7 +279,7 @@ const CANVAS_SAILS: SailPalette = {
 };
 
 /** Dinghy sails: white, with a thin seam so they read over the white hull. */
-const DINGHY_SAILS: SailPalette = { ...WHITE_SAILS, edge: 'rgba(110, 124, 138, 0.75)' };
+export const DINGHY_SAILS: SailPalette = { ...WHITE_SAILS, edge: 'rgba(110, 124, 138, 0.75)' };
 
 const SLOOP_MAIN: MainGeom = { mastX: 5, footBase: 5, footGain: 14 };
 const SLOOP_JIB: JibGeom = { tackX: 15, luffBase: 4, luffGain: 10, mastX: 5 };
@@ -283,7 +288,7 @@ const SLOOP_GUNS: readonly number[] = [4, -5, -6, -5, 4, 5, -6, 5];
 const SLOOP_PLANKS: readonly number[] = [-4, -1.5, 1.5, 4];
 
 /** Where an outboard hangs: transom bracket (x, y beside the rudder) and its size factor. */
-interface OutboardMount {
+export interface OutboardMount {
   x: number;
   y: number;
   size: number;
@@ -404,6 +409,12 @@ const LAYOUTS: Readonly<Record<VesselClass, VesselLayout2D>> = {
   kite: layoutFor(VESSELS.kite, KB_L),
   // A powered deep-V: a wake like a boat half again its size (as in 3D).
   jetski: { ...layoutFor(VESSELS.jetski, JS_L), wake: clamp((1.5 * VESSELS.jetski.beam) / VESSELS.sloop.beam, 0.4, 1.6) },
+  catamaran: layoutFor(VESSELS.catamaran, halfLength(VESSELS.catamaran)),
+  luxcat: layoutFor(VESSELS.luxcat, halfLength(VESSELS.luxcat)),
+  // The giant: name, status and health clear its floats; a wake as wide as its hulls spread.
+  trimaran: { ...layoutFor(VESSELS.trimaran, halfLength(VESSELS.trimaran)), overlay: 3.6, wake: 2.8 },
+  // A big planing hull throws a broad wake.
+  motoryacht: { ...layoutFor(VESSELS.motoryacht, halfLength(VESSELS.motoryacht)), wake: 2.2 },
 };
 
 /** Overlay / shadow / wake sizes for a vessel class (unknown or missing = sloop). */
@@ -424,6 +435,21 @@ export interface NavLightMount2D {
   sideY: number;
   sternX: number;
   mastX: number;
+  /**
+   * A power-driven vessel (the motor yacht): its white masthead light burns
+   * whenever it is under way, not only with an auxiliary engine running.
+   */
+  powered?: boolean;
+  /** Cabin, deck and underwater lights that glow at night, afloat, under way or at anchor. */
+  glows?: readonly NavGlow2D[];
+}
+
+/** One cabin / deck / underwater light (sprite frame), its radius (sprite units) and colour ("r, g, b"). */
+export interface NavGlow2D {
+  x: number;
+  y: number;
+  r: number;
+  rgb: string;
 }
 
 /** Keelboats, the dinghy and the jet ski carry lights; boards carry none (as in 3D). */
@@ -434,9 +460,16 @@ const NAV_LIGHT_MOUNTS_2D: Readonly<Partial<Record<VesselClass, NavLightMount2D>
   jetski: { sideX: JS_L * 0.6, sideY: JS_B * 0.5, sternX: JS_STERN + 0.6, mastX: JS_BAR_X },
 };
 
-/** Light positions of a vessel class, or null for one without lights (boards, unknown). */
+/**
+ * Light positions of a vessel class, or null for one without lights (boards,
+ * unknown). The multihulls and the motor yacht keep theirs with their drawings
+ * (asked for here, never at load time: those modules import this one).
+ */
 export function navLightMount2D(id: string | null | undefined): NavLightMount2D | null {
-  return (id && (NAV_LIGHT_MOUNTS_2D as Record<string, NavLightMount2D | undefined>)[id]) || null;
+  if (!id) {
+    return null;
+  }
+  return (NAV_LIGHT_MOUNTS_2D as Record<string, NavLightMount2D | undefined>)[id] ?? multihullNavMount2D(id) ?? motorYachtNavMount2D(id);
 }
 
 /** Boat state the lights depend on (a `BoatState` fits as is). */
@@ -494,6 +527,10 @@ export function drawNavLights2D(
   const sin = Math.sin(headingRad) * sc;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
+  // Cabin, deck and underwater lights first, under the navigation lights.
+  for (const g of mount.glows ?? []) {
+    navGlow(ctx, x + g.x * cos - g.y * sin, y + g.x * sin + g.y * cos, g.rgb, k, Math.max(core * 1.5, g.r * sc));
+  }
   if (state.anchored) {
     navLamp(ctx, x + mount.mastX * cos, y + mount.mastX * sin, NAV_LIGHT_RGB_2D.white, k, core);
   } else {
@@ -501,11 +538,22 @@ export function drawNavLights2D(
     navLamp(ctx, x + mount.sideX * cos + mount.sideY * sin, y + mount.sideX * sin - mount.sideY * cos, NAV_LIGHT_RGB_2D.red, k, core);
     navLamp(ctx, x + mount.sideX * cos - mount.sideY * sin, y + mount.sideX * sin + mount.sideY * cos, NAV_LIGHT_RGB_2D.green, k, core);
     navLamp(ctx, x + mount.sternX * cos, y + mount.sternX * sin, NAV_LIGHT_RGB_2D.white, k, core);
-    if (state.engineOn) {
+    if (state.engineOn || mount.powered) {
       navLamp(ctx, x + mount.mastX * cos, y + mount.mastX * sin, NAV_LIGHT_RGB_2D.white, k, core);
     }
   }
   ctx.restore();
+}
+
+// A soft pool of cabin / deck light: a gradient only (no hard core), additive.
+function navGlow(ctx: CanvasRenderingContext2D, x: number, y: number, rgb: string, k: number, r: number): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb}, ${0.55 * k})`);
+  g.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
 }
 
 // One lamp: a soft halo and a solid core, additive.
@@ -847,21 +895,21 @@ function setPt(p: Pt, x: number, y: number): Pt {
   return p;
 }
 
-function line(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number): void {
+export function line(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number): void {
   ctx.beginPath();
   ctx.moveTo(x0, y0);
   ctx.lineTo(x1, y1);
   ctx.stroke();
 }
 
-function disc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+export function disc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, TAU);
   ctx.fill();
 }
 
 /** Side a knocked-down / fallen boat lies to: the heel side, else leeward. */
-function lieSide(f: VesselFrame2D): number {
+export function lieSide(f: VesselFrame2D): number {
   if (Math.abs(f.heel) > 0.02) {
     return f.heel > 0 ? 1 : -1;
   }
@@ -1000,7 +1048,7 @@ function drawLuffingSail(
   ctx.stroke();
 }
 
-function drawBoom(ctx: CanvasRenderingContext2D, mast: Pt, clew: Pt): void {
+export function drawBoom(ctx: CanvasRenderingContext2D, mast: Pt, clew: Pt): void {
   ctx.strokeStyle = SPAR_WOOD;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
@@ -1010,7 +1058,7 @@ function drawBoom(ctx: CanvasRenderingContext2D, mast: Pt, clew: Pt): void {
 }
 
 /** Bermuda mainsail on a boom (sloop, Omega). */
-function drawMainSail(
+export function drawMainSail(
   ctx: CanvasRenderingContext2D,
   sail: SailControl,
   speed: number,
@@ -1054,7 +1102,7 @@ function drawMainSail(
 }
 
 /** Jib / foresail from the tack at the bow (or bowsprit) to the mast. */
-function drawJibSail(
+export function drawJibSail(
   ctx: CanvasRenderingContext2D,
   sail: SailControl,
   speed: number,
@@ -1193,7 +1241,7 @@ function drawGaffSail(
 }
 
 /** Lowered gaff sail: canvas furled and lashed along the boom on the centreline. */
-function drawFurledBoom(ctx: CanvasRenderingContext2D, mastX: number, len: number): void {
+export function drawFurledBoom(ctx: CanvasRenderingContext2D, mastX: number, len: number): void {
   ctx.save();
   ctx.lineCap = 'round';
   ctx.strokeStyle = SPAR_WOOD;
@@ -1212,7 +1260,7 @@ function drawFurledBoom(ctx: CanvasRenderingContext2D, mastX: number, len: numbe
 }
 
 /** Mast step: a ring on the deck where the mast stands. */
-function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void {
+export function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void {
   ctx.fillStyle = MAST_WOOD;
   ctx.strokeStyle = '#1a1208';
   ctx.lineWidth = 0.5;
@@ -1223,7 +1271,7 @@ function drawMastStep(ctx: CanvasRenderingContext2D, x: number, r: number): void
 }
 
 /** Colourful burgee at the masthead, streaming downwind for boat identity. */
-function drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: string, phase: number, mx: number, size: number): void {
+export function drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: string, phase: number, mx: number, size: number): void {
   const my = 0;
   const len = 8 * size;
   const wob = Math.sin(phase * 3) * 0.2;
@@ -1262,7 +1310,7 @@ function drawFlag(ctx: CanvasRenderingContext2D, windAngleLocal: number, flag: s
  * to port (-y in the local frame) so the boat turns left, hence the inverted
  * sign. With `tiller` > 0 a tiller runs forward from the rudder head.
  */
-function drawRudderBlade(ctx: CanvasRenderingContext2D, rudder: number, x: number, len: number, width: number, tiller = 0): void {
+export function drawRudderBlade(ctx: CanvasRenderingContext2D, rudder: number, x: number, len: number, width: number, tiller = 0): void {
   const angle = -rudder * 0.85;
   ctx.save();
   ctx.translate(x, 0);
@@ -1282,7 +1330,7 @@ function drawRudderBlade(ctx: CanvasRenderingContext2D, rudder: number, x: numbe
   ctx.restore();
 }
 
-function drawPlayerMark(ctx: CanvasRenderingContext2D, x: number, r: number): void {
+export function drawPlayerMark(ctx: CanvasRenderingContext2D, x: number, r: number): void {
   ctx.beginPath();
   ctx.arc(x, 0, r, 0, TAU);
   ctx.fillStyle = PLAYER_MARK;
@@ -1293,7 +1341,7 @@ function drawPlayerMark(ctx: CanvasRenderingContext2D, x: number, r: number): vo
 }
 
 /** Thin ring of disturbed water around a boat lying in the water. */
-function drawRipple(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, phase: number, rotation = 0): void {
+export function drawRipple(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, phase: number, rotation = 0): void {
   ctx.save();
   ctx.globalAlpha = 0.45 + 0.25 * Math.sin(phase * 1.7);
   ctx.strokeStyle = RIPPLE;
@@ -1308,7 +1356,7 @@ function drawRipple(ctx: CanvasRenderingContext2D, x: number, y: number, rx: num
  * Planing spray: crisp white jets thrown out and aft from both rails at `x0`
  * (bigger to leeward), each ending in a droplet, flickering with the phase.
  */
-function drawSpray(
+export function drawSpray(
   ctx: CanvasRenderingContext2D,
   x0: number,
   halfBeam: number,
@@ -1351,7 +1399,7 @@ function drawSpray(
 }
 
 /** A sail lying flat on the water (knockdown): canvas, waterlogged tint, outline. */
-function drawSailOnWater(
+export function drawSailOnWater(
   ctx: CanvasRenderingContext2D,
   ax: number,
   ay: number,
@@ -1383,7 +1431,7 @@ function drawSailOnWater(
 }
 
 /** A rider's head and shoulders above the water next to the board. */
-function drawSwimmer(ctx: CanvasRenderingContext2D, x: number, y: number, phase: number): void {
+export function drawSwimmer(ctx: CanvasRenderingContext2D, x: number, y: number, phase: number): void {
   drawRipple(ctx, x, y, 2.6, 2.6, phase);
   ctx.fillStyle = 'rgba(28, 38, 50, 0.55)';
   ctx.beginPath();
@@ -1394,7 +1442,7 @@ function drawSwimmer(ctx: CanvasRenderingContext2D, x: number, y: number, phase:
 }
 
 /** Rider seen from above: shoulders along the board, head on top. */
-function drawRider(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+export function drawRider(ctx: CanvasRenderingContext2D, x: number, y: number): void {
   ctx.fillStyle = RIDER_SUIT;
   ctx.beginPath();
   ctx.ellipse(x, y, 1.85, 1.05, 0, 0, TAU);
@@ -1407,7 +1455,7 @@ function drawRider(ctx: CanvasRenderingContext2D, x: number, y: number): void {
 }
 
 /** Outboard shown at all: lowered or running (tilted up and off it is stowed out of sight). */
-function outboardVisible(f: VesselFrame2D): boolean {
+export function outboardVisible(f: VesselFrame2D): boolean {
   return (f.engineDown || f.engineOn) && !f.sunk && !f.capsized;
 }
 
@@ -1417,7 +1465,7 @@ function outboardVisible(f: VesselFrame2D): boolean {
  * prop throws it forward instead: a shorter boil running up along the quarter
  * on the motor's side. Drawn under the hull.
  */
-function drawPropWash(ctx: CanvasRenderingContext2D, f: VesselFrame2D, m: OutboardMount): void {
+export function drawPropWash(ctx: CanvasRenderingContext2D, f: VesselFrame2D, m: OutboardMount): void {
   if (!f.engineOn || !f.engineDown || !outboardVisible(f)) {
     return;
   }
@@ -1561,6 +1609,9 @@ export class Vessels2D {
   private windsurfBoard: Path2D | null = null;
   private kiteBoard: Path2D | null = null;
   private jetSki: HullPaths | null = null;
+  /** The catamarans and the trimaran, and the motor yacht: made on first use. */
+  private multihulls: Multihulls2D | null = null;
+  private motorYacht: MotorYacht2D | null = null;
   private readonly rig = createRigPose2D();
   private readonly kitePos: Pt = { x: 0, y: 0 };
   private readonly kiteParked: Pt = { x: 0, y: 0 };
@@ -1597,6 +1648,14 @@ export class Vessels2D {
         break;
       case 'jetski':
         this.drawJetSki(ctx, f);
+        break;
+      case 'catamaran':
+      case 'luxcat':
+      case 'trimaran':
+        (this.multihulls ??= new Multihulls2D()).draw(ctx, f);
+        break;
+      case 'motoryacht':
+        (this.motorYacht ??= new MotorYacht2D()).draw(ctx, f);
         break;
       default:
         this.drawSloop(ctx, f);

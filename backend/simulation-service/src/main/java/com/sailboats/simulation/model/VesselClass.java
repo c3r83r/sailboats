@@ -28,6 +28,30 @@ public enum VesselClass {
     // the engine, resp its throttle response, turn the jet's turn rate (deg/s).
     JETSKI(      "jetski",    6.5,  0.060,  115,  0,       90,     2500,     50,  0,    0,    0.42,  0.36, 1.00,      0,      0,      1.0,
         new double[] {0, 180},
+        new double[] {0, 0}),
+    // Multihulls (see service/Multihulls): heelGain is the heel gained per unit
+    // of rig pressure once a hull flies. Beach catamaran (Hobie 16 / F18 class,
+    // 5.2 m): light and fast, best on a reach; no ballast, so it flies a hull in
+    // a breeze and goes over when overpowered.
+    CATAMARAN(   "catamaran", 5.0,  0.070,  75,   30,      30,     5000,     55,  0,    0,    0.55,  0.48, 1.00,      0,      0,      1.0,
+        new double[] {0, 35, 42, 50, 65, 90, 110, 135, 155, 170, 180},
+        new double[] {0, 0, 0.75, 1.20, 1.70, 2.15, 2.30, 1.95, 1.40, 1.05, 0.95}),
+    // 15 m cruising catamaran: heavy and very stable (hardly heels, does not
+    // capsize), points poorly, twin inboard diesels.
+    LUXCAT(      "luxcat",    3.4,  0.030,  45,   0.5,     90,     8000,     240, 0,    0,    1.55,  1.40, 1.00,      0,      0,      1.0,
+        new double[] {0, 40, 48, 55, 70, 90, 115, 140, 160, 180},
+        new double[] {0, 0, 0.60, 0.90, 1.15, 1.32, 1.38, 1.20, 1.00, 0.90}),
+    // Ultim-class ocean racing trimaran (32 m x 23 m, a 35 m mast): far faster
+    // than the wind on a reach, but slow to get going and to turn; it flies its
+    // windward float in a breeze.
+    TRIMARAN(    "trimaran",  11.0, 0.012,  22,   5,       16,     15000,    200, 0,    0,    3.10,  2.80, 1.00,      0,      0,      1.0,
+        new double[] {0, 38, 45, 55, 70, 90, 110, 130, 150, 165, 180},
+        new double[] {0, 0, 1.30, 2.20, 3.10, 3.60, 3.80, 3.40, 2.60, 1.90, 1.50}),
+    // Luxury sport yacht (19 m): engines only, like the jet ski - maxSpd is its
+    // top speed (13.5 units/s = 54 kn = 100 km/h), turn its rudders' rate (deg/s);
+    // the drive itself is in service/MotorYacht.
+    MOTORYACHT(  "motoryacht", 13.5, 0.020,  34,   0,       90,     8000,     220, 0,    0,    1.80,  1.60, 1.00,      0,      0,      1.0,
+        new double[] {0, 180},
         new double[] {0, 0});
 
     /** Kites crash when the power (true wind x sheet) exceeds this, in world units of wind. */
@@ -141,9 +165,9 @@ public enum VesselClass {
         return this == SLOOP || this == SCHOONER;
     }
 
-    /** Engine-only craft (jet ski): throttle and handlebar, the wind does not drive it. */
+    /** Engine-only craft (jet ski, motor yacht): throttle and helm, the wind does not drive them. */
     public boolean motorOnly() {
-        return this == JETSKI;
+        return this == JETSKI || this == MOTORYACHT;
     }
 
     /** Boards (windsurf, kite): a rider, a rig that can lie in the water, no anchor. */
@@ -151,22 +175,45 @@ public enum VesselClass {
         return this == WINDSURF || this == KITE;
     }
 
-    /** Draws so little that it rides over lagoon bars (boards and the jet ski). */
+    /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran). */
     public boolean shallowDraft() {
-        return board() || this == JETSKI;
+        return board() || this == JETSKI || this == CATAMARAN;
+    }
+
+    /** Sailing multihulls (catamarans, the trimaran): heel and capsize follow service/Multihulls. */
+    public boolean multihull() {
+        return this == CATAMARAN || this == LUXCAT || this == TRIMARAN;
+    }
+
+    /** Runs up a sandy beach unhurt and stops at the water's edge (boards, the beach catamaran). */
+    public boolean beachable() {
+        return board() || this == CATAMARAN;
     }
 
     /**
      * How hard this hull hits another in a collision (1 = a yacht). A jet ski is
-     * light: ramming hurts the jet ski, not the boat it runs into.
+     * light: ramming hurts the jet ski, not the boat it runs into; the beach cat
+     * is light too, while the big cruising cat, the trimaran and the motor yacht
+     * weigh many tons.
      */
     public double ramWeight() {
-        return this == JETSKI ? 0.25 : 1.0;
+        return switch (this) {
+            case JETSKI -> 0.25;
+            case CATAMARAN -> 0.35;
+            case LUXCAT, MOTORYACHT -> 1.4;
+            case TRIMARAN -> 1.5;
+            default -> 1.0;
+        };
     }
 
-    /** Keelboats carry a small outboard; boards do not. */
+    /** Keelboats carry a small outboard, the cruising cat and the trimaran inboard engines; boards do not. */
     public boolean hasEngine() {
-        return this == SLOOP || this == SCHOONER || this == OMEGA;
+        return this == SLOOP || this == SCHOONER || this == OMEGA || inboard();
+    }
+
+    /** Inboard engines (cruising cat, trimaran): nothing to lower, they only start and stop. */
+    public boolean inboard() {
+        return this == LUXCAT || this == TRIMARAN;
     }
 
     /** Speed under the outboard at full throttle, world units/s (HUD knots / 4). */
@@ -175,6 +222,8 @@ public enum VesselClass {
             case SLOOP -> 1.3;
             case SCHOONER -> 1.2;
             case OMEGA -> 0.9;
+            case LUXCAT -> 2.2;
+            case TRIMARAN -> 1.6;
             default -> 0;
         };
     }
@@ -189,6 +238,8 @@ public enum VesselClass {
             case SLOOP -> 0.52;
             case SCHOONER -> 0.44;
             case OMEGA -> 0.38;
+            case LUXCAT -> 0.9;
+            case TRIMARAN -> 0.6;
             default -> 0;
         };
     }
