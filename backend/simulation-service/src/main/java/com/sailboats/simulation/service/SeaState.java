@@ -251,7 +251,7 @@ final class SeaState {
         if (isFlat()) {
             return 0;
         }
-        return openHeight(x, y, now) * shoreFactor(depths.at(x, y));
+        return openHeight(x, y, now) * surfaceFactor(x, y, depths);
     }
 
     /**
@@ -287,8 +287,8 @@ final class SeaState {
         double sy = y - hy * len / 2;
         orbital(bx, by, now, bow);
         orbital(sx, sy, now, stern);
-        double fb = shoreFactor(depths.at(bx, by));
-        double fs = shoreFactor(depths.at(sx, sy));
+        double fb = surfaceFactor(bx, by, depths);
+        double fs = surfaceFactor(sx, sy, depths);
         double ubx = bow[0] * fb;
         double uby = bow[1] * fb;
         double usx = stern[0] * fs;
@@ -361,9 +361,25 @@ final class SeaState {
         out[1] = uy;
     }
 
+    /**
+     * What the shore and the surf spots do to the open-water surface at (x, y):
+     * the share of the open-water amplitude kept (the breaker rule over the lake
+     * bed, or over a spot's reef where that is shallower) times the spot's swell boost.
+     */
+    double surfaceFactor(double x, double y, Depths depths) {
+        if (spots.isEmpty()) {
+            return shoreFactor(depths.at(x, y));
+        }
+        double[] spot = spotAt(x, y);
+        return shoreFactor(Math.min(depths.at(x, y), spot[1]), amplitude() * spot[0]) * spot[0];
+    }
+
     /** Share of the open-water amplitude kept over water `depth` deep: piled up in the shallows, nothing at the waterline. */
     double shoreFactor(double depth) {
-        double amp = amplitude();
+        return shoreFactor(depth, amplitude());
+    }
+
+    private double shoreFactor(double depth, double amp) {
         if (!(amp > 0)) {
             return 0;
         }
@@ -381,6 +397,94 @@ final class SeaState {
         }
         double piled = 1 + SHOAL_GAIN * shoaling;
         return Math.min(x, piled);
+    }
+
+    // ---- Surf spots: a reef the swell piles up on and breaks across ------------------
+    /** Swell added over a spot's reef (the surface is x (1 + this) there, falling to nothing at SPOT_REACH x radius). */
+    static final double SPOT_BOOST = 2.0;
+    static final double SPOT_REACH = 1.6;
+    /** The reef's depth (scene units) at its top and at its rim. */
+    static final double SPOT_TOP_DEPTH = 0.12;
+    static final double SPOT_RIM_DEPTH = 4.0;
+    static final double SPOT_TOP_SHARE = 0.35;
+
+    /** Surf spots {x, y, radius} of this lake. */
+    private List<double[]> spots = List.of();
+
+    void setSpots(List<double[]> spots) {
+        this.spots = List.copyOf(spots);
+    }
+
+    /**
+     * The nearest spot's effect at (x, y): out[0] = swell multiplier (1 = none),
+     * out[1] = the reef's depth (infinite = no reef). The reef is a round bank:
+     * a swell from any side meets its rim first and breaks across it, the line of
+     * break sweeping round the bank (a peeling wave).
+     */
+    double[] spotAt(double x, double y) {
+        double boost = 1;
+        double depth = Double.POSITIVE_INFINITY;
+        for (double[] sp : spots) {
+            double r = Math.hypot(x - sp[0], y - sp[1]) / sp[2];
+            if (r >= SPOT_REACH) {
+                continue;
+            }
+            double w = 1 - smooth((r - 1) / (SPOT_REACH - 1));
+            boost = Math.max(boost, 1 + SPOT_BOOST * w);
+            if (r < 1) {
+                double d = SPOT_TOP_DEPTH + (SPOT_RIM_DEPTH - SPOT_TOP_DEPTH) * smooth((r - SPOT_TOP_SHARE) / (1 - SPOT_TOP_SHARE));
+                depth = Math.min(depth, d);
+            }
+        }
+        return new double[] {boost, depth};
+    }
+
+    private static double smooth(double u) {
+        double c = Math.max(0, Math.min(1, u));
+        return c * c * (3 - 2 * c);
+    }
+
+    // ---- Surfing (service/Surfing) ------------------------------------------------
+    /** Metres per scene unit (the drawn sea's scale, see {@link #GRAVITY}). */
+    static final double UNIT_M = 5;
+
+    /**
+     * The dominant swell at (x, y), for the surfers: out[0..1] its direction of
+     * travel, out[2] its celerity (units/s), out[3] its phase (rad: the surface
+     * is a sin of it, so the front face is where cos is negative), out[4] the
+     * steepest slope of its face (dimensionless), out[5] its height trough to
+     * crest (m) and out[6] how hard it is breaking here (0 open water .. 1 a
+     * plunging shore break). False on a flat sea.
+     */
+    boolean swellAt(double x, double y, long now, Depths depths, double[] out) {
+        if (isFlat()) {
+            return false;
+        }
+        WaveSystem best = null;
+        for (WaveSystem s : systems) {
+            if (best == null || s.weight() > best.weight()) {
+                best = s;
+            }
+        }
+        if (best == null || best.weight() <= 0) {
+            return false;
+        }
+        double[] spot = spotAt(x, y);
+        double depth = Math.min(depths.at(x, y), spot[1]);
+        double shore = shoreFactor(depth, amplitude() * spot[0]) * spot[0];
+        double amp = SWELL_AMP * heightScale * gustFactor() * best.weight() * shore;
+        double k = SWELL_K * best.kScale;
+        double w = SWELL_W * best.wScale;
+        double tau = (now - best.epoch) / 1000.0;
+        out[0] = best.dx;
+        out[1] = best.dy;
+        out[2] = w / k;
+        out[3] = (x * best.dx + y * best.dy) * k - w * tau;
+        out[4] = amp * k;
+        out[5] = 2 * amp * UNIT_M;
+        double ratio = depth * BREAKER_RATIO / Math.max(1e-6, amplitude() * spot[0]);
+        out[6] = Math.max(0, Math.min(1, (SHOAL_FAR - ratio) / (SHOAL_FAR - 0.5)));
+        return true;
     }
 
     /** Water depth the waves feel (scene units) over terrain of normalised height `h` (< 0 = water). */

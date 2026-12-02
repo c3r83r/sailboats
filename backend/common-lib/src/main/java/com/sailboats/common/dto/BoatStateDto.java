@@ -100,6 +100,17 @@ public record BoatStateDto(
     Double pitch,
     Boolean stalled,
     Double heat,
-    Double wing
+    Double wing,
+    // Surfers only: paddle, riding or wipeout; the position on the wave face (0 crest .. 1 trough,
+    // omitted without a swell); the swell's height (m); how ready the pop-up is (0..1); the foil's
+    // ride height (m); the last pop-up verdict (small, early, late, slow, wipeout) for a moment;
+    // the last pump stroke's quality (0..1, for a moment).
+    String surf,
+    Double surfWave,
+    Double surfHeight,
+    Double surfCatch,
+    Double foilHeight,
+    String surfNote,
+    Double surfPump
 ) {
 }
