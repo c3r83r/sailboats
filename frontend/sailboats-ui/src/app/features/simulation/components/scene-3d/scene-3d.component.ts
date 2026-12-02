@@ -53,6 +53,7 @@ import { setAlbedoCorrection } from '../../render/scene3d/pbr-albedo';
 import { CloudLayer } from '../../render/scene3d/cloud-layer';
 import { LightningLayer } from '../../render/scene3d/lightning-layer';
 import { RainLayer } from '../../render/scene3d/rain-layer';
+import { BirdLayer } from '../../render/scene3d/bird-layer';
 import {
   SailVisualState,
   ThrottledErrorLog,
@@ -430,6 +431,7 @@ export class Scene3dComponent implements AfterViewInit, OnChanges, OnDestroy {
       new CloudLayer(scene),
       new RainLayer(scene),
       new LightningLayer(scene),
+      new BirdLayer(scene, this.groundAt, this), // the lake's size: this view's worldWidth / worldHeight
     ];
     this.wake = new WakeEffect(scene);
     this.boatFactory = new BoatModelFactory();

@@ -156,6 +156,11 @@ Nawet na akwenach mega i giga nie przycinają obrazu: plaże i ścieżki miastec
 po kawałku w każdej klatce (najpierw te najbliżej gracza), a kto po flaucie wciąż jest daleko
 poza zasięgiem wzroku, ten po dwóch minutach jest już po prostu w domu.
 
+**Mewy.** Nad wodą w 3D krążą luźne stada mew (algorytm stada, boids): szybują, leniwie machają
+skrzydłami, przechylają się w zakrętach, a samotna mewa w świeżym wietrze potrafi zawisnąć pod wiatr.
+Latają tylko wokół gracza (koszt nie zależy od rozmiaru akwenu), o zmierzchu odlatują, a o świcie wracają,
+w deszczu i mgle jest ich mniej, w burzy i sztormie nie ma ich wcale, a ich liczba zależy od jakości grafiki.
+
 ## Boje graczy
 
 Na akwenie można stawiać własne boje, np. jako metę, punkt zwrotny albo znak dobrego wiatru. To tylko
