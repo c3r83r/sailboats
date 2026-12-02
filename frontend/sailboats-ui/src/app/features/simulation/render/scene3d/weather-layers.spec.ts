@@ -112,6 +112,7 @@ describe('3D weather modules', () => {
     ) as THREE.Mesh[];
     expect(decks.length).toBe(3);
     const [low, mid, high] = decks; // stratus, altostratus, cirrus
+    const lowClouds = scene.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh)[2] as THREE.InstancedMesh;
     const u = (m: THREE.Mesh) => (m.material as THREE.ShaderMaterial).uniforms;
     const at = (w: WeatherState, quality: GraphicsQuality = 'high') => {
       const f = { ...frame(0, quality), weather: w, env: computeEnvironment(w, createEnvironment()) };
@@ -123,7 +124,6 @@ describe('3D weather modules', () => {
     const f = at(overcast);
     expect(low.visible && mid.visible && high.visible).toBe(true);
     expect(u(low)['uCover'].value).toBeCloseTo(0.75, 6);
-    expect(u(low)['uScud'].value).toBe(0);
     // Round the camera, below the higher decks.
     expect(low.position.x).toBe(f.camera.position.x);
     expect(low.position.z).toBe(f.camera.position.z);
@@ -131,10 +131,14 @@ describe('3D weather modules', () => {
     expect(mid.position.y).toBeLessThan(high.position.y);
     const overcastHeight = low.position.y;
 
-    // A gale: the low deck closes up, hangs lower and carries racing scud.
+    // A gale: the low deck closes up, hangs lower and carries racing scud (fractus clouds under it).
     at({ ...overcast, regime: 'gale', windKnots: 14.5, rain: 0.55, layers: { stratus: 0.3, altostratus: 0.6, cirrus: 0 } });
     expect(u(low)['uCover'].value).toBeGreaterThan(0.65);
-    expect(u(low)['uScud'].value).toBeGreaterThan(0.8);
+    expect(lowClouds.count).toBeGreaterThan(0);
+    const tint = lowClouds.geometry.getAttribute('tint') as THREE.InstancedBufferAttribute;
+    for (let i = 0; i < lowClouds.count; i++) {
+      expect(tint.getX(i)).toBeLessThan(0.6); // dark, storm-grey shreds
+    }
     expect(low.position.y).toBeLessThan(overcastHeight);
     expect(high.visible).toBe(false); // no cirrus cover
 
@@ -148,50 +152,176 @@ describe('3D weather modules', () => {
     expect(scene.children.length).toBe(0);
   });
 
-  it('draws only the decks the server sends: none under a clear sky, cells where it reports them', () => {
-    const scene = new THREE.Scene();
-    const clouds = new CloudLayer(scene);
+  const fair: WeatherState = {
+    ...storm,
+    regime: 'fair',
+    windKnots: 6,
+    cloudCover: 0.3,
+    rain: 0,
+    warnings: [],
+    layers: { stratus: 0, altostratus: 0, cirrus: 0 },
+    clouds: [storm.clouds[1]],
+    sky: ['cumulus'],
+  };
+
+  /** The cloud layer's decks (ceiling, veil, cirrus) and its puff meshes (cells, clouds above and in the low deck). */
+  function sky(scene: THREE.Scene) {
     const decks = scene.children.filter(
       (o) => (o as THREE.Mesh).isMesh && !!((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms?.['uCover'],
     ) as THREE.Mesh[];
+    const [cells, upper, lower] = scene.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+    return { decks, cells, upper, lower };
+  }
+
+  /** World heights of a puff mesh's puffs. */
+  function heights(mesh: THREE.InstancedMesh): number[] {
+    const out: number[] = [];
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      out.push(m.elements[13]);
+    }
+    return out;
+  }
+
+  it('draws only the clouds the server sends: none under a clear sky, broken decks as 3D clouds, no cell pattern', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const { decks, upper, lower } = sky(scene);
     const [low, mid, high] = decks;
     const u = (m: THREE.Mesh) => (m.material as THREE.ShaderMaterial).uniforms;
     const at = (w: WeatherState) => clouds.update({ ...frame(0, 'high'), weather: w, env: computeEnvironment(w, createEnvironment()) });
-    const fair: WeatherState = {
-      ...storm,
-      regime: 'fair',
-      windKnots: 6,
-      cloudCover: 0.3,
-      rain: 0,
-      warnings: [],
-      layers: { stratus: 0, altostratus: 0, cirrus: 0 },
-      clouds: [storm.clouds[1]],
-      sky: ['cumulus'],
-    };
+    // The decks' cell pattern is gone: broken decks are separate clouds now.
+    for (const d of decks) {
+      expect(u(d)['uCells']).toBeUndefined();
+      expect((d.material as THREE.ShaderMaterial).fragmentShader).not.toContain('uCells');
+    }
 
-    // Settled weather: fair-weather cumulus under an empty sky, no deck at all (no cirrus by default).
+    // Settled weather: fair-weather cumulus under an empty sky, no deck and no deck clouds at all (no cirrus by default).
     at(fair);
     expect(decks.some((d) => d.visible)).toBe(false);
+    expect(upper.count + lower.count).toBe(0);
 
-    // A cold front coming: cirrocumulus high, a broken stratocumulus deck low, both as cells.
+    // A cold front coming: cirrocumulus high, a broken stratocumulus deck low — both as separate clouds, no deck drawn.
     at({ ...fair, layers: { stratus: 0.3, altostratus: 0, cirrus: 0.35, stratocumulus: 0.3, cirrocumulus: 0.35 } });
-    expect(low.visible && high.visible).toBe(true);
-    expect(mid.visible).toBe(false);
-    expect(u(low)['uCells'].value).toBeCloseTo(1, 6);
-    expect(u(high)['uCells'].value).toBeCloseTo(1, 6);
+    expect(decks.some((d) => d.visible)).toBe(false);
+    expect(lower.count).toBeGreaterThan(0);
+    expect(upper.count).toBeGreaterThan(0);
+    // The stratocumulus rafts hang low, the cirrocumulus patches high.
+    expect(Math.max(...heights(lower))).toBeLessThan(Math.min(...heights(upper)));
 
-    // A warm front coming: smooth cirrostratus and altostratus (an older server sends no cells either).
+    // A warm front coming: cirrostratus and altostratus as smooth sheets (an older server sends no shares either).
     at({ ...fair, layers: { stratus: 0, altostratus: 0.4, cirrus: 0.8 } });
     expect(mid.visible && high.visible).toBe(true);
     expect(low.visible).toBe(false);
-    expect(u(mid)['uCells'].value).toBe(0);
-    expect(u(high)['uCells'].value).toBe(0);
+    expect(u(high)['uCover'].value).toBeCloseTo(0.8, 6);
+    expect(lower.count).toBe(0);
 
-    // Fog lifting: a low deck half broken up into stratocumulus.
+    // Fog lifting: a low deck half broken up into stratocumulus, the rest ragged stratus — all clouds, no ceiling yet.
     at({ ...fair, layers: { stratus: 0.4, altostratus: 0, cirrus: 0, stratocumulus: 0.2 } });
-    expect(u(low)['uCover'].value).toBeCloseTo(0.4, 6);
-    expect(u(low)['uCells'].value).toBeCloseTo(0.5, 6);
+    expect(low.visible).toBe(false);
+    expect(lower.count).toBeGreaterThan(0);
 
+    clouds.dispose();
+  });
+
+  it('closes a full overcast into a smooth ceiling, with a few dark bases under it', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const { decks, lower } = sky(scene);
+    const [low] = decks;
+    const at = (stratus: number) => {
+      const w: WeatherState = { ...fair, regime: 'overcast', cloudCover: stratus, layers: { stratus, altostratus: 0, cirrus: 0 }, clouds: [] };
+      clouds.update({ ...frame(0, 'high'), weather: w, env: computeEnvironment(w, createEnvironment()) });
+    };
+    const tint = lower.geometry.getAttribute('tint') as THREE.InstancedBufferAttribute;
+    const brightness = () => {
+      let sum = 0;
+      for (let i = 0; i < lower.count; i++) {
+        sum += tint.getX(i);
+      }
+      return sum / lower.count;
+    };
+
+    // Broken stratus: clouds only.
+    at(0.5);
+    expect(low.visible).toBe(false);
+    const broken = lower.count;
+    const brokenBrightness = brightness();
+    expect(broken).toBeGreaterThan(0);
+
+    // Full overcast: a smooth, nearly opaque ceiling (no noise threshold: the smooth shader variant) ...
+    at(0.95);
+    const mat = low.material as THREE.ShaderMaterial;
+    expect(low.visible).toBe(true);
+    expect(mat.uniforms['uOpacity'].value).toBeGreaterThan(0.85);
+    expect(mat.defines?.['CIRRUS']).toBeUndefined();
+    // ... with fewer, darker clouds hanging from it (their bases under it).
+    expect(lower.count).toBeGreaterThan(0);
+    expect(lower.count).toBeLessThan(broken);
+    expect(brightness()).toBeLessThan(brokenBrightness);
+    const cloud = lower.geometry.getAttribute('cloud') as THREE.InstancedBufferAttribute;
+    for (let i = 0; i < lower.count; i++) {
+      expect(cloud.getX(i)).toBeLessThan(low.position.y);
+    }
+
+    clouds.dispose();
+  });
+
+  it('keeps cirrus a thin fibrous deck, its cirrocumulus share as clouds', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const { decks, upper } = sky(scene);
+    const high = decks[2];
+    const mat = high.material as THREE.ShaderMaterial;
+    const at = (cirrus: number, cirrocumulus: number, quality: GraphicsQuality = 'high') => {
+      const w: WeatherState = { ...fair, layers: { stratus: 0, altostratus: 0, cirrus, cirrocumulus } };
+      clouds.update({ ...frame(0, quality), weather: w, env: computeEnvironment(w, createEnvironment()) });
+    };
+
+    at(0.6, 0);
+    expect(high.visible).toBe(true);
+    expect(mat.defines?.['CIRRUS']).toBe(1);
+    expect(mat.uniforms['uCover'].value).toBeCloseTo(0.6, 6);
+    expect(upper.count).toBe(0);
+
+    // Half of it cirrocumulus: the deck keeps the fibrous half, the rest are patches of cloudlets.
+    at(0.6, 0.3);
+    expect(high.visible).toBe(true);
+    expect(mat.uniforms['uCover'].value).toBeCloseTo(0.3, 6);
+    expect(upper.count).toBeGreaterThan(0);
+    expect(Math.min(...heights(upper))).toBeGreaterThan(18); // above the altostratus level
+
+    // Low quality: no high clouds at all.
+    at(0.6, 0.3, 'low');
+    expect(high.visible).toBe(false);
+    expect(upper.count).toBe(0);
+
+    clouds.dispose();
+  });
+
+  it('keeps the deck clouds still in the drifting air: the same sky frame to frame, more cover only adds clouds', () => {
+    const scene = new THREE.Scene();
+    const clouds = new CloudLayer(scene);
+    const { lower } = sky(scene);
+    const w = (stratocumulus: number): WeatherState => ({ ...fair, layers: { stratus: stratocumulus, altostratus: 0, cirrus: 0, stratocumulus } });
+    const snapshot = (weather: WeatherState) => {
+      clouds.update({ ...frame(0, 'high'), dt: 0, weather, env: computeEnvironment(weather, createEnvironment()) });
+      const m = new THREE.Matrix4();
+      const out = new Set<string>();
+      for (let i = 0; i < lower.count; i++) {
+        lower.getMatrixAt(i, m);
+        out.add(`${m.elements[12].toFixed(3)},${m.elements[14].toFixed(3)}`);
+      }
+      return out;
+    };
+
+    const first = snapshot(w(0.3));
+    expect(first.size).toBeGreaterThan(0);
+    expect(snapshot(w(0.3))).toEqual(first);
+    // A thicker deck: more (and bigger) clouds.
+    const thicker = snapshot(w(0.6));
+    expect(thicker.size).toBeGreaterThan(first.size);
     clouds.dispose();
   });
 
@@ -199,6 +329,11 @@ describe('3D weather modules', () => {
     const scene = new THREE.Scene();
     const clouds = new CloudLayer(scene);
     const f = frame(0, 'high');
+    // Only clouds in view are built: look at both cells.
+    f.camera.aspect = 16 / 9;
+    f.camera.updateProjectionMatrix();
+    f.camera.position.set(28, 3, 40);
+    f.camera.lookAt(28, 12, 15);
     clouds.update(f);
     const puffs = scene.children.find((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh;
     const cloud = puffs.geometry.getAttribute('cloud') as THREE.InstancedBufferAttribute;
