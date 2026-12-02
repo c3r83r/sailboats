@@ -2,8 +2,9 @@
 // the craft, how high it flies against where the foil breaks the surface, and
 // what to do about it. Pure functions, no Angular.
 import { BoatState, SplashdownKind } from '../../../store/simulation/simulation.models';
-import { VesselSpec, foilLift } from '../vessels/vessel-catalog';
+import { PumpRhythm, VesselSpec, foilLift } from '../vessels/vessel-catalog';
 import { KNOTS_PER_UNIT } from './helm-model';
+import { PUMP_KEY, PUMP_TOP, beatText } from './pump-rhythm';
 
 /** The foil's readouts for the control deck, from the latest snapshot. */
 export interface FoilDeckInfo {
@@ -19,9 +20,11 @@ export interface FoilDeckInfo {
   touchdownKnots: number;
   /** The splash-down that just ended a flight (shown for a moment), else null. */
   splashdown: SplashdownKind | null;
-  /** Pumped onto the foil (Space): windfoil, wingfoil; a stroke in progress. */
+  /** Pumped onto the foil in rhythm (Shift): every foil but the big trimaran; a stroke in progress. */
   pumps: boolean;
   pumping: boolean;
+  /** Its beat and timing window, null for a craft that does not pump. */
+  rhythm: PumpRhythm | null;
   /** Wingfoil: the wing in hand (m2), null until one is picked (or any other craft). */
   wingSize: number | null;
 }
@@ -42,8 +45,9 @@ export function foilDeckInfo(spec: VesselSpec, boat: BoatState | null | undefine
     takeoffKnots: foil.takeoff * KNOTS_PER_UNIT,
     touchdownKnots: foil.touchdown * KNOTS_PER_UNIT,
     splashdown: boat?.splashdown ?? null,
-    pumps: !!foil.pumps,
+    pumps: !!spec.pump,
     pumping: boat?.pumping === true,
+    rhythm: spec.pump ?? null,
     wingSize: Number.isFinite(boat?.wingSize) && (boat!.wingSize as number) > 0 ? (boat!.wingSize as number) : null,
   };
 }
@@ -83,6 +87,19 @@ export function splashdownText(kind: SplashdownKind | null | undefined, control:
   }
 }
 
+/**
+ * Pumping helps now: before the take-off, or flying slowly (a lull) - never
+ * past PUMP_TOP x the take-off speed, where the server adds nothing.
+ */
+export function pumpUseful(info: FoilDeckInfo): boolean {
+  return info.pumps && !info.splashdown && (!info.foiling || info.lift < PUMP_TOP * PUMP_TOP);
+}
+
+/** The pump key and the craft's beat, for the hints: "Shift, co 0,6 s". */
+function pumpCue(info: FoilDeckInfo): string {
+  return info.rhythm ? `${PUMP_KEY}, co ${beatText(info.rhythm)}` : PUMP_KEY;
+}
+
 /** Deck hint for a foiling craft ('' when there is nothing to say). */
 export function foilHint(info: FoilDeckInfo, control: FoilControl): string {
   if (info.splashdown) {
@@ -97,12 +114,17 @@ export function foilHint(info: FoilDeckInfo, control: FoilControl): string {
           ? 'Za wysoko! Odpuść bar (S) i trzymaj latawiec niżej, zanim foil wyskoczy.'
           : 'Za wysoko! Luzuj (S) albo dociśnij dziób (Q), zanim foil wyskoczy z wody.';
     }
+    if (info.pumps && info.lift < 1) {
+      const down = info.touchdownKnots.toFixed(1).replace('.', ',');
+      return `Zwalniasz — pompuj w rytm (${pumpCue(info)}), żeby foil przeniósł cię przez dziurę w wietrze (ląduje poniżej ok. ${down} kn).`;
+    }
     return '';
   }
   if (info.lift >= 0.5) {
-    return `Foil już niesie (${Math.round(Math.min(1, info.lift) * 100)}%) — jeszcze trochę prędkości do startu przy ${take} kn.`;
+    const pump = info.pumps ? `: pompuj w rytm (${pumpCue(info)})` : '';
+    return `Foil już niesie (${Math.round(Math.min(1, info.lift) * 100)}%) — jeszcze trochę prędkości do startu przy ${take} kn${pump}.`;
   }
   return info.pumps
-    ? `Pompuj krótko kilka razy (Spacja), żeby wejść na foil — start od ok. ${take} kn prędkości.`
-    : `Start na foil od ok. ${take} kn prędkości: półwiatr i dociągnięte szoty.`;
+    ? `Pompuj w rytm wskaźnika (${pumpCue(info)}), żeby wejść na foil przy słabszym wietrze — start od ok. ${take} kn prędkości.`
+    : `Start na foil od ok. ${take} kn prędkości: półwiatr i dociągnięte szoty (za duży, by go pompować).`;
 }

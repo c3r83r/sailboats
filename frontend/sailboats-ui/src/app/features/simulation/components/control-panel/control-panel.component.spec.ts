@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { HelmControlState } from '../../../../store/simulation/simulation.models';
+import { BoatState, HelmControlState } from '../../../../store/simulation/simulation.models';
 import { BoardDeckInfo, EMPTY_BOARD_INFO, KITE_RIDE_ELEVATION, kiteParkingEdge, kiteWindowXY } from '../../helm/board-helm';
+import { foilDeckInfo } from '../../helm/foil-helm';
+import { PumpDeck } from '../../helm/pump-rhythm';
+import { VESSELS } from '../../vessels/vessel-catalog';
 import { throttleText } from '../../helm/jetski-helm';
 import { ControlPanelComponent, PointOfSailLabel, SailStateLabel } from './control-panel.component';
 
@@ -250,6 +253,27 @@ describe('ControlPanelComponent', () => {
       expect(text(fixture, '.jump .last .ml')).toBe('Ostatni skok');
       expect(text(fixture, '.jump .last strong')).toBe('1.4 m · 0.9 s lotu');
       expect(text(fixture, '.jump .ms')).toContain('Fala');
+    });
+
+    it('foil: the pump metronome on the foil card while pumping helps; the kitefoil keeps its jumps', () => {
+      const still = { boatId: 'b', x: 0, y: 0, heading: 0, speed: 0.3, rudder: 0, sailTrim: 0 } as BoatState;
+      const pump: PumpDeck = { rhythm: VESSELS.wingfoil.pump!, key: 'Shift', strokes: 2, verdict: 'bitFast' };
+      const fixture = deck({
+        ...BOARD,
+        board: 'wing',
+        foil: foilDeckInfo(VESSELS.wingfoil, still),
+        pump,
+        boardInfo: { ...EMPTY_BOARD_INFO, rigDown: false },
+      });
+      expect(text(fixture, '.foil app-pump-beat .cue')).toBe('Shift co 0,6 s');
+      expect(text(fixture, '.foil .verdict')).toBe('trochę za szybko');
+      expect(text(fixture, '.foil .hint')).toContain('Pompuj w rytm wskaźnika (Shift, co 0,6 s)');
+      expect(cardTitles(fixture)).not.toContain('Skoki'); // Space pumps the wing too
+      fixture.componentInstance.pump = null;
+      fixture.detectChanges();
+      expect(root(fixture).querySelector('app-pump-beat')).toBeNull();
+      const kite = deck({ ...BOARD, board: 'kite', foil: foilDeckInfo(VESSELS.kitefoil, still), boardInfo: kiteInfo() });
+      expect(cardTitles(kite)).toContain('Skoki');
     });
 
     it('a board in the water or on foot says so', () => {

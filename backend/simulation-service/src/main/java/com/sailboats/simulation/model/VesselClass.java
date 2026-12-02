@@ -107,7 +107,7 @@ public enum VesselClass {
     // over the smaller waves, much faster and on in lighter wind. maxSpd is the
     // top speed on the foil; the polar is the speed in the water, which Foils
     // scales up while flying. Summer only (on the ice they take their siblings).
-    // Windsurfing on a foil: the windsurf rig (and its sizes); Space pumps.
+    // Windsurfing on a foil: the windsurf rig (and its sizes); the pump key (or Space) pumps.
     WINDFOIL(    "windfoil",  6.0,  0.100,  110,  30,      50,     2500,     40,  0,    0,    0.40,  0.35, 0.70,      0,      0,      1.0,
         new double[] {0, 36, 44, 52, 66, 90, 120, 145, 165, 180},
         new double[] {0, 0, 0.45, 0.75, 1.02, 1.22, 1.25, 1.02, 0.72, 0.55}),
@@ -278,9 +278,14 @@ public enum VesselClass {
         return this == WINGFOIL;
     }
 
-    /** Pumped onto the foil (windfoil, wingfoil): the jump key is a pump stroke instead. */
+    /**
+     * Pumped onto the foil, in rhythm (service/Foils): the pump key ({@code lift})
+     * on the windfoil, the wingfoil, the kitefoil, the Moth and the foiling cat;
+     * on the windfoil and the wingfoil the jump key too. The big foiling trimaran
+     * is far too big to pump; the foil surfboard pumps its own way (service/Surfing).
+     */
     public boolean pumps() {
-        return this == WINDFOIL || this == WINGFOIL;
+        return this == WINDFOIL || this == WINGFOIL || this == KITEFOIL || this == MOTH || this == FOILCAT;
     }
 
     /** Draws so little that it rides over lagoon bars (boards, the jet ski, the beach catamaran; on ice the iceboats too). */

@@ -13,6 +13,8 @@ import {
   landingText,
 } from '../../helm/board-helm';
 import { FoilControl, FoilDeckInfo, foilHint, foilTooHigh } from '../../helm/foil-helm';
+import { PumpDeck } from '../../helm/pump-rhythm';
+import { PumpBeatComponent } from '../pump-beat/pump-beat.component';
 import { throttleText } from '../../helm/jetski-helm';
 import { outboardThrottleShort, outboardThrottleText } from '../../helm/outboard-helm';
 import { WindowVec, kiteNoseVector } from '../../render/sim-render-utils';
@@ -55,7 +57,7 @@ const WIN_LABEL_R = 93;
 @Component({
   selector: 'app-control-panel',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, PumpBeatComponent],
   template: `
     <!-- l label, v 0..1 fill, c fill class, t value text, full = own row, p card name for the screen reader -->
     <ng-template #meter let-l="l" let-v="v" let-c="c" let-t="t" let-full="full" let-p="p">
@@ -264,10 +266,12 @@ const WIN_LABEL_R = 93;
             <ng-container
               *ngTemplateOutlet="meter; context: { l: 'Wysokość', v: foil.height / foil.breach, c: foilHigh ? 'main stall' : 'main', t: foilHeightText }"></ng-container>
           </div>
+          <app-pump-beat *ngIf="pump" [pump]="pump"></app-pump-beat>
           <small class="hint">{{ foilText }}</small>
         </article>
 
-        <article class="card jump" *ngIf="board && !foil?.pumps">
+        <!-- The windfoil and the wingfoil pump with Space too, so they do not jump; the kitefoil still does. -->
+        <article class="card jump" *ngIf="board && (board === 'kite' || !foil?.pumps)">
           <div class="top">
             <span class="ct">Skoki</span>
             <span class="meta air" *ngIf="boardInfo.airborne">W POWIETRZU {{ boardInfo.jumpHeight | number : '1.1-1' }} m</span>
@@ -659,6 +663,8 @@ export class ControlPanelComponent implements OnDestroy {
   @Input() board: BoardKind | null = null;
   /** Foiling craft: the foil's readouts (null for any other craft). */
   @Input() foil: FoilDeckInfo | null = null;
+  /** The pump metronome while pumping helps (null otherwise). */
+  @Input() pump: PumpDeck | null = null;
   @Input() boardInfo: BoardDeckInfo = EMPTY_BOARD_INFO;
   /** Keelboat outboard card. */
   @Input() engine = false;

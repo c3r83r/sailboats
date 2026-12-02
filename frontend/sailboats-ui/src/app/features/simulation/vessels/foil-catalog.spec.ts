@@ -30,9 +30,19 @@ describe('foiling craft in the vessel catalogue', () => {
 
   it('mirrors the server (Foils, VesselClass): take-off speeds, ride heights, sizes, the Moth with two sails', () => {
     const { windfoil, kitefoil, wingfoil, moth, foilcat, foiltri } = VESSELS;
-    expect(windfoil.foil).toEqual({ takeoff: 1.1, touchdown: 0.8, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6, pumps: true });
-    expect(wingfoil.foil?.pumps).toBe(true);
-    expect(kitefoil.foil?.pumps).toBeFalsy();
+    expect(windfoil.foil).toEqual({ takeoff: 1.1, touchdown: 0.8, rideHeightM: 0.6, breachM: 0.95, clearanceM: 0.6 });
+    // Pumped in rhythm (Foils.Pump: beat, band): the bigger the craft, the slower; the Ultim is far too big.
+    expect([wingfoil, kitefoil, windfoil, moth, foilcat].map((v) => v.pump)).toEqual([
+      { beat: 0.6, band: 0.15 },
+      { beat: 0.65, band: 0.16 },
+      { beat: 0.75, band: 0.19 },
+      { beat: 1.0, band: 0.25 },
+      { beat: 1.4, band: 0.35 },
+    ]);
+    expect(foiltri.pump).toBeUndefined();
+    // The foil surfboard pumps its own way (Surfing.PUMP_BEST, PUMP_BAND).
+    expect(VESSELS.foilsurfing.pump).toEqual({ beat: 0.8, band: 0.35 });
+    expect(VESSELS.surfing.pump).toBeUndefined();
     // The boards ride ~0.5-1 m up, the Moth a metre, the big boats more.
     for (const board of [windfoil, kitefoil, wingfoil]) {
       expect(board.foil!.rideHeightM).toBeGreaterThanOrEqual(0.5);

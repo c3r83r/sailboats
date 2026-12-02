@@ -1,6 +1,7 @@
 package com.sailboats.simulation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.offset;
 
 import com.sailboats.common.dto.BoatStateDto;
 import com.sailboats.common.dto.CloudLayersDto;
@@ -252,6 +253,194 @@ class FoilTest {
         // Once up it keeps flying without pumping.
         sail(world, boat, now, 400, knots, 0.2, true, t -> rig(0.9, 0, 0, false));
         assertThat(boat.isFoiling()).as("flying on (%s u/s)", boat.getSpeed()).isTrue();
+    }
+
+    /** The craft's usual input with the pump key (lift) as given. */
+    private static ControlInput withLift(ControlInput c, double lift) {
+        return new ControlInput(c.boatId(), c.rudder(), c.sailTrim(), c.heelLoad(), c.anchored(), c.rake(), c.kitePos(),
+            c.rigDown(), c.zenith(), c.jump(), c.walk(), c.kiteSteer(), c.kiteAuto(), c.engineDown(), c.engineOn(),
+            c.throttle(), lift, c.foresail(), c.winged(), c.switchStance(), c.gearIdx());
+    }
+
+    /** The pump key tapped every `every` s (down for 0.2 s, as a tap reaches the server), else the usual input. */
+    private static IntFunction<ControlInput> pumpEvery(VesselClass v, double every) {
+        int period = (int) Math.round(every / 0.05);
+        return t -> withLift(inputFor(v).apply(t), t % period < Math.min(4, period - 1) ? 1 : 0);
+    }
+
+    /** After a minute sailing unaided in this wind: up on the foil within 40 s of pumping every `every` s (0: none)? */
+    private static boolean pumpsUp(VesselClass v, double knots, double every) {
+        LakeWorld world = lake();
+        BoatState boat = boat(world, v);
+        long now = sail(world, boat, T0, 1200, knots, 0.2, true, inputFor(v));
+        assertThat(boat.isFoiling()).as("%s unaided in %s kn", v, knots).isFalse();
+        IntFunction<ControlInput> input = every > 0 ? pumpEvery(v, every) : inputFor(v);
+        for (int t = 0; t < 800; t++) {
+            final int tick = t;
+            now = sail(world, boat, now, 1, knots, 0.2, true, i -> input.apply(tick));
+            if (boat.isFoiling()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Mean speed over 20 s (after a minute unaided) with this input, and whether a pump stroke was shown. */
+    private record Pumped(double speed, boolean shown) {
+    }
+
+    private static Pumped pumped(VesselClass v, double knots, IntFunction<ControlInput> input) {
+        LakeWorld world = lake();
+        BoatState boat = boat(world, v);
+        long now = sail(world, boat, T0, 1200, knots, 0.2, true, inputFor(v));
+        double sum = 0;
+        boolean shown = false;
+        for (int t = 0; t < 400; t++) {
+            boat.setX(X);
+            boat.setY(Y);
+            boat.setHeading(0);
+            world.updateControls(input.apply(t));
+            shown |= world.tick(now, wind(now, knots, 0.2)).boats().get(0).pumping() != null;
+            now += 50;
+            sum += boat.getSpeed();
+        }
+        assertThat(boat.isFoiling()).as("%s still in the water", v).isFalse();
+        return new Pumped(sum / 400, shown);
+    }
+
+    @Test
+    void onTheBeatTheBoardsAndTheMothPumpOntoTheFoilInAWindTooLightToTakeOffUnaided() {
+        // HUD 7.5 kn for the wingfoil, 7 kn the windfoil, under 6 kn the Moth: none takes off unaided.
+        Object[][] cases = {{VesselClass.WINGFOIL, 3.0}, {VesselClass.WINDFOIL, 2.8}, {VesselClass.MOTH, 2.3}};
+        for (Object[] c : cases) {
+            VesselClass v = (VesselClass) c[0];
+            double knots = (double) c[1];
+            double beat = Foils.pumpOf(v).beat();
+            assertThat(pumpsUp(v, knots, 0)).as("%s unaided", v).isFalse();
+            assertThat(pumpsUp(v, knots, beat)).as("%s pumped on the beat", v).isTrue();
+            // Too quick a rhythm, or mashing the key, does not get it up.
+            assertThat(pumpsUp(v, knots, 0.7 * beat)).as("%s pumped too fast", v).isFalse();
+            assertThat(pumpsUp(v, knots, 0.3)).as("%s mashing the key", v).isFalse();
+        }
+    }
+
+    @Test
+    void mashingAndOffBeatStrokesGainClearlyLessThanStrokesOnTheBeat() {
+        VesselClass v = VesselClass.WINGFOIL;
+        double knots = 2.0; // 5 kn on the HUD: no take-off however it pumps
+        double beat = Foils.pumpOf(v).beat();
+        double still = pumped(v, knots, inputFor(v)).speed();
+        Pumped onBeat = pumped(v, knots, pumpEvery(v, beat));
+        double gain = onBeat.speed() - still;
+        double mash = pumped(v, knots, pumpEvery(v, 0.3)).speed() - still;
+        double early = pumped(v, knots, pumpEvery(v, 0.7 * beat)).speed() - still;
+        double late = pumped(v, knots, pumpEvery(v, 1.5 * beat)).speed() - still;
+        assertThat(onBeat.shown()).as("strokes shown").isTrue();
+        assertThat(gain).as("on the beat: %s u/s faster", gain).isGreaterThan(0.08);
+        assertThat(mash).as("mashing %s vs %s", mash, gain).isLessThan(0.1 * gain);
+        assertThat(early).as("too fast %s vs %s", early, gain).isPositive().isLessThan(0.5 * gain);
+        assertThat(late).as("too slow %s vs %s", late, gain).isPositive().isLessThan(0.5 * gain);
+    }
+
+    @Test
+    void aStrokeOnTheBeatKicksInFullFlyingAShareAndNeverPastTheTop() {
+        Foils.Pump p = Foils.pumpOf(VesselClass.WINDFOIL);
+        assertThat(Foils.strokeQuality(p, p.beat())).isEqualTo(1.0);
+        assertThat(Foils.strokeQuality(p, p.beat() - p.band())).isCloseTo(Math.exp(-1), offset(1e-9));
+        assertThat(Foils.strokeQuality(p, 0.3)).as("mashing").isLessThan(0.01);
+        assertThat(Foils.strokeQuality(p, p.beat() + 3 * p.band())).as("late").isEqualTo(Foils.PUMP_LATE);
+        assertThat(Foils.strokeQuality(p, 30)).as("the first of a run").isEqualTo(Foils.PUMP_LATE);
+        BoatState b = new BoatState();
+        b.setVessel(VesselClass.WINDFOIL);
+        long now = T0;
+        b.setPumpAt(now - 750);
+        assertThat(Foils.pump(b, now, 0.5, 1.0)).as("before the take-off").isCloseTo(p.kick(), offset(1e-9));
+        assertThat(b.getPumpAt()).isEqualTo(now);
+        assertThat(b.getPumpEfficiency()).isEqualTo(1.0);
+        // A flagging sail: little of it.
+        assertThat(Foils.pump(b, now + 750, 0.5, 0.0)).isCloseTo(Foils.PUMP_MIN_POWER * p.kick(), offset(1e-9));
+        b.setFoiling(true);
+        assertThat(Foils.pump(b, now + 1500, 1.0, 1.0)).as("flying").isCloseTo(Foils.PUMP_ON_FOIL * p.kick(), offset(1e-9));
+        double top = Foils.PUMP_TOP * Foils.spec(VesselClass.WINDFOIL).takeoff();
+        assertThat(Foils.pump(b, now + 2250, top, 1.0)).as("at the top").isZero();
+        assertThat(Foils.pump(b, now + 3000, top - 0.01, 1.0)).as("just under it").isCloseTo(0.01, offset(1e-9));
+        // Each craft its beat: the bigger, the slower.
+        double[] beats = java.util.stream.Stream.of(VesselClass.WINGFOIL, VesselClass.KITEFOIL, VesselClass.WINDFOIL,
+            VesselClass.MOTH, VesselClass.FOILCAT).mapToDouble(v -> Foils.pumpOf(v).beat()).toArray();
+        for (int i = 1; i < beats.length; i++) {
+            assertThat(beats[i]).isGreaterThan(beats[i - 1]);
+        }
+    }
+
+    @Test
+    void theMothAndTheCatPumpTheirMainTheBigTrimaranIsFarTooBig() {
+        assertThat(VesselClass.MOTH.pumps() && VesselClass.FOILCAT.pumps() && VesselClass.KITEFOIL.pumps()).isTrue();
+        assertThat(VesselClass.FOILTRI.pumps()).isFalse();
+        assertThat(Foils.pumpOf(VesselClass.FOILTRI)).isNull();
+        for (VesselClass v : new VesselClass[] {VesselClass.MOTH, VesselClass.FOILCAT}) {
+            double still = pumped(v, 1.8, inputFor(v)).speed();
+            Pumped on = pumped(v, 1.8, pumpEvery(v, Foils.pumpOf(v).beat()));
+            assertThat(on.shown()).as("%s strokes shown", v).isTrue();
+            assertThat(on.speed()).as("%s pumped %s vs %s", v, on.speed(), still).isGreaterThan(still + 0.05);
+        }
+        // The trimaran's pump key does nothing at all.
+        double still = pumped(VesselClass.FOILTRI, 1.5, inputFor(VesselClass.FOILTRI)).speed();
+        Pumped tri = pumped(VesselClass.FOILTRI, 1.5, pumpEvery(VesselClass.FOILTRI, 1.4));
+        assertThat(tri.shown()).isFalse();
+        assertThat(tri.speed()).isCloseTo(still, offset(1e-9));
+    }
+
+    @Test
+    void pumpingCarriesABoardThroughALullThatWouldPutItDown() {
+        // Up in a breeze, then 30 s of a lull just under what it flies on unaided.
+        VesselClass v = VesselClass.WINGFOIL;
+        boolean[] up = new boolean[2];
+        for (int run = 0; run < 2; run++) {
+            LakeWorld world = lake();
+            BoatState boat = flying(world, v, 6.0, 1600);
+            IntFunction<ControlInput> input = run == 0 ? inputFor(v) : pumpEvery(v, Foils.pumpOf(v).beat());
+            sail(world, boat, T0 + 1600 * 50L, 600, LULL_KNOTS, 0.2, true, input);
+            up[run] = boat.isFoiling();
+        }
+        assertThat(up[0]).as("unaided it settles into the water").isFalse();
+        assertThat(up[1]).as("pumped on the beat it flies on").isTrue();
+    }
+
+    /** Game knots of the lull: the wingfoil flies on in it only pumped. */
+    private static final double LULL_KNOTS = 1.32;
+
+    @Test
+    void theFoilSurfboardStillPumpsToItsOwnBeat() {
+        LakeWorld world = lake();
+        BoatState boat = boat(world, VesselClass.FOILSURFING);
+        Surfing.reset(boat);
+        boat.setSurfState(Surfing.RIDING);
+        boat.setSurfSince(T0);
+        boat.setFoilLift(1);
+        boat.setSpeed(2.0);
+        long now = T0;
+        // Strokes (the lift key) at 0, 0.8 s (its beat) and 0.3 s after that (too soon).
+        int[] strokes = {0, 16, 22};
+        Double[] quality = new Double[strokes.length];
+        for (int t = 0; t < 30; t++) {
+            final int tick = t;
+            boolean down = java.util.Arrays.stream(strokes).anyMatch(s -> tick >= s && tick < s + 3);
+            boat.setX(X);
+            boat.setY(Y);
+            world.updateControls(new ControlInput(ID, 0, 0, 0, false, 0, 0, false, false, false, 0, 0, false, false,
+                false, 0, down ? 1 : 0));
+            BoatStateDto dto = world.tick(now, wind(now, 4.0, 0.2)).boats().get(0);
+            now += 50;
+            for (int i = 0; i < strokes.length; i++) {
+                if (t == strokes[i]) {
+                    quality[i] = dto.surfPump();
+                }
+            }
+        }
+        assertThat(boat.getSurfState()).isEqualTo(Surfing.RIDING);
+        assertThat(quality[0]).as("the first stroke").isEqualTo(0.5);
+        assertThat(quality[1]).as("on the beat").isEqualTo(1.0);
+        assertThat(quality[2]).as("too soon").isLessThan(0.2);
     }
 
     @Test

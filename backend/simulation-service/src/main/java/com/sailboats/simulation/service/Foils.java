@@ -31,6 +31,14 @@ import com.sailboats.simulation.model.VesselClass;
  * the board and capsizes the Moth and the cat (it pitchpoles); the trimaran is
  * too big for that and only buries its bows.
  *
+ * <p>Pumping (the pump key; see {@link #pump}): the boards pump the board and
+ * the rig / wing / kite, the Moth and the cat their mainsheet, each to its own
+ * beat - the bigger the craft, the slower - and only a stroke on the beat gives
+ * the full kick: an early or a late one less, mashing the key next to nothing.
+ * It counts most before the take-off (onto the foil in less wind than it takes
+ * unaided), flying only a share of it (carrying through a lull), and never
+ * above {@link #PUMP_TOP} x the take-off speed. The big trimaran does not pump.
+ *
  * <p>Speeds are world units per second (x4 = HUD knots), heights metres.
  */
 final class Foils {
@@ -53,6 +61,16 @@ final class Foils {
                 double safeTurn, double trimLag, double breach, double kept, double clearance, boolean capsizes) {
     }
 
+    /**
+     * How a craft pumps (keep in sync with the client's vessel catalogue).
+     *
+     * @param beat the interval between strokes it pumps best at (s): the bigger the craft, the slower
+     * @param band the timing window (s): a stroke's quality is exp(-((interval - beat) / band)^2)
+     * @param kick speed (u/s) a stroke on the beat adds before the take-off, the rig drawing fully
+     */
+    record Pump(double beat, double band, double kick) {
+    }
+
     /** Splash-downs (sent to the clients while shown). */
     static final String BREACH = "breach";
     static final String VENTILATED = "ventilated";
@@ -61,12 +79,16 @@ final class Foils {
 
     /** How long a splash-down is shown (ms). */
     static final long SPLASH_SHOW_MS = 2500;
-    /** One pump stroke at most this often (ms), shown as pumping this long. */
-    static final long PUMP_STROKE_MS = 280;
+    /** A pump stroke is shown as pumping this long (ms). */
     static final long PUMP_SHOW_MS = 400;
-    /** Speed (u/s) a full pump stroke adds before the take-off; flying, a share of it. */
-    static final double PUMP_KICK = 0.12;
+    /** Flying, a stroke adds this share of its kick. */
     static final double PUMP_ON_FOIL = 0.5;
+    /** No stroke takes the craft past this many times its take-off speed. */
+    static final double PUMP_TOP = 1.3;
+    /** A late stroke (or the first of a run) is still a full stroke, only the speed ebbed meanwhile: at least this quality. */
+    static final double PUMP_LATE = 0.4;
+    /** Pumping a flagging sail does little: the rig's draw counts at least this much. */
+    static final double PUMP_MIN_POWER = 0.3;
     /** How much the height overshoots the ride height per unit of lift above the weight. */
     static final double HEIGHT_GAIN = 1.5;
     /** Lowest and highest the height target goes (x ride height). */
@@ -90,7 +112,29 @@ final class Foils {
     private static final Spec FOILCAT = new Spec(2.4, 1.7, 1.2, 2.0, 2.0, 0.85, 35, 1.0, 1.8, 0.4, 1.2, true);
     private static final Spec FOILTRI = new Spec(3.5, 2.6, 2.5, 4.0, 1.5, 0.9, 14, 2.0, 3.6, 0.5, 2.5, false);
 
+    // The wing pumps quickest, the windsurf rig slower, the Moth's main slower still and the cat's slowest.
+    private static final Pump WINGFOIL_PUMP = new Pump(0.6, 0.15, 0.055);
+    private static final Pump KITEFOIL_PUMP = new Pump(0.65, 0.16, 0.06);
+    private static final Pump WINDFOIL_PUMP = new Pump(0.75, 0.19, 0.07);
+    private static final Pump MOTH_PUMP = new Pump(1.0, 0.25, 0.09);
+    private static final Pump FOILCAT_PUMP = new Pump(1.4, 0.35, 0.14);
+
     private Foils() {
+    }
+
+    /** How a craft pumps, or null for one that does not (the big trimaran is far too big; no foil at all). */
+    static Pump pumpOf(VesselClass v) {
+        if (v == null) {
+            return null;
+        }
+        return switch (v) {
+            case WINGFOIL -> WINGFOIL_PUMP;
+            case KITEFOIL -> KITEFOIL_PUMP;
+            case WINDFOIL -> WINDFOIL_PUMP;
+            case MOTH -> MOTH_PUMP;
+            case FOILCAT -> FOILCAT_PUMP;
+            default -> null;
+        };
     }
 
     /** The foil of a vessel, or null for one without. */
@@ -259,20 +303,52 @@ final class Foils {
     }
 
     /**
-     * One pump stroke (windfoil, wingfoil): rig / wing pumped, a kick of speed,
-     * the most before the take-off, at most one stroke per {@link #PUMP_STROKE_MS}.
-     * Returns the speed it adds (0 for a stroke too soon after the last).
-     *
-     * @param power how well the rig draws (0..1): pumping a flagging sail does little
+     * True on the tick the pump key goes down (the {@code lift} control past
+     * half; held, it is one stroke). Call it every tick the craft sails.
      */
-    static double pump(BoatState boat, long now, double power) {
+    static boolean pumpPressed(BoatState boat) {
+        boolean down = boat.getAirLift() > 0.5;
+        boolean pressed = down && !boat.isPumpHeld();
+        boat.setPumpHeld(down);
+        return pressed;
+    }
+
+    /**
+     * How well a stroke this long (s) after the last one keeps the beat: 1 on
+     * it, falling off on both sides; a late one never below {@link #PUMP_LATE}
+     * (so the first stroke of a run counts too), an early one down to nothing.
+     */
+    static double strokeQuality(Pump p, double interval) {
+        double off = (interval - p.beat()) / p.band();
+        double q = Math.exp(-off * off);
+        return interval > p.beat() ? Math.max(PUMP_LATE, q) : q;
+    }
+
+    /**
+     * One pump stroke: times it against the last one (the quality is kept for
+     * the snapshot) and returns the speed it adds - the kick times the quality
+     * and the rig's draw, a share of it flying, never past {@link #PUMP_TOP} x
+     * the take-off speed. 0 for a craft that does not pump.
+     *
+     * @param speed the craft's speed now (u/s)
+     * @param power how well the rig / kite / sails draw (0..1): pumping a flagging sail does little
+     */
+    static double pump(BoatState boat, long now, double speed, double power) {
         Spec s = spec(boat.getVessel());
-        if (s == null || now - boat.getPumpAt() < PUMP_STROKE_MS) {
+        Pump p = pumpOf(boat.getVessel());
+        if (s == null || p == null) {
             return 0;
         }
+        double q = strokeQuality(p, (now - boat.getPumpAt()) / 1000.0);
         boat.setPumpAt(now);
-        double p = Double.isFinite(power) ? clamp(power, 0.3, 1) : 0.3;
-        return PUMP_KICK * p * (boat.isFoiling() ? PUMP_ON_FOIL : 1);
+        boat.setPumpEfficiency(q);
+        double v = Double.isFinite(speed) ? Math.max(0, speed) : 0;
+        double room = PUMP_TOP * s.takeoff() - v;
+        if (room <= 0) {
+            return 0;
+        }
+        double draw = Double.isFinite(power) ? clamp(power, PUMP_MIN_POWER, 1) : PUMP_MIN_POWER;
+        return Math.min(room, p.kick() * q * draw * (boat.isFoiling() ? PUMP_ON_FOIL : 1));
     }
 
     // ---- the wingfoil's wing -------------------------------------------------------------
@@ -322,6 +398,8 @@ final class Foils {
         boat.setSplashdown(null);
         boat.setSplashdownAt(0);
         boat.setPumpAt(0);
+        boat.setPumpHeld(false);
+        boat.setPumpEfficiency(0);
         boat.setWingSize(0);
     }
 
