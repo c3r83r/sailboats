@@ -632,6 +632,7 @@ public class LakeWorld {
             Foresail foresail = Foresail.of(boat.getVessel(), input.foresail());
             boat.setForesail(foresail);
             boat.setWinged(input.winged() && foresail.poled());
+            boat.setSwitchStance(input.switchStance() && boat.getVessel().needsKiteWind());
             boat.setSailTrim(clampFinite(input.sailTrim(), 0, foresail.maxTrim()));
             boat.setHeelLoad(clampFinite(input.heelLoad(), 0, foresail.maxHeelLoad()));
             boolean board = boat.getVessel().board();
@@ -2087,6 +2088,7 @@ public class LakeWorld {
                     .reloadMs(reload > 0 ? reload : null)
                     .foresail(boat.getForesail() == Foresail.JIB ? null : boat.getForesail().id())
                     .winged(boat.isWinged() ? Boolean.TRUE : null)
+                    .switchStance(boat.isSwitchStance() ? Boolean.TRUE : null)
                     // Aircraft: height above what is below them, climb, airspeed, flight state.
                     .altitude(flier ? round1(Math.max(0, boat.getAltitude() - air.ground(boat.getX(), boat.getY())))
                         : null)

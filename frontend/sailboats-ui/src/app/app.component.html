@@ -6,8 +6,8 @@
   <div class="lake-browser" *ngIf="showLakeBrowser">
     <div class="browser-card" *ngIf="!showCreatePanel">
       <div class="browser-head">
-        <h2>Wybierz akwen</h2>
-        <button type="button" class="browser-close" (click)="closeLakeBrowser()">✕</button>
+        <h2>{{ onboarding === 'lake' ? 'Krok 1 z 2: wybierz akwen' : 'Wybierz akwen' }}</h2>
+        <button type="button" class="browser-close" *ngIf="onboarding !== 'lake'" (click)="closeLakeBrowser()">✕</button>
       </div>
       <div class="browser-cols">
         <div class="browser-col" *ngFor="let col of sizeColumns">
@@ -134,8 +134,12 @@
     <div class="lake-browser">
       <div class="browser-card vessel-card">
         <div class="browser-head">
-          <h2>{{ winter ? 'Wybierz jednostkę na lód' : 'Wybierz jednostkę' }}</h2>
-          <button type="button" class="browser-close" (click)="closeVesselPicker()">✕</button>
+          <h2>
+            {{ onboarding === 'vessel' ? 'Krok 2 z 2: ' : '' }}{{ pickerSeason === 'winter' ? 'Wybierz jednostkę na lód' : 'Wybierz jednostkę' }}
+          </h2>
+          <button type="button" class="browser-close" (click)="closeVesselPicker()" [title]="onboarding === 'vessel' ? 'Wróć do wyboru akwenu' : 'Zamknij'">
+            {{ onboarding === 'vessel' ? '←' : '✕' }}
+          </button>
         </div>
         @if (winter) {
           <p class="vessel-season">❄️ Jezioro jest zamarznięte: pływają tylko bojery i deski na łyżwach.</p>
@@ -284,7 +288,7 @@
     <span><b>A</b>/<b>D</b> krawędź deski (skręt)</span>
     <span><b>Q</b>/<b>E</b> ciągnij lewą / prawą stronę baru: latawiec skręca i leci tam, gdzie ma nos (trzymane = pętla); puszczony leci prosto i staje na krawędzi okna &middot; <b>T</b> autopilot</span>
     <span><b>W</b>/<b>S</b> bar: więcej / mniej mocy &middot; <b>X</b> pełny depower</span>
-    <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca</span>
+    <span><b>Z</b> latawiec w zenit (stop) &middot; <b>G</b> start / położenie latawca &middot; <b>M</b> switch (toeside) / heelside</span>
     <span><b>Spacja</b> trzymaj = latawiec w zenit, skok &middot; puść nisko = lądowanie{{ winter ? ' (lód jest twardy!)' : '' }}</span>
     <span>latawiec położony {{ winter ? 'na lodzie' : 'na płyciźnie / plaży' }}: <b>W</b>/<b>S</b> idź, <b>A</b>/<b>D</b> obrót</span>
     <span><b>&larr;</b><b>&uarr;</b><b>&darr;</b><b>&rarr;</b> albo <b>lewy przycisk + przeciągnij</b> (3D) kamera / widok &middot; <b>C</b> centruj &middot; <b>kółko</b> zoom</span>

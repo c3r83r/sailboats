@@ -44,6 +44,8 @@ public class BoatState {
     // the jib is poled out wing on wing; the sail caps how much drive counts.
     private Foresail foresail = Foresail.JIB;
     private boolean winged;
+    // Kite: riding switch (toeside, back to the kite) instead of the usual heelside.
+    private boolean switchStance;
     // Capsize (knockdown): true while the boat is laid flat by an over-heel; it
     // lies dead in the water until it rights itself after CAPSIZE_RECOVER_MS.
     private boolean capsized;

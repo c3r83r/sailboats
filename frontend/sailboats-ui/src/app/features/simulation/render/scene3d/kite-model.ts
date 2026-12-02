@@ -123,6 +123,8 @@ class KiteDriver implements VesselDriver {
   leanZ = 0;
   readonly right = new THREE.Vector3(0, 0, 1);
   rightSet = false;
+  /** The left leg leads (the body's right side points aft): kept until clearly the other way round. */
+  legsSwapped = false;
 
   constructor(
     private readonly kit: KiteKit,
@@ -221,6 +223,7 @@ export class KiteKit implements VesselKit {
   private readonly vTmp = new THREE.Vector3();
   private readonly vDir = new THREE.Vector3();
   private readonly vRight = new THREE.Vector3();
+  private readonly vBody = new THREE.Vector3();
   private readonly vFace = new THREE.Vector3();
   private readonly vToward = new THREE.Vector3();
   private readonly vHook = new THREE.Vector3();
@@ -585,16 +588,33 @@ export class KiteKit implements VesselKit {
       bar.loop.quaternion.setFromUnitVectors(UP, dir);
     }
 
+    // Heelside the rider faces the kite, back to the wind; riding switch
+    // (toeside, M) he turns his back to it: his right is then the bar's left.
+    const sw = riding && p.switchStance;
+    const body = this.vBody.copy(right);
+    if (sw) {
+      body.negate();
+    }
     // Hands on the bar (right hand = +axis); on foot one hand carries the board.
-    const handR = this.vHandA.copy(barC).lerp(rightEnd, 0.5);
-    const handL = this.vHandB.copy(barC).lerp(left, 0.5);
+    const handR = this.vHandA.copy(barC).lerp(sw ? left : rightEnd, 0.5);
+    const handL = this.vHandB.copy(barC).lerp(sw ? rightEnd : left, 0.5);
     if (walking) {
       handL.set(0.0, y0 + LEG * 0.92 + 0.05, 0.12);
       if (p.stowed) {
         handR.set(0.02, y0 + LEG * 0.62, -0.12); // no bar to hold: the free hand hangs
       }
     }
-    d.rider.pose(sh, fa, fb, hip, sc, walking ? this.walk.axis : right, handR, handL);
+    // The leading foot is on the side the body turns to the nose: right side
+    // forward = right foot forward, so the legs never cross on either tack.
+    if (riding) {
+      if (body.x > 0.2) {
+        d.legsSwapped = false;
+      } else if (body.x < -0.2) {
+        d.legsSwapped = true;
+      }
+    }
+    const swap = riding && d.legsSwapped;
+    d.rider.pose(sh, swap ? fb : fa, swap ? fa : fb, hip, sc, walking ? this.walk.axis : body, handR, handL);
   }
 
   // Kite-space point -> boat frame (via the kite group's current pose).

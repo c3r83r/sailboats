@@ -84,6 +84,8 @@ public record BoatStateDto(
     String foresail,
     // Wing-on-wing: the jib poled out on the side opposite the main (omitted when not).
     Boolean winged,
+    // Kite: riding switch (toeside), omitted when heelside.
+    Boolean switchStance,
     // Aircraft only: height above the ground or water below (m), vertical speed (m/s,
     // + = climbing), airspeed along the nose (units/s, x10 = HUD knots like the wind),
     // in the air, sitting on the water (on its floats), rotor / engine / burner power

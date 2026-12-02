@@ -143,6 +143,7 @@ u każdego gracza.
 | **Q/E** | maszt do dziobu (odpadanie) / do rufy (ostrzenie): przesuwa środek ożaglowania | pociągnij lewą / prawą stronę baru: latawiec skręca w tę stronę i leci tam, gdzie ma krawędź natarcia; trzymane = pętla (kiteloop) |
 | **G** | wyciągnij / połóż pędnik | postaw / połóż latawiec |
 | **Z** | — | latawiec w zenit (postój) |
+| **M** | — | switch (toeside, plecami do latawca) / z powrotem heelside |
 | **Spacja** | wybicie z fali | trzymaj = posłanie latawca w zenit i skok, puść nisko = lądowanie |
 | **T** | auto-szot | autopilot: parkuje latawiec na krawędzi okna po stronie, w którą płyniesz |
 
@@ -222,7 +223,12 @@ swojego cienia tym bardziej, im wyżej leci; w 3D kamera podąża za nią w gór
 
 Każdy akwen ma porę roku wybraną przy zakładaniu („Pora roku”: **Lato** albo **Zima**; domyślnie lato).
 Pora roku zostaje z akwenem do końca, widać ją na liście akwenów (❄️ zima), a serwis pogody wie, dla
-jakiej pory liczy pogodę. Nowy gracz bez wyboru trafia na letni akwen; na zimowy wchodzi się z listy.
+jakiej pory liczy pogodę.
+
+**Wejście do gry.** Po zalogowaniu nikt nie ląduje od razu na wodzie. Krok 1: wybierasz akwen z listy albo
+zakładasz nowy. Krok 2: wybierasz jednostkę spośród tych, które pasują do pory roku akwenu. Strzałka
+w oknie jednostek wraca do akwenów. Dopiero wtedy łódź startuje na wybranym akwenie. Po krótkim zerwaniu
+połączenia wracasz do swojej łodzi bez wybierania od nowa.
 Wiosnę i jesień można dołożyć tak samo (`Season` po stronie serwera i klienta).
 
 Zimą jezioro jest zamarznięte:

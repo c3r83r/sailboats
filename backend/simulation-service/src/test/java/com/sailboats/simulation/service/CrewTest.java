@@ -342,6 +342,8 @@ class CrewTest {
 
     private final Map<String, WebSocketSession> sessions = new HashMap<>();
 
+    private SimulationEngine handlerEngine;
+
     /** A browser tab: a mocked session that records the frames sent to it. */
     private List<String> connect(SimulationWebSocketHandler handler, String sessionId, String userId)
         throws Exception {
@@ -355,6 +357,8 @@ class CrewTest {
         List<String> frames = new ArrayList<>();
         doAnswer(inv -> frames.add(((TextMessage) inv.getArgument(0)).getPayload())).when(session).sendMessage(any());
         handler.afterConnectionEstablished(session);
+        // Out of the lobby onto the shared small lake (the browser and the picker would do it).
+        handlerEngine.assignBoat("user-" + userId, "P" + userId);
         sessions.put(sessionId, session);
         return frames;
     }
@@ -365,6 +369,7 @@ class CrewTest {
         SimulationEngine engine = new SimulationEngine(WeatherFeed.NONE);
         SimulationWebSocketHandler handler = new SimulationWebSocketHandler(mapper, engine, 3, 15_000);
         EngineTicks ticks = new EngineTicks(engine);
+        handlerEngine = engine;
         List<String> cap = connect(handler, "s1", "1");
         List<String> ala = connect(handler, "s2", "2");
         List<String> bob = connect(handler, "s3", "3");

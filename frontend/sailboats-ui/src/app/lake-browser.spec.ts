@@ -153,6 +153,53 @@ describe('lake browser', () => {
     fixture.destroy();
   });
 
+  it('just in: picks the lake, then the craft of its season, and only then launches the boat', () => {
+    const store = TestBed.inject(Store);
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    store.dispatch(
+      SimulationActions.snapshotReceived({
+        snapshot: {
+          serverTime: 1,
+          windDirection: 0,
+          windStrength: 0,
+          boats: [],
+          lobby: true,
+          lakes: [lake('s', 'SMALL', 5), { ...lake('w', 'SMALL', 5), name: 'Mroźny', season: 'winter' }],
+        },
+      }),
+    );
+    fixture.detectChanges();
+    expect(app.onboarding).toBe('lake');
+    expect(app.showLakeBrowser).toBe(true);
+    // The lake has to be chosen: the browser stays.
+    app.closeLakeBrowser();
+    expect(app.showLakeBrowser).toBe(true);
+    const dispatch = jest.spyOn(store, 'dispatch');
+    // Step 1: the frozen lake. Nothing is sent yet; the picker offers the ice craft.
+    app.joinLake('w');
+    fixture.detectChanges();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(app.onboarding).toBe('vessel');
+    expect(app.showVesselPicker).toBe(true);
+    expect(app.vesselOptions.every((v) => v.ice)).toBe(true);
+    // Back to the lakes and on to a summer lake instead.
+    app.closeVesselPicker();
+    expect(app.onboarding).toBe('lake');
+    app.joinLake('s');
+    expect(app.vesselOptions.some((v) => v.id === 'omega')).toBe(true);
+    // Step 2: the craft first (remembered by the server), then the lake - the boat is launched with it.
+    app.chooseVessel('omega');
+    const types = dispatch.mock.calls.map((c) => (c[0] as { type: string }).type);
+    expect(types.indexOf(SimulationActions.chooseVessel.type)).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf(SimulationActions.chooseVessel.type)).toBeLessThan(types.indexOf(SimulationActions.joinLake.type));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: SimulationActions.joinLake.type, lakeId: 's' }));
+    expect(app.onboarding).toBeNull();
+    expect(app.showVesselPicker).toBe(false);
+    fixture.destroy();
+  });
+
   it('offers only the ice craft on a frozen lake', () => {
     const store = TestBed.inject(Store);
     const fixture = TestBed.createComponent(AppComponent);

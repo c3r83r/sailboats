@@ -74,6 +74,8 @@ export interface RigParams {
   extraDeploy: number;
   extraSheet: number;
   extraLuff: boolean;
+  /** Kite: riding switch (toeside, back to the kite) instead of heelside. */
+  switchStance: boolean;
   /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
   lee: number;
   gust: number;
@@ -156,6 +158,7 @@ export function createRigParams(): RigParams {
     extraDeploy: 0,
     extraSheet: 0,
     extraLuff: false,
+    switchStance: false,
     lee: 1,
     gust: 0,
     camberScale: 1,
