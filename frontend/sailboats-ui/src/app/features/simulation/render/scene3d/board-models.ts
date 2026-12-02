@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VesselClass } from '../../../../store/simulation/simulation.models';
 import { clamp, hashId, smoothingFactor } from '../../shared/sim-math';
 import { BoardDesign, DESIGN_CANVAS, boardDesign, paintDesign, sailCanvasPoint } from '../board-designs';
 import { BoatVisual, RigParams, VesselDriver, vesselModelLength } from './boat-visual';
@@ -273,6 +274,8 @@ export class WindsurfKit implements VesselKit {
     private readonly shaper: SailShaper,
     private readonly sprayKit: SprayKit,
     riderKit?: RiderKit,
+    /** The class the visuals are built for (the same rig on skates is 'ice_windsurf'). */
+    private readonly vessel: VesselClass = 'windsurf',
   ) {
     this.rider = riderKit ?? new RiderKit(res);
     this.sparMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#d4d9de'), roughness: 0.35, metalness: 0.5 }), 1);
@@ -299,7 +302,7 @@ export class WindsurfKit implements VesselKit {
 
   create(boatId: string, highlighted: boolean): BoatVisual {
     const hull = (highlighted ? this.hullGlow : this.hull).clone();
-    const visual = new BoatVisual('windsurf', hull, highlighted, WS_LABEL_Y, 0.12);
+    const visual = new BoatVisual(this.vessel, hull, highlighted, WS_LABEL_Y, 0.12);
     const decalMat = this.res.styleOwned(identityMaterial(boatId), 0.6);
     const board = new THREE.Group();
     visual.body.remove(hull);

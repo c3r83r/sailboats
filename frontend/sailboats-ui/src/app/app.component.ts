@@ -11,16 +11,22 @@ import { MarkPlacement, WaterCanvasComponent } from './features/simulation/compo
 import { Scene3dComponent } from './features/simulation/components/scene-3d/scene-3d.component';
 import { WeatherPanelComponent } from './features/simulation/components/weather-panel/weather-panel.component';
 import { LoginComponent } from './features/auth/login.component';
-import { VESSELS, VESSEL_ORDER, VesselSpec, hullFlying, isMultihull, vesselOf } from './features/simulation/vessels/vessel-catalog';
+import { VESSELS, VesselSpec, hullFlying, isMultihull, vesselForSeason, vesselOf, vesselsForSeason } from './features/simulation/vessels/vessel-catalog';
 import {
   PACE_LABELS,
   PACE_ORDER,
-  REGIME_ICONS,
-  REGIME_LABELS,
   REGIME_ORDER,
+  SEASON_HINTS,
+  SEASON_ICONS,
+  SEASON_LABELS,
+  SEASON_ORDER,
   displayKnots,
+  regimeIcon,
+  regimeLabel,
+  seasonLabel,
   settingsLabel,
 } from './features/simulation/weather/weather-format';
+import { iceboatDrive, stepIceboat } from './features/simulation/helm/iceboat-helm';
 import {
   KNOTS_PER_UNIT,
   MAX_RUDDER_DEG,
@@ -76,6 +82,7 @@ import {
   selectServerTime,
   selectSharedMarks,
   selectMyMarks,
+  selectSeason,
 } from './store/simulation/simulation.selectors';
 import {
   BoatState,
@@ -85,6 +92,7 @@ import {
   LakeSize,
   LakeSummary,
   Mark,
+  Season,
   VesselClass,
   WeatherPace,
   WeatherRegime,
@@ -149,11 +157,20 @@ export class AppComponent implements OnInit, OnDestroy {
   ];
   showSettings = false;
 
-  // Vessel: what the player sails now, what they asked for, and the picker.
-  readonly vesselOptions: VesselSpec[] = VESSEL_ORDER.map((id) => VESSELS[id]);
+  // Vessel: what the player sails now, what they asked for (one choice per
+  // season: open water / ice), and the picker (only the current season's craft).
+  private readonly vesselsBySeason: Record<Season, VesselSpec[]> = {
+    summer: vesselsForSeason('summer'),
+    winter: vesselsForSeason('winter'),
+  };
   playerVessel: VesselClass = 'sloop';
-  preferredVessel: VesselClass = loadVessel();
+  preferredVessel: VesselClass = loadVessel(VESSEL_KEY, false) ?? 'sloop';
+  preferredIceVessel: VesselClass | null = loadVessel(ICE_VESSEL_KEY, true);
   showVesselPicker = false;
+  /** Season of the lake we are on (from the snapshots; summer until one says otherwise). */
+  season: Season = 'summer';
+  /** The lake whose season we last brought our craft in line with. */
+  private vesselSyncedLake: string | null = null;
   vesselLockMs = 0;
   private playerKiteUp = true;
   private playerCapsized = false;
@@ -185,12 +202,24 @@ export class AppComponent implements OnInit, OnDestroy {
   createWeatherPace: WeatherPace = 'dynamic';
   createWeatherStart: WeatherRegime | null = null;
   createWeatherRegime: WeatherRegime = 'fair';
-  readonly weatherPaceOptions = PACE_ORDER.map((value) => ({ value, label: PACE_LABELS[value] }));
-  readonly weatherRegimeOptions = REGIME_ORDER.map((value) => ({
+  // Season of a new lake (summer by default).
+  createSeason: Season = 'summer';
+  readonly seasonOptions = SEASON_ORDER.map((value) => ({
     value,
-    icon: REGIME_ICONS[value],
-    name: REGIME_LABELS[value],
+    icon: SEASON_ICONS[value],
+    label: SEASON_LABELS[value],
+    hint: SEASON_HINTS[value],
   }));
+  readonly weatherPaceOptions = PACE_ORDER.map((value) => ({ value, label: PACE_LABELS[value] }));
+  // Fixed regimes by season: winter has no thunderstorms, and snow names the rest.
+  private readonly regimeOptionsBySeason: Record<Season, { value: WeatherRegime; icon: string; name: string }[]> = {
+    summer: REGIME_ORDER.map((value) => ({ value, icon: regimeIcon(value), name: regimeLabel(value) })),
+    winter: REGIME_ORDER.filter((value) => value !== 'thunderstorm').map((value) => ({
+      value,
+      icon: regimeIcon(value, true),
+      name: regimeLabel(value, true),
+    })),
+  };
   readonly windOptions: { label: string; value: number | null }[] = [
     { label: 'Losowy', value: null },
     { label: 'Płn (N)', value: 90 },
@@ -332,6 +361,30 @@ export class AppComponent implements OnInit, OnDestroy {
     return settingsLabel(lake.weather);
   }
 
+  /** "❄️ zima" for a winter lake in the browser (summer, the default, shows nothing). */
+  lakeSeasonLabel(lake: LakeSummary): string {
+    return seasonLabel(lake.season);
+  }
+
+  /** The picker offers only the craft of this lake's season. */
+  get vesselOptions(): VesselSpec[] {
+    return this.vesselsBySeason[this.season];
+  }
+
+  /** Fixed weathers for a new lake of the chosen season. */
+  get weatherRegimeOptions(): { value: WeatherRegime; icon: string; name: string }[] {
+    return this.regimeOptionsBySeason[this.createSeason];
+  }
+
+  get createSeasonHint(): string {
+    return SEASON_HINTS[this.createSeason];
+  }
+
+  /** On a frozen lake. */
+  get winter(): boolean {
+    return this.season === 'winter';
+  }
+
   get vessel(): VesselSpec {
     return vesselOf(this.playerVessel);
   }
@@ -357,6 +410,10 @@ export class AppComponent implements OnInit, OnDestroy {
       }
       return '';
     }
+    if (v.iceboat) {
+      return this.iceboatHint(v);
+    }
+    const ice = this.winter;
     if (kind && b.airborne) {
       return kind === 'kite'
         ? 'W powietrzu! Trzymaj Spację — latawiec w zenicie niesie. Puść ją ok. 2 m nad wodą: latawiec skręci w stronę jazdy (Q/E wybiera stronę) i miękko wylądujesz.'
@@ -384,8 +441,9 @@ export class AppComponent implements OnInit, OnDestroy {
     if (v.minWindKnots > 0 && !this.playerKiteUp) {
       const now = Math.floor(this.deckWindKnots);
       if (this.deckWindKnots < v.minWindKnots) {
+        const where = ice ? 'po lodzie' : 'płycizną albo plażą';
         return b.walking
-          ? `Za słaby wiatr na latawiec (${now} z min. ${v.minWindKnots} kn) — przejdź płycizną albo plażą w bardziej otwarte miejsce (W/S idź, A/D obrót).`
+          ? `Za słaby wiatr na latawiec (${now} z min. ${v.minWindKnots} kn) — przejdź ${where} w bardziej otwarte miejsce (W/S idź, A/D obrót).`
           : `Za słaby wiatr na latawiec: potrzeba min. ${v.minWindKnots} kn, teraz ${now} kn.`;
       }
     }
@@ -394,23 +452,36 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     if (kind && b.walking) {
       const rig = kind === 'kite' ? 'latawiec' : 'pędnik';
-      return b.ashore
-        ? `Na plaży: W/S idź, A/D obrót. Wejdź do wody i postaw ${rig} klawiszem G.`
+      if (b.ashore) {
+        return ice
+          ? `Na brzegu: W/S idź, A/D obrót. Wejdź na lód i postaw ${rig} klawiszem G.`
+          : `Na plaży: W/S idź, A/D obrót. Wejdź do wody i postaw ${rig} klawiszem G.`;
+      }
+      return ice
+        ? `Stoisz na lodzie: W/S idziesz, A/D obrót, G stawia ${rig}.`
         : `Stoisz w płytkiej wodzie: W/S brodzisz, A/D obrót, G stawia ${rig}.`;
     }
     if (v.minWindKnots > 0 && !this.playerKiteUp) {
+      if (ice) {
+        return this.controls.rigDown ? 'Latawiec leży na lodzie — postaw go klawiszem G.' : 'Latawiec startuje z lodu…';
+      }
       return this.controls.rigDown ? 'Latawiec leży na wodzie — postaw go klawiszem G.' : 'Latawiec startuje z wody…';
     }
     if (kind === 'windsurf' && this.playerCapsized) {
       return 'Katapulta! Żagiel za mocno dociągnięty na ten wiatr — luzuj szot (S).';
     }
     if (kind === 'windsurf' && b.rigDown) {
+      if (ice) {
+        return this.controls.rigDown ? 'Pędnik leży na lodzie — postaw go klawiszem G.' : 'Stawiasz pędnik…';
+      }
       return this.controls.rigDown
         ? 'Pędnik leży w wodzie — wyciągnij go klawiszem G. Bez kotwicy: na płyciźnie stoisz, na głębokiej wodzie dryfujesz.'
         : 'Wyciągasz pędnik z wody…';
     }
     if (kind === 'kite' && b.kiteUp && b.kiteElevation >= 80 && this.controls.zenith) {
-      return 'Latawiec w zenicie — stoisz (na głębokiej wodzie dryfujesz). Z = sprowadź go niżej.';
+      return ice
+        ? 'Latawiec w zenicie — stoisz na lodzie. Z = sprowadź go niżej.'
+        : 'Latawiec w zenicie — stoisz (na głębokiej wodzie dryfujesz). Z = sprowadź go niżej.';
     }
     if (kind === 'kite' && b.kiteUp && b.sideMatch < 0.3) {
       return 'Latawiec po złej stronie okna — skręć go barem (Q/E) w górę i przeprowadź nad głową na stronę, w którą płyniesz (T = autopilot).';
@@ -468,6 +539,35 @@ export class AppComponent implements OnInit, OnDestroy {
     return '';
   }
 
+  /** Iceboat deck hints: parking, the sail, irons, hiking, skidding and how it stops. */
+  private iceboatHint(v: VesselSpec): string {
+    const capsize = v.capsizeDeg ?? 30;
+    if (this.playerCapsized) {
+      return 'Bojer się położył! Nawietrzna płoza poszła za wysoko — po postawieniu luzuj szot (S) w szkwałach albo włącz auto-szot (T).';
+    }
+    if (this.controls.anchored) {
+      return 'Bojer stoi na hamulcu postojowym — K go zwalnia. Przy nabrzeżu na hamulcu naprawiasz kadłub.';
+    }
+    if (this.controls.main.deploy < 0.05) {
+      return 'Postaw żagiel (G) i wybierz szot (W). Bojer ruszy tylko z dala od linii wiatru.';
+    }
+    if (Math.abs(this.playerHeelDeg) > 0.6 * capsize) {
+      return 'Nawietrzna płoza w górze! Luzuj szot (S) albo odpadnij, zanim bojer się położy.';
+    }
+    if (this.playerSpeed > 6 && Math.abs(this.controls.rudder) > 0.45) {
+      return 'Przy takiej prędkości płozy łatwo tracą przyczepność — skręcaj łagodnie, inaczej bojer wpada w poślizg.';
+    }
+    if (this.pointOfSail === 'irons') {
+      return this.playerSpeed < 0.6
+        ? 'W linii wiatru żagiel łopocze — odpadnij (A/D): stojący bojer załoga obraca powoli.'
+        : 'Ostrzysz w linię wiatru: żagiel łopocze i bojer hamuje — tak się zatrzymuje bojer.';
+    }
+    if (this.controls.main.sheet < 0.08 && this.playerSpeed > 2) {
+      return 'Bojer sunie siłą rozpędu — hamujesz tylko ostrząc do wiatru (z wybranym szotem).';
+    }
+    return '';
+  }
+
   /** The deck's chip while a multihull flies a hull (null otherwise). */
   get playerFlying(): string | null {
     const v = this.vessel;
@@ -477,17 +577,20 @@ export class AppComponent implements OnInit, OnDestroy {
     return v.hulls === 3 ? 'PŁYWAK W GÓRZE' : 'KADŁUB W GÓRZE';
   }
 
-  /** Windsurf / kite: board controls instead of rudder, jib and anchor. */
+  /** Windsurf / kite (on water or on skates): board controls instead of rudder, jib and anchor. */
   get boardKind(): BoardKind | null {
-    return this.playerVessel === 'kite' || this.playerVessel === 'windsurf' ? this.playerVessel : null;
+    const v = this.playerVessel;
+    return v === 'kite' || v === 'ice_kite' ? 'kite' : v === 'windsurf' || v === 'ice_windsurf' ? 'windsurf' : null;
   }
 
   get mainSailLabel(): string {
-    return this.playerVessel === 'kite' ? 'Latawiec' : this.playerVessel === 'windsurf' ? 'Żagiel' : 'Grot';
+    const kind = this.boardKind;
+    return kind === 'kite' ? 'Latawiec' : kind === 'windsurf' || this.vessel.iceboat ? 'Żagiel' : 'Grot';
   }
 
   get mainSheetLabel(): string {
-    return this.playerVessel === 'kite' ? 'Moc' : this.playerVessel === 'windsurf' ? 'Szot' : 'Talia';
+    const kind = this.boardKind;
+    return kind === 'kite' ? 'Moc' : kind === 'windsurf' || this.vessel.iceboat ? 'Szot' : 'Talia';
   }
 
   get keyboardEnabled(): boolean {
@@ -515,6 +618,11 @@ export class AppComponent implements OnInit, OnDestroy {
       .subscribe((lakes) => (this.lakes = lakes));
 
     this.lake$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((lake) => (this.currentLakeId = lake.id));
+
+    this.store
+      .select(selectSeason)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((season) => (this.season = season));
 
     this.wind$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((wind) => {
       this.windDirection = wind.direction;
@@ -597,6 +705,7 @@ export class AppComponent implements OnInit, OnDestroy {
       // New craft launched from a harbour: start from a clean helm.
       this.resetControls();
     }
+    this.syncSeasonVessel(vessel);
     this.playerHeelDeg = player.heel ?? 0;
     this.playerWindDir = player.windDir ?? null;
     this.playerWindKnots = player.windKnots ?? null;
@@ -606,6 +715,31 @@ export class AppComponent implements OnInit, OnDestroy {
       this.resetControls();
     }
     this.playerWasSunk = sunk;
+  }
+
+  /**
+   * Once per lake: if the server launched us in another craft than the one
+   * we keep for this lake's season (a fresh session lands on a frozen lake
+   * with the ice counterpart of the summer choice), ask for ours.
+   */
+  private syncSeasonVessel(vessel: VesselClass): void {
+    const lake = this.currentLakeId;
+    if (!lake || lake === this.vesselSyncedLake || this.connectionState !== 'live') {
+      return;
+    }
+    this.vesselSyncedLake = lake;
+    const wanted = this.preferredFor(this.season);
+    if (wanted !== vessel) {
+      this.store.dispatch(SimulationActions.chooseVessel({ vessel: wanted }));
+    }
+  }
+
+  /** The craft we sail in `season`: the one chosen there, else the counterpart of the other season's choice. */
+  preferredFor(season: Season): VesselClass {
+    if (season === 'winter') {
+      return this.preferredIceVessel ?? vesselForSeason(this.preferredVessel, 'winter');
+    }
+    return this.preferredVessel;
   }
 
   private boardInfoOf(p: BoatState): BoardDeckInfo {
@@ -905,7 +1039,16 @@ export class AppComponent implements OnInit, OnDestroy {
     this.createWeatherPace = 'dynamic';
     this.createWeatherStart = null;
     this.createWeatherRegime = 'fair';
+    this.createSeason = 'summer';
     this.showCreatePanel = true;
+  }
+
+  /** "Pora roku": winter has no thunderstorms to fix the weather to (heavy snow showers instead). */
+  setCreateSeason(season: Season): void {
+    this.createSeason = season;
+    if (season === 'winter' && this.createWeatherRegime === 'thunderstorm') {
+      this.createWeatherRegime = 'showers';
+    }
   }
 
   backToBrowser(): void {
@@ -920,6 +1063,7 @@ export class AppComponent implements OnInit, OnDestroy {
         windDirection: this.createWind,
         name: this.createName.trim(),
         weather: this.createWeatherSettings(),
+        season: this.createSeason,
       }),
     );
     this.resetControls();
@@ -997,8 +1141,14 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   chooseVessel(vessel: VesselClass): void {
-    this.preferredVessel = vessel;
-    saveVessel(vessel);
+    // One choice per season: an ice craft is remembered for frozen lakes only.
+    if (VESSELS[vessel]?.ice) {
+      this.preferredIceVessel = vessel;
+      saveVessel(ICE_VESSEL_KEY, vessel);
+    } else {
+      this.preferredVessel = vessel;
+      saveVessel(VESSEL_KEY, vessel);
+    }
     if (vessel !== this.playerVessel) {
       this.store.dispatch(SimulationActions.chooseVessel({ vessel }));
     }
@@ -1081,8 +1231,9 @@ export class AppComponent implements OnInit, OnDestroy {
       this.clearReconnectTimer();
       // Make sure the server has our current helm right away.
       this.lastSent.at = 0;
-      if (this.preferredVessel !== this.playerVessel) {
-        this.store.dispatch(SimulationActions.chooseVessel({ vessel: this.preferredVessel }));
+      const preferred = this.preferredFor(this.season);
+      if (preferred !== this.playerVessel) {
+        this.store.dispatch(SimulationActions.chooseVessel({ vessel: preferred }));
       }
       return;
     }
@@ -1175,6 +1326,23 @@ export class AppComponent implements OnInit, OnDestroy {
       this.recomputeAndDispatch();
       return;
     }
+    if (this.vessel.iceboat) {
+      const shift = this.pressed.has('shift');
+      this.controls = stepIceboat(
+        this.controls,
+        {
+          left: this.pressed.has('a'),
+          right: this.pressed.has('d'),
+          hoist: this.pressed.has('g') && !shift,
+          lower: this.pressed.has('g') && shift,
+          sheetIn: this.pressed.has('w'),
+          sheetOut: this.pressed.has('s'),
+        },
+        { dt, autoTrim: this.autoTrim, heelDeg: this.playerHeelDeg, capsizeDeg: this.vessel.capsizeDeg ?? 30 },
+      );
+      this.recomputeAndDispatch();
+      return;
+    }
     const board = this.boardKind;
     if (board) {
       this.controls = stepBoard(
@@ -1244,6 +1412,17 @@ export class AppComponent implements OnInit, OnDestroy {
       this.heel = clamp(this.playerHeelDeg / 55, -1, 1);
       sailTrim = 0;
       heelLoad = 0;
+    } else if (this.vessel.iceboat) {
+      // The server works the sail in the apparent wind: it only needs the sheet.
+      const d = iceboatDrive(this.controls, this.playerHeading, this.helmWindDir, this.vessel.noGoDeg);
+      this.mainThrust = d.thrust;
+      this.jibThrust = 0;
+      this.mainState = d.state;
+      this.jibState = 'down';
+      this.pointOfSail = d.pointOfSail;
+      this.heel = clamp(this.playerHeelDeg / (this.vessel.capsizeDeg ?? 30), -1, 1);
+      sailTrim = d.sailTrim;
+      heelLoad = d.sailTrim;
     } else if (board) {
       const rigUp = !this.controls.rigDown && !this.boardInfo.rigDown;
       const d = boardDrive(this.controls, board, this.playerHeading, this.helmWindDir, rigUp);
@@ -1277,7 +1456,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const rudderRad = deg2rad(this.controls.rudder * MAX_RUDDER_DEG);
     const flow = Math.min(1, this.playerSpeed / 0.8);
     this.rudderWork = Math.abs(Math.sin(2 * rudderRad)) * flow;
-    this.rudderBraking = !board && !this.vessel.motor && Math.abs(this.controls.rudder) > 0.78;
+    this.rudderBraking = !board && !this.vessel.motor && !this.vessel.iceboat && Math.abs(this.controls.rudder) > 0.78;
 
     const controls: HelmControlState = { ...this.controls, sailTrim, heelLoad };
     this.controls = controls;
@@ -1358,23 +1537,26 @@ function loadQuality(): GraphicsQuality {
   return window.matchMedia?.('(max-width: 900px)').matches ? 'medium' : 'high';
 }
 
+/** The player's craft for open water, and for frozen lakes. */
 const VESSEL_KEY = 'sailboats.vessel';
+const ICE_VESSEL_KEY = 'sailboats.iceVessel';
 
-function loadVessel(): VesselClass {
+/** A saved choice of that season (`ice`: an ice craft), or null. */
+function loadVessel(key: string, ice: boolean): VesselClass | null {
   try {
-    const saved = localStorage.getItem(VESSEL_KEY);
-    if (saved && saved in VESSELS) {
+    const saved = localStorage.getItem(key);
+    if (saved && saved in VESSELS && !!VESSELS[saved as VesselClass].ice === ice) {
       return saved as VesselClass;
     }
   } catch {
     /* ignore */
   }
-  return 'sloop';
+  return null;
 }
 
-function saveVessel(vessel: VesselClass): void {
+function saveVessel(key: string, vessel: VesselClass): void {
   try {
-    localStorage.setItem(VESSEL_KEY, vessel);
+    localStorage.setItem(key, vessel);
   } catch {
     /* storage unavailable: keep for this session only */
   }

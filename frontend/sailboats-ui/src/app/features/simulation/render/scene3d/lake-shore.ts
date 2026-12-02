@@ -10,6 +10,9 @@ const SAMPLES_PER_EDGE = 16;
 const PEAK_HEIGHT = 1.7;
 const SAND = new THREE.Color('#d8c68f');
 const GRASS = new THREE.Color('#6f9350');
+/** Winter: snow on the bank, a little bluer up the slope (shade). */
+const SNOW_LOW = new THREE.Color('#eef3f8');
+const SNOW_HIGH = new THREE.Color('#d9e4ee');
 
 /**
  * Water depth (scene units) over the bank `outside` world units beyond the
@@ -33,20 +36,23 @@ export class LakeShore {
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
   private builtW = 0;
   private builtH = 0;
+  private builtWinter = false;
 
   constructor(private readonly scene: THREE.Scene) {}
 
-  sync(worldWidth: number, worldHeight: number): void {
+  /** `winter`: the bank under snow. */
+  sync(worldWidth: number, worldHeight: number, winter = false): void {
     if (!(worldWidth > 0) || !(worldHeight > 0)) {
       return;
     }
-    if (this.mesh && this.builtW === worldWidth && this.builtH === worldHeight) {
+    if (this.mesh && this.builtW === worldWidth && this.builtH === worldHeight && this.builtWinter === winter) {
       return;
     }
     this.removeMesh();
-    this.mesh = new THREE.Mesh(buildShoreGeometry(worldWidth, worldHeight), this.material);
+    this.mesh = new THREE.Mesh(buildShoreGeometry(worldWidth, worldHeight, winter), this.material);
     this.builtW = worldWidth;
     this.builtH = worldHeight;
+    this.builtWinter = winter;
     this.scene.add(this.mesh);
   }
 
@@ -64,7 +70,9 @@ export class LakeShore {
   }
 }
 
-function buildShoreGeometry(W: number, H: number): THREE.BufferGeometry {
+function buildShoreGeometry(W: number, H: number, winter = false): THREE.BufferGeometry {
+  const low = winter ? SNOW_LOW : SAND;
+  const high = winter ? SNOW_HIGH : GRASS;
   // Perimeter points for the lake rectangle expanded outward by d, as a loop.
   const ringPts = (d: number): { x: number; z: number }[] => {
     const x0 = -d;
@@ -95,7 +103,7 @@ function buildShoreGeometry(W: number, H: number): THREE.BufferGeometry {
     ringStart.push(positions.length / 3);
     const jf = RING_JITTER[ri];
     const tt = THREE.MathUtils.clamp(RING_HEIGHTS[ri] / PEAK_HEIGHT, 0, 1);
-    col.copy(SAND).lerp(GRASS, THREE.MathUtils.smoothstep(tt, 0.05, 0.5));
+    col.copy(low).lerp(high, THREE.MathUtils.smoothstep(tt, 0.05, 0.5));
     for (let j = 0; j < n; j++) {
       const p = rings[ri][j];
       // Deterministic wobble so the bank isn't a perfectly straight rectangle.

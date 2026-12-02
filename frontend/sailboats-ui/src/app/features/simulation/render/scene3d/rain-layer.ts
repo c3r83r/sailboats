@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GraphicsQuality } from '../../../../store/simulation/simulation.models';
 import { localRain } from '../weather-visuals';
 import { FrameContext, SceneModule } from './scene-types';
+import { isSnowing } from './snow-layer';
 
 const MAX_DROPS: Readonly<Record<GraphicsQuality, number>> = { low: 800, medium: 2000, high: 4000 };
 const CAPACITY = 4000;
@@ -53,7 +54,8 @@ export class RainLayer implements SceneModule {
   }
 
   update(frame: FrameContext): void {
-    const target = localRain(frame.weather, frame.cloudAge, frame.focusX, frame.focusY);
+    // Snow, not rain, on a winter lake (SnowLayer).
+    const target = isSnowing(frame) ? 0 : localRain(frame.weather, frame.cloudAge, frame.focusX, frame.focusY);
     this.level += (target - this.level) * (1 - Math.exp(-LEVEL_RATE * frame.dt));
     const max = MAX_DROPS[frame.quality] ?? MAX_DROPS.medium;
     const active = Math.min(CAPACITY, Math.round(max * this.level));

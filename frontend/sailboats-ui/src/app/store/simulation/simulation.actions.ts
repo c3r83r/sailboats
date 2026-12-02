@@ -1,5 +1,5 @@
 import { createActionGroup, emptyProps, props } from '@ngrx/store';
-import { FireSide, HelmControlState, LakeSize, SimulationSnapshot, VesselClass, WeatherSettings } from './simulation.models';
+import { FireSide, HelmControlState, LakeSize, Season, SimulationSnapshot, VesselClass, WeatherSettings } from './simulation.models';
 
 export const SimulationActions = createActionGroup({
   source: 'Simulation',
@@ -23,6 +23,8 @@ export const SimulationActions = createActionGroup({
       windDirection: number | null;
       name: string;
       weather: WeatherSettings;
+      /** Missing = summer. */
+      season?: Season;
     }>(),
   },
 });

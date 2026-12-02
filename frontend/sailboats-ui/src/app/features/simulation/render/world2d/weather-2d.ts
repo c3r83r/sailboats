@@ -65,6 +65,8 @@ export class Weather2D {
   private rainCells = new Float32Array(64 * 4);
   private rainCellCount = 0;
   private stratiformRain = 0;
+  /** Seconds of snowfall drawn (the flakes' sway). */
+  private snowClock = 0;
 
   /** Per-frame bookkeeping: new strikes, flash decay. */
   update(dt: number, nowMs: number, lightning: readonly LightningStrike[], v: WorldView2D): void {
@@ -125,7 +127,10 @@ export class Weather2D {
     ctx.restore();
   }
 
-  /** Rain streaks slanted with the wind, drawn only where it is raining. */
+  /**
+   * Rain streaks slanted with the wind, drawn only where it is raining; on a
+   * winter lake (precipitation 'snow') slow, swaying snowflakes instead.
+   */
   drawRain(
     ctx: CanvasRenderingContext2D,
     v: WorldView2D,
@@ -143,19 +148,24 @@ export class Weather2D {
     }
     const n = Math.min(MAX_DROPS, RAIN_DROPS[quality] ?? RAIN_DROPS.medium);
     this.ensureDrops(v.width, v.height);
+    // A winter lake: it snows - slow flakes blown along by the wind.
+    const snow = weather?.precipitation === 'snow';
     // Streak direction: "down" the screen, slanted by the wind.
-    let dx = windX * 0.55 + 0.15;
-    let dy = windY * 0.55 + 0.85;
+    let dx = windX * 0.55 + (snow ? 0.05 : 0.15);
+    let dy = windY * 0.55 + (snow ? 0.3 : 0.85);
     const len = Math.hypot(dx, dy) || 1;
     dx /= len;
     dy /= len;
     const d = this.drops;
     const bucket = this.dropBucket;
+    this.snowClock += dt;
     for (let i = 0; i < n; i++) {
       const o = i * 4;
-      const speed = 750 * d[o + 2];
-      let x = d[o] + dx * speed * dt;
-      let y = d[o + 1] + dy * speed * dt;
+      const speed = (snow ? 55 : 750) * d[o + 2];
+      // Flakes sway across their drift (px/s).
+      const sway = snow ? Math.sin(this.snowClock * 1.7 + i) * 14 : 0;
+      let x = d[o] + (dx * speed - dy * sway) * dt;
+      let y = d[o + 1] + (dy * speed + dx * sway) * dt;
       // Wrap around the screen (continuous, no respawn allocation).
       x = ((x % v.width) + v.width) % v.width;
       y = ((y % v.height) + v.height) % v.height;
@@ -167,6 +177,24 @@ export class Weather2D {
     ctx.save();
     ctx.lineCap = 'round';
     const night = 1 - env.daylight;
+    if (snow) {
+      // Snowflakes: soft white dots, bigger and denser where it snows harder.
+      for (let b = 1; b <= 3; b++) {
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          if (bucket[i] !== b) {
+            continue;
+          }
+          const o = i * 4;
+          const s = (1.2 + 1.3 * d[o + 3]) * (0.8 + 0.2 * b);
+          ctx.rect(d[o] - s / 2, d[o + 1] - s / 2, s, s);
+        }
+        ctx.fillStyle = `rgba(${night > 0.5 ? '190, 200, 220' : '250, 252, 255'}, ${0.5 + 0.15 * b})`;
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
     for (let b = 1; b <= 3; b++) {
       ctx.beginPath();
       for (let i = 0; i < n; i++) {

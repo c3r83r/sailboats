@@ -4,6 +4,7 @@ import { LAGOON_MAX_DEPTH, lagoonFactor } from './lagoon-zones';
 import { Island } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
 import { BEACH_TOP, ROCK_RGB, TerrainPalette } from '../terrain-palette';
+import { snowTable } from '../winter-palette';
 import { enhanceAlbedo } from './pbr-albedo';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
 
@@ -227,12 +228,14 @@ function nodeColours(
   return col;
 }
 
-// The palette's sRGB (0..255) land table as linear colours for vertex colours.
-function linearLand(palette: TerrainPalette): Float32Array {
+// The palette's sRGB (0..255) land table as linear colours for vertex colours
+// (in winter under snow: white ground, snow-dusted forest and rock).
+function linearLand(palette: TerrainPalette, winter = false): Float32Array {
   const out = new Float32Array(256 * 3);
   const c = new THREE.Color();
+  const land = winter ? snowTable(palette.land) : palette.land;
   for (let k = 0; k < 256; k++) {
-    c.setRGB(palette.land[k * 3] / 255, palette.land[k * 3 + 1] / 255, palette.land[k * 3 + 2] / 255, THREE.SRGBColorSpace);
+    c.setRGB(land[k * 3] / 255, land[k * 3 + 1] / 255, land[k * 3 + 2] / 255, THREE.SRGBColorSpace);
     out[k * 3] = c.r;
     out[k * 3 + 1] = c.g;
     out[k * 3 + 2] = c.b;
@@ -321,9 +324,9 @@ export class TerrainMesh {
     return this.mesh ? [this.mesh] : this.pieces.map((p) => p.mesh);
   }
 
-  build(field: TerrainField, relief: TerrainRelief, lagoons: readonly Lagoon[] = []): void {
+  build(field: TerrainField, relief: TerrainRelief, lagoons: readonly Lagoon[] = [], winter = false): void {
     this.clear();
-    const landLut = linearLand(TerrainPalette.of(field));
+    const landLut = linearLand(TerrainPalette.of(field), winter);
     const seabed = (seabedLut ??= lut(SEABED_STOPS));
     if (field.cols * field.rows > SINGLE_MESH_NODES) {
       this.buildChunks(field, relief, lagoons, landLut, seabed);

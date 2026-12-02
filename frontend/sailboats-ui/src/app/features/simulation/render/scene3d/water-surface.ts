@@ -3,7 +3,7 @@ import { Lagoon } from '../../../../store/simulation/simulation.models';
 import { TerrainField } from '../terrain-field';
 import { LAGOON_MAX_DEPTH, lagoonFactor } from './lagoon-zones';
 import { QUALITY_PROFILES, QualityProfile } from './quality';
-import { FrameContext, SceneModule } from './scene-types';
+import { FrameContext, SceneModule, frozenLake } from './scene-types';
 import { BREAKER_RATIO, DEEP_WATER, SHOAL_GAIN, WaveField } from './wave-field';
 
 const WATER_SIZE = 150;
@@ -197,6 +197,11 @@ export class WaterSurface implements SceneModule {
   }
 
   update(frame: FrameContext): void {
+    // A frozen lake: the ice sheet (IceSurface) takes the water's place.
+    this.mesh.visible = !frozenLake(frame);
+    if (!this.mesh.visible) {
+      return;
+    }
     const { t, waves } = frame;
     // Greyer water under a heavy sky (the lights already handle day and night).
     const tint = frame.env.waterTint;
@@ -513,7 +518,7 @@ if (uShoreOn > 0.5 && sbShore > ${SHORE_LAND}) discard;`;
  * shader is land in the terrain mesh and in the physics. RGBA bytes: works on
  * WebGL1 too (the matte water runs there).
  */
-function makeShoreMap(field: TerrainField): THREE.DataTexture {
+export function makeShoreMap(field: TerrainField): THREE.DataTexture {
   const { cols, rows, heights } = field;
   const data = new Uint8Array(cols * rows * 4);
   for (let k = 0; k < heights.length; k++) {

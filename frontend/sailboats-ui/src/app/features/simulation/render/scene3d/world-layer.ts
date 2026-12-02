@@ -29,6 +29,7 @@ export class WorldLayer implements SceneModule {
   private mapRef: WorldMap | null = null;
   private islandsRef: readonly Island[] | null = null;
   private built = false;
+  private winter = false;
   private field: TerrainField | null = null;
   private relief: TerrainRelief | null = null;
   private waveBed: Bathymetry | null = null;
@@ -74,20 +75,22 @@ export class WorldLayer implements SceneModule {
    * Rebuilds when the map (or, without a map, the island set) changes.
    * Returns true if anything was rebuilt.
    */
-  sync(map: WorldMap | null, islands: readonly Island[] | null): boolean {
+  sync(map: WorldMap | null, islands: readonly Island[] | null, winter = false): boolean {
     const field = TerrainField.fromGrid(map?.grid);
-    if (this.built && map === this.mapRef && (field || islands === this.islandsRef)) {
+    if (this.built && map === this.mapRef && (field || islands === this.islandsRef) && winter === this.winter) {
       return false;
     }
     this.built = true;
     this.mapRef = map;
     this.islandsRef = islands;
+    this.winter = winter;
     this.field = field;
     this.waveBed = null;
     if (map && field) {
       this.relief = new TerrainRelief(field);
-      this.terrainMesh.build(field, this.relief, map.lagoons ?? []);
-      this.towns.build(buildTownLayouts(map, field), field, this.relief);
+      // Winter: snow over the land, the forests and the roofs.
+      this.terrainMesh.build(field, this.relief, map.lagoons ?? [], winter);
+      this.towns.build(buildTownLayouts(map, field), field, this.relief, winter);
       this.lighthouses.build(map.landmarks ?? [], this.relief, map.seed);
       this.marks.build(map.waterways ?? [], map.seed);
     } else {

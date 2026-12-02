@@ -5,6 +5,8 @@ import { WindsurfKit } from './board-models';
 import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
 import { OmegaKit } from './dinghy-model';
+import { IceKiteKit, IceWindsurfKit } from './ice-board-models';
+import { IceboatKit } from './iceboat-model';
 import { JetSkiKit } from './jetski-model';
 import { ModelResources } from './model-resources';
 import { MotorYachtKit } from './motoryacht-model';
@@ -160,6 +162,17 @@ export class BoatModelFactory {
           break;
         case 'motoryacht':
           kit = new MotorYachtKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'iceboat_dn':
+        case 'iceboat_duo':
+        case 'iceboat_classic':
+          kit = new IceboatKit(this.res, this.shaper, vessel);
+          break;
+        case 'ice_windsurf':
+          kit = new IceWindsurfKit(this.res, this.shaper, this.sprayKit());
+          break;
+        case 'ice_kite':
+          kit = new IceKiteKit(this.res, this.shaper, this.sprayKit());
           break;
         default:
           kit = this.kits.get('sloop') as VesselKit;

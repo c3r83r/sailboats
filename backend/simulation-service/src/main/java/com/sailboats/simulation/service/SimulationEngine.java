@@ -1,10 +1,12 @@
 package com.sailboats.simulation.service;
 
 import com.sailboats.common.dto.LakeWeatherRequest;
+import com.sailboats.common.dto.Season;
 import com.sailboats.common.dto.SimulationSnapshotDto;
 import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.simulation.model.ControlInput;
 import com.sailboats.simulation.model.LakeSize;
+import com.sailboats.simulation.model.VesselClass;
 import com.sailboats.simulation.weather.WeatherFeed;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -62,8 +64,10 @@ public class SimulationEngine {
     private final Map<String, LakeWorld> worlds = new ConcurrentHashMap<>();
     private final Map<String, String> boatToLake = new ConcurrentHashMap<>();
     private final Map<String, String> boatNames = new ConcurrentHashMap<>();
-    // The vessel each player chose last: kept across lake changes and reconnects.
+    // The vessel each player chose last: kept across lake changes and reconnects
+    // (open-water craft here, ice craft in iceVessels: one choice per season).
     private final Map<String, com.sailboats.simulation.model.VesselClass> boatVessels = new ConcurrentHashMap<>();
+    private final Map<String, VesselClass> iceVessels = new ConcurrentHashMap<>();
     private final List<Consumer<TickResult>> listeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "simulation-tick");
@@ -100,7 +104,7 @@ public class SimulationEngine {
 
     /** Lightweight summary of an active lake for the browser UI. */
     public record LakeSummary(String id, String name, String size, int boats, int capacity, boolean bots,
-                              WeatherSettingsDto weather) {
+                              WeatherSettingsDto weather, Season season) {
     }
 
     public SimulationEngine(WeatherFeed weatherFeed) {
@@ -213,7 +217,8 @@ public class SimulationEngine {
                 return current;
             }
             LakeWorld lake = findLakeWithSpace(LakeSize.SMALL)
-                .orElseGet(() -> createLake(LakeSize.SMALL, true, resolveWind(null), null, WeatherSettingsDto.DEFAULT));
+                .orElseGet(() -> createLake(LakeSize.SMALL, true, resolveWind(null), null, WeatherSettingsDto.DEFAULT,
+                    Season.SUMMER));
             joinLake(boatId, lake);
             return lake.getLakeId();
         }
@@ -245,10 +250,17 @@ public class SimulationEngine {
      */
     public String createAndJoinLake(String boatId, LakeSize size, boolean bots, Double windDirection, String name,
                                     WeatherSettingsDto weather) {
+        return createAndJoinLake(boatId, size, bots, windDirection, name, weather, Season.SUMMER);
+    }
+
+    /** {@link #createAndJoinLake} in the given season (null = summer). */
+    public String createAndJoinLake(String boatId, LakeSize size, boolean bots, Double windDirection, String name,
+                                    WeatherSettingsDto weather, Season season) {
         boolean wasOnALake = boatToLake.containsKey(boatId);
         LakeWorld lake;
         synchronized (generationLock) {
-            lake = newLake(size, bots, resolveWind(windDirection), name, WeatherSettingsDto.normalize(weather));
+            lake = newLake(size, bots, resolveWind(windDirection), name, WeatherSettingsDto.normalize(weather),
+                Season.orSummer(season));
         }
         synchronized (lock) {
             if (wasOnALake && !boatToLake.containsKey(boatId)) {
@@ -266,6 +278,7 @@ public class SimulationEngine {
             leaveCurrentLake(boatId);
             boatNames.remove(boatId);
             boatVessels.remove(boatId);
+            iceVessels.remove(boatId);
         }
     }
 
@@ -276,13 +289,24 @@ public class SimulationEngine {
         }
     }
 
+    /**
+     * Remembers the player's choice for its season (open water or ice) and
+     * launches it on the current lake. A craft of the other season is only
+     * remembered - unless the player has not picked one for this lake's season
+     * yet: then they take out its counterpart (a returning client re-sends its
+     * summer choice and must not swap the iceboat it picked on the ice).
+     */
     public void chooseVessel(String boatId, com.sailboats.simulation.model.VesselClass vessel) {
-        if (vessel != null) {
-            boatVessels.put(boatId, vessel);
+        if (vessel == null) {
+            return;
         }
+        (vessel.ice() ? iceVessels : boatVessels).put(boatId, vessel);
         LakeWorld world = worldOf(boatId);
         if (world != null) {
-            world.chooseVessel(boatId, vessel);
+            boolean frozen = world.getSeason().frozen();
+            if (vessel.ice() == frozen || !(frozen ? iceVessels : boatVessels).containsKey(boatId)) {
+                world.chooseVessel(boatId, vessel);
+            }
         }
     }
 
@@ -329,7 +353,8 @@ public class SimulationEngine {
         List<LakeSummary> out = new ArrayList<>(worlds.size());
         for (LakeWorld lake : worlds.values()) {
             out.add(new LakeSummary(lake.getLakeId(), lake.getLakeName(), lake.getSize().name(),
-                lake.humanCount(), lake.getCapacity(), lake.isBotsEnabled(), lake.getWeatherSettings()));
+                lake.humanCount(), lake.getCapacity(), lake.isBotsEnabled(), lake.getWeatherSettings(),
+                lake.getSeason()));
         }
         out.sort(Comparator.comparing(LakeSummary::name).thenComparing(LakeSummary::id));
         return out;
@@ -368,12 +393,13 @@ public class SimulationEngine {
 
     // ---- Lake lifecycle (callers hold `lock`) ---------------------------------
 
-    // The fullest lake of the given size that still has a free slot.
+    // The fullest summer lake of the given size that still has a free slot (a
+    // newcomer starts on open water; frozen lakes are joined from the browser).
     private Optional<LakeWorld> findLakeWithSpace(LakeSize size) {
         LakeWorld best = null;
         int bestHumans = -1;
         for (LakeWorld lake : worlds.values()) {
-            if (lake.getSize() != size) {
+            if (lake.getSize() != size || lake.getSeason() != Season.SUMMER) {
                 continue;
             }
             int humans = lake.humanCount();
@@ -386,20 +412,20 @@ public class SimulationEngine {
     }
 
     private LakeWorld createLake(LakeSize size, boolean bots, double windDirection, String name,
-                                 WeatherSettingsDto weather) {
-        LakeWorld world = newLake(size, bots, windDirection, name, weather);
+                                 WeatherSettingsDto weather, Season season) {
+        LakeWorld world = newLake(size, bots, windDirection, name, weather, season);
         worlds.put(world.getLakeId(), world);
         return world;
     }
 
     // Builds a lake (generates its map) without registering it; needs no lock.
     private static LakeWorld newLake(LakeSize size, boolean bots, double windDirection, String name,
-                                     WeatherSettingsDto weather) {
+                                     WeatherSettingsDto weather, Season season) {
         String id = UUID.randomUUID().toString();
         // Seeds stay below 2^53 so they survive the round trip through JSON numbers.
         long seed = ThreadLocalRandom.current().nextLong() & 0x1FFFFFFFFFFFFFL;
         return new LakeWorld(id, lakeName(name, size), size, seed, windDirection, bots, weather,
-            System.currentTimeMillis());
+            System.currentTimeMillis(), season);
     }
 
     // The player's chosen lake name (sanitised), or a sensible default per size.
@@ -420,9 +446,18 @@ public class SimulationEngine {
     }
 
     private void joinLake(String boatId, LakeWorld lake) {
-        lake.addBoat(boatId, boatNames.getOrDefault(boatId, DEFAULT_BOAT_NAME),
-            boatVessels.getOrDefault(boatId, com.sailboats.simulation.model.VesselClass.SLOOP));
+        lake.addBoat(boatId, boatNames.getOrDefault(boatId, DEFAULT_BOAT_NAME), preferredVessel(boatId, lake.getSeason()));
         boatToLake.put(boatId, lake.getLakeId());
+    }
+
+    /** The player's choice for this season, else the counterpart of their other one (the yacht by default). */
+    private VesselClass preferredVessel(String boatId, Season season) {
+        boolean frozen = season.frozen();
+        VesselClass own = (frozen ? iceVessels : boatVessels).get(boatId);
+        if (own == null) {
+            own = (frozen ? boatVessels : iceVessels).get(boatId);
+        }
+        return (own == null ? VesselClass.SLOOP : own).forSeason(season);
     }
 
     private void leaveCurrentLake(String boatId) {

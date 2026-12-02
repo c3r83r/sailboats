@@ -1,5 +1,5 @@
 // Presentation helpers for weather: labels, icons, units. No Angular, no three.js.
-import { WeatherPace, WeatherRegime, WeatherSettings } from '../../../store/simulation/simulation.models';
+import { Season, WeatherPace, WeatherRegime, WeatherSettings, WeatherState } from '../../../store/simulation/simulation.models';
 import { daysToFullMoon, moonPhaseLabel } from '../render/moon';
 
 /**
@@ -123,6 +123,61 @@ export function settingsLabel(settings: WeatherSettings | undefined | null): str
   }
   const changing = `🔄 zmienna (${PACE_LABELS[settings.pace ?? 'dynamic'] ?? PACE_LABELS.dynamic})`;
   return regime ? `${changing}, od: ${REGIME_ICONS[regime]} ${REGIME_LABELS[regime].toLowerCase()}` : changing;
+}
+
+// ---- seasons ------------------------------------------------------------------------
+
+/** Seasons in the order the new-lake panel offers them (spring and autumn can slot in here). */
+export const SEASON_ORDER: Season[] = ['summer', 'winter'];
+
+export const SEASON_LABELS: Record<Season, string> = {
+  summer: 'Lato',
+  winter: 'Zima',
+};
+
+export const SEASON_ICONS: Record<Season, string> = {
+  summer: '☀️',
+  winter: '❄️',
+};
+
+/** One line on what the season means, for the new-lake panel. */
+export const SEASON_HINTS: Record<Season, string> = {
+  summer: 'Otwarta woda: jachty, łódki, deski i skuter.',
+  winter: 'Zamarznięte jezioro: gładka tafla lodu bez fal, bojery oraz windsurfing i kite na łyżwach. Mróz i śnieg zamiast deszczu.',
+};
+
+/** Short season badge for the lake browser, e.g. "❄️ zima" (summer lakes, the default, show nothing). */
+export function seasonLabel(season: Season | undefined | null): string {
+  return season && season !== 'summer' ? `${SEASON_ICONS[season]} ${SEASON_LABELS[season].toLowerCase()}` : '';
+}
+
+/** Regimes that read differently when the precipitation is snow (the rest keep their names). */
+const SNOW_LABELS: Partial<Record<WeatherRegime, string>> = {
+  fair: 'Słonecznie, mróz',
+  overcast: 'Opady śniegu',
+  showers: 'Przelotny śnieg',
+  thunderstorm: 'Burza śnieżna',
+  gale: 'Zamieć',
+};
+
+const SNOW_ICONS: Partial<Record<WeatherRegime, string>> = {
+  overcast: '🌨️',
+  showers: '🌨️',
+  thunderstorm: '🌨️',
+  gale: '🌬️',
+};
+
+/** Whether this weather's precipitation falls as snow (a winter lake). */
+export function isSnow(weather: Pick<WeatherState, 'precipitation'> | null | undefined): boolean {
+  return weather?.precipitation === 'snow';
+}
+
+export function regimeLabel(regime: WeatherRegime, snow = false): string {
+  return (snow && SNOW_LABELS[regime]) || REGIME_LABELS[regime] || regime;
+}
+
+export function regimeIcon(regime: WeatherRegime, snow = false): string {
+  return (snow && SNOW_ICONS[regime]) || REGIME_ICONS[regime] || '';
 }
 
 /** "HH:MM" for a fractional hour of day. */

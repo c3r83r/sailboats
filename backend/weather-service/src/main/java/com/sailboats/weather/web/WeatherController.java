@@ -48,7 +48,8 @@ public class WeatherController {
         WeatherStateDto s = dto.state();
         WeatherStateDto summary = new WeatherStateDto(s.gameMinutes(), s.timeOfDay(), s.regime(), s.windDirection(),
             s.windKnots(), s.gustKnots(), s.pressure(), s.pressureTrend(), s.temperature(), s.cloudCover(), s.rain(),
-            s.fog(), s.visibility(), s.waveHeight(), s.wavePeriod(), s.layers(), List.of(), s.warnings());
+            s.fog(), s.visibility(), s.waveHeight(), s.wavePeriod(), s.layers(), List.of(), s.warnings(),
+            s.precipitation());
         return new PublicWeather(summary, dto.forecast());
     }
 

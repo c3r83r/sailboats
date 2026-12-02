@@ -3,7 +3,9 @@ import { VESSELS, VESSEL_ORDER, hullFlying, isMultihull, vesselOf } from './vess
 describe('vessel catalogue', () => {
   it('lists every class once, in the picker order, the new ones last', () => {
     expect([...VESSEL_ORDER].sort()).toEqual(Object.keys(VESSELS).sort());
-    expect(VESSEL_ORDER.slice(-4)).toEqual(['catamaran', 'luxcat', 'trimaran', 'motoryacht']);
+    // Summer craft first (the multihulls and the motor yacht last of them), then the ice craft.
+    expect(VESSEL_ORDER.filter((id) => !VESSELS[id].ice).slice(-4)).toEqual(['catamaran', 'luxcat', 'trimaran', 'motoryacht']);
+    expect(VESSEL_ORDER.findIndex((id) => VESSELS[id].ice)).toBe(VESSEL_ORDER.filter((id) => !VESSELS[id].ice).length);
     for (const id of VESSEL_ORDER) {
       expect(VESSELS[id].id).toBe(id);
       expect(vesselOf(id)).toBe(VESSELS[id]);

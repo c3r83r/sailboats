@@ -1,7 +1,7 @@
 import { Injectable, NgZone, inject } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { HelmControlState, SimulationSnapshot, VesselClass, WeatherSettings } from '../../store/simulation/simulation.models';
+import { HelmControlState, Season, SimulationSnapshot, VesselClass, WeatherSettings } from '../../store/simulation/simulation.models';
 
 export type ConnectionStatus = 'connected' | 'disconnected';
 
@@ -151,8 +151,15 @@ export class SimulationWsService {
     this.send({ type: 'joinLake', lakeId });
   }
 
-  sendCreateLake(size: string, bots: boolean, windDirection: number | null, name: string, weather: WeatherSettings): void {
-    this.send({ type: 'createLake', size, bots, windDirection, name, weather });
+  sendCreateLake(
+    size: string,
+    bots: boolean,
+    windDirection: number | null,
+    name: string,
+    weather: WeatherSettings,
+    season: Season = 'summer',
+  ): void {
+    this.send({ type: 'createLake', size, bots, windDirection, name, weather, season });
   }
 
   sendChooseVessel(vessel: VesselClass): void {
