@@ -45,10 +45,12 @@ import {
   classifyPointOfSail,
   computeDrive,
   freshControls,
+  requestForesail,
   stepHelm,
-  toggleJibWing,
+  toggleWinged,
   visualHeel,
 } from './features/simulation/helm/helm-model';
+import { nextForesail, wardrobe } from './features/simulation/helm/foresails';
 import {
   BoardDeckInfo,
   BoardKind,
@@ -317,8 +319,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private lastNoticeSeq = 0;
   private readonly CREW_TOAST_MS = 4000;
 
-  // Persistent side the jib is poled out to on a run (-1/+1), 0 = self-tacking.
-  private jibWing = 0;
+  // Wing on wing: the jib poled out on the side opposite the main (auto-trim does it on a run, M by hand).
+  private winged = false;
   private playerHeading = 90;
   private playerSpeed = 0;
   // Where the player's boat is (last snapshot; NaN before it appears).
@@ -379,6 +381,31 @@ export class AppComponent implements OnInit, OnDestroy {
 
   get helmWindDir(): number {
     return this.playerWindDir ?? this.windDirection;
+  }
+
+  /** Apparent wind speed (HUD knots): what loads the sails, so what a big headsail can take. */
+  get apparentWindKnots(): number {
+    const w = (this.playerWindKnots ?? this.windStrength) / KNOTS_PER_UNIT;
+    const v = 0.4 * this.playerSpeed * (this.playerReversing ? -1 : 1);
+    const ax = w * Math.cos(deg2rad(this.helmWindDir)) - v * Math.cos(deg2rad(this.playerHeading));
+    const ay = w * Math.sin(deg2rad(this.helmWindDir)) - v * Math.sin(deg2rad(this.playerHeading));
+    return displayKnots(Math.hypot(ax, ay) * KNOTS_PER_UNIT);
+  }
+
+  /** True when the boat carries more than the working jib (Z changes the headsail). */
+  get hasForesails(): boolean {
+    return this.vessel.hasJib && wardrobe(this.vessel.id).length > 1;
+  }
+
+  /** Z / the deck button: the next headsail of the wardrobe goes up. */
+  changeForesail(): void {
+    if (!this.hasForesails) {
+      return;
+    }
+    const jib = this.controls.jib;
+    const target = nextForesail(wardrobe(this.vessel.id), jib.next ?? jib.kind);
+    this.controls = { ...this.controls, jib: requestForesail(jib, target) };
+    this.recomputeAndDispatch();
   }
 
   /** Wind speed shown on the control deck, in display knots. */
@@ -986,15 +1013,21 @@ export class AppComponent implements OnInit, OnDestroy {
           this.autoTrim = !this.autoTrim;
         }
         return;
+      case 'z': // the next headsail: genoa, code zero, gennaker, spinnaker (big boats)
+        if (!event.repeat) {
+          this.changeForesail();
+        }
+        return;
       case 'm': {
         if (event.repeat) {
           return;
         }
-        // Throw the jib across ("na motyla") on a run.
-        const wing = toggleJibWing(this.controls, this.playerHeading, this.helmWindDir, this.jibWing);
+        // Pole the jib out on the side opposite the main ("na motyla") on a run, or take it back.
+        const wing = toggleWinged(this.controls, this.playerHeading, this.apparentWindDir, this.winged);
         if (wing !== null) {
-          this.jibWing = wing;
-          this.controls = { ...this.controls, jib: { ...this.controls.jib, side: wing } };
+          this.winged = wing;
+          const boom = this.controls.main.side || 1;
+          this.controls = { ...this.controls, winged: wing, jib: { ...this.controls.jib, side: wing ? -boom : boom } };
           this.recomputeAndDispatch();
         }
         return;
@@ -1541,10 +1574,12 @@ export class AppComponent implements OnInit, OnDestroy {
         headingDeg: this.playerHeading,
         windDirectionDeg: this.apparentWindDir,
         autoTrim: this.autoTrim,
-        jibWing: this.jibWing,
+        winged: this.winged,
+        wardrobe: this.vessel.hasJib ? wardrobe(this.vessel.id) : undefined,
+        windKnots: this.apparentWindKnots,
       },
     );
-    this.jibWing = step.jibWing;
+    this.winged = step.winged;
     this.controls = step.controls;
     this.recomputeAndDispatch();
   }
@@ -1643,7 +1678,7 @@ export class AppComponent implements OnInit, OnDestroy {
       : freshControls();
     this.controls = fresh;
     this.autoTrim = false;
-    this.jibWing = 0;
+    this.winged = false;
     this.lastSent = {
       rudder: 0,
       sailTrim: 0,
@@ -1670,6 +1705,9 @@ function boardKey(c: HelmControlState): string {
     c.engineDown ? 1 : 0,
     c.engineOn ? 1 : 0,
     (c.throttle ?? 0).toFixed(2),
+    // The headsail set and the wing: the server and the other players see them.
+    c.jib?.kind ?? 'jib',
+    c.winged ? 1 : 0,
   ].join('|');
 }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LandingKind, VesselClass } from '../../../../store/simulation/simulation.models';
+import { ForesailKind, LandingKind, VesselClass } from '../../../../store/simulation/simulation.models';
 import { VESSELS } from '../../vessels/vessel-catalog';
 import { BOAT_SCALE } from './scene-types';
 
@@ -61,6 +61,8 @@ export interface RigParams {
   jibLuff: boolean;
   /** Side the jib is sheeted to (+1 / -1). */
   jibSide: number;
+  /** The headsail set: the working jib, a genoa, a code zero, a gennaker or a spinnaker. */
+  foresail: ForesailKind;
   /** Leeward side (+1 = starboard / +Z, -1 = port / -Z). */
   lee: number;
   gust: number;
@@ -134,6 +136,7 @@ export function createRigParams(): RigParams {
     mainLuff: true,
     jibLuff: true,
     jibSide: 1,
+    foresail: 'jib',
     lee: 1,
     gust: 0,
     camberScale: 1,

@@ -79,6 +79,10 @@ public record BoatStateDto(
     List<CrewMemberDto> crew,
     // Milliseconds until the guns can fire again: one reload for the boat, shared by
     // everyone aboard (omitted when ready or unarmed).
-    Long reloadMs
+    Long reloadMs,
+    // The headsail set when it is not the working jib: genoa, code0, gennaker, spinnaker.
+    String foresail,
+    // Wing-on-wing: the jib poled out on the side opposite the main (omitted when not).
+    Boolean winged
 ) {
 }

@@ -16,6 +16,7 @@ import com.sailboats.common.dto.WeatherSettingsDto;
 import com.sailboats.common.dto.WorldMapDto;
 import com.sailboats.simulation.model.BoatState;
 import com.sailboats.simulation.model.ControlInput;
+import com.sailboats.simulation.model.Foresail;
 import com.sailboats.simulation.model.LakeSize;
 import com.sailboats.simulation.model.Projectile;
 import com.sailboats.simulation.model.VesselClass;
@@ -614,8 +615,12 @@ public class LakeWorld {
                 continue;
             }
             boat.setRudder(clampFinite(input.rudder(), -1, 1));
-            boat.setSailTrim(clampFinite(input.sailTrim(), 0, 1));
-            boat.setHeelLoad(clampFinite(input.heelLoad(), 0, 1));
+            // The headsail the class carries (else the jib) caps the drive and the load the client may report.
+            Foresail foresail = Foresail.of(boat.getVessel(), input.foresail());
+            boat.setForesail(foresail);
+            boat.setWinged(input.winged() && foresail.poled());
+            boat.setSailTrim(clampFinite(input.sailTrim(), 0, foresail.maxTrim()));
+            boat.setHeelLoad(clampFinite(input.heelLoad(), 0, foresail.maxHeelLoad()));
             boolean board = boat.getVessel().board();
             boat.setAnchored(!board && input.anchored());
             boat.setRake(clampFinite(input.rake(), -1, 1));
@@ -886,7 +891,10 @@ public class LakeWorld {
             // Waves stop a boat beating into them; running with them they barely brake (podręcznik s. 139).
             double into = Math.max(0, Math.cos(Math.toRadians(beta)));
             double courseDrag = 1.0 - WAVE_DRAG_PER_METRE * Math.min(WAVE_DRAG_MAX_HEIGHT, waveHeight()) * (0.3 + 1.7 * into);
-            double targetSpeed = windUnits * vessel.polar(beta) * boat.getSailTrim() * courseDrag * vessel.speedScale();
+            // A big headsail's extra drive counts only on the courses where it can draw:
+            // its window is in the apparent wind, which the helm trims it to.
+            double drive = Math.min(boat.getSailTrim(), boat.getForesail().trimCap(apparentBeta(windUnits, localDir, boat)));
+            double targetSpeed = windUnits * vessel.polar(beta) * drive * courseDrag * vessel.speedScale();
             // Kites need enough wind to fly; below it the kite drops into the water.
             boolean kiteUp = !vessel.needsKiteWind() || localKnots >= vessel.minWindKnots();
             boat.setKiteUp(vessel.needsKiteWind() && kiteUp);
@@ -1093,6 +1101,20 @@ public class LakeWorld {
 
     private static boolean isBoard(BoatState boat) {
         return boat.getVessel().board();
+    }
+
+    /**
+     * Angle (deg) between the bow and the apparent wind: the true wind (blowing
+     * toward `windDir`) less 0.4 x the boat's own motion, the helm's model.
+     */
+    private static double apparentBeta(double windUnits, double windDir, BoatState boat) {
+        double v = APPARENT_SPEED * boat.getSpeed() * (boat.isReversing() ? -1 : 1);
+        double h = Math.toRadians(boat.getHeading());
+        double w = Math.toRadians(windDir);
+        double ax = windUnits * Math.cos(w) - v * Math.cos(h);
+        double ay = windUnits * Math.sin(w) - v * Math.sin(h);
+        double from = Math.hypot(ax, ay) < 1e-3 ? windDir + 180 : Math.toDegrees(Math.atan2(ay, ax)) + 180;
+        return Math.abs(signedDelta(from, boat.getHeading()));
     }
 
     /**
@@ -2026,6 +2048,8 @@ public class LakeWorld {
                     .reversing(boat.isReversing() && boat.getSpeed() > 0 ? Boolean.TRUE : null)
                     .crew(crew.membersOf(boat.getBoatId()))
                     .reloadMs(reload > 0 ? reload : null)
+                    .foresail(boat.getForesail() == Foresail.JIB ? null : boat.getForesail().id())
+                    .winged(boat.isWinged() ? Boolean.TRUE : null)
                     .build();
             }).toList())
             .projectiles(projectiles.stream().map(p -> ProjectileDto.builder()

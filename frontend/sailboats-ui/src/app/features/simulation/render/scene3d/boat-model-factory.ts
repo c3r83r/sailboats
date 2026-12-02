@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { VesselClass } from '../../../../store/simulation/simulation.models';
+import { ForesailKind, VesselClass } from '../../../../store/simulation/simulation.models';
 import { clamp01 } from '../../shared/sim-math';
 import { WindsurfKit } from './board-models';
+import { foresailMaterial, nylonMaterials, shapeForesail } from './foresail-shape';
 import { KiteKit } from './kite-model';
 import { BoatVisual, RigParams, VesselDriver, castShadows, collectCannonPivots } from './boat-visual';
 import { OmegaKit } from './dinghy-model';
@@ -239,6 +240,8 @@ class SloopKit implements VesselKit {
   private readonly mastMat: THREE.Material;
   private readonly sailMat: THREE.Material;
   private readonly jibMat: THREE.Material;
+  /** Nylon of the code zero, the gennaker and the spinnaker. */
+  private readonly nylon: Partial<Record<ForesailKind, THREE.Material>>;
   private readonly wireMat: THREE.Material;
   private readonly spreadMat: THREE.Material;
   private readonly sheetMat: THREE.Material;
@@ -276,6 +279,7 @@ class SloopKit implements VesselKit {
     const jibTex = res.tex(makeSailTexture({ ...SLOOP_SAIL, leechBand: true }));
     this.sailMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#ffffff'), roughness: 0.9, side: THREE.DoubleSide, map: sailTex }));
     this.jibMat = res.mat(new THREE.MeshStandardMaterial({ color: new THREE.Color('#ffffff'), roughness: 0.9, side: THREE.DoubleSide, map: jibTex }));
+    this.nylon = nylonMaterials((m) => res.mat(m));
 
     // Masthead burgee: a small triangular pennant (per-boat colour material).
     this.flagGeo = res.geo(makeBurgeeGeometry());
@@ -415,15 +419,19 @@ class SloopKit implements VesselKit {
       const set = 0.1 + 0.9 * rolled;
       const head = this.vHead.copy(JIB_TACK).lerp(JIB_FULL_HEAD, set);
       const clew = this.vClew.copy(JIB_TACK).lerp(fullClew, set);
+      // A bigger headsail: cut from the jib's triangle, hoisted to the masthead.
+      const tack = this.vTack.copy(JIB_TACK);
+      const cut = shapeForesail(p.foresail, tack, head, clew, BOOM_Y + MAIN_HEAD_RISE * set, p.jibSide);
+      d.jib.material = foresailMaterial(p.foresail, this.nylon, this.jibMat);
       const power = rolled * (0.4 + 0.6 * p.jibSheet);
       // A fuller, more convex jib than the main; fuller the deeper the course.
       shape.leewardSign = p.jibSide;
-      shape.belly = p.jibLuff ? 0.06 : 0.5 * power * p.camberScale;
+      shape.belly = p.jibLuff ? 0.06 : 0.5 * power * p.camberScale * cut;
       shape.flutter = p.jibLuff ? 0.18 * p.gust : 0.03;
       shape.phase = p.t + 1.7;
       shape.twist = 0.26;
       shape.roach = 0;
-      this.shaper.shapeTriangle(d.jib, d.jibUv, JIB_TACK, head, clew, shape);
+      this.shaper.shapeTriangle(d.jib, d.jibUv, tack, head, clew, shape);
       d.jibSheet.visible = true;
       setLine(d.jibSheet, clew, this.vFairlead.set(JIB_FAIRLEAD_X, JIB_FAIRLEAD_Y, p.jibSide * JIB_FAIRLEAD_Z));
     } else {

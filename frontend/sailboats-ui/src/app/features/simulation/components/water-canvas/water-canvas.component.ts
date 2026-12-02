@@ -85,6 +85,7 @@ import {
   windGust,
 } from '../../render/sim-render-utils';
 import { BUTTERFLY_BETA } from '../../helm/helm-model';
+import { foresailOf } from '../../helm/foresails';
 import { RAD2DEG, clamp, deg2rad, hashId, hueFromId, smoothingFactor, windVector } from '../../shared/sim-math';
 
 type LakeRect = { x: number; y: number; width: number; height: number; radius: number };
@@ -118,6 +119,8 @@ interface BoatDrawSpec {
   speed: number;
   main: SailControl;
   jib: SailControl;
+  /** Wing on wing: the jib poled out opposite the main. */
+  winged?: boolean;
   rudder: number;
   isPlayer: boolean;
   mainState: SailVisualState;
@@ -1179,7 +1182,8 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       windDirection: windDir,
       speed: boat.speed,
       main: helm ? helm.main : remote!.control,
-      jib: helm ? helm.jib : remote!.control,
+      jib: helm ? helm.jib : boat.foresail ? { ...remote!.control, kind: boat.foresail } : remote!.control,
+      winged: helm ? !!helm.winged : !!boat.winged,
       rudder: helm ? helm.rudder : boat.rudder,
       isPlayer,
       mainState: isPlayer ? this.mainState : remote!.state,
@@ -1296,24 +1300,25 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
     // and which direction the wind is blowing TO in that same frame.
     const windAngleLocal = ((spec.windDirection - headingDeg) * Math.PI) / 180;
     const lateral = Math.sin(windAngleLocal);
-    // Hysteresis (per boat) so the rig doesn't flip sides while running dead downwind.
+    // The boom's side: our helm's; the others' kept by hysteresis (per boat) so
+    // the rig doesn't flip sides while running dead downwind (as the helm does).
     let leewardSign = this.leewardHysteresis.get(spec.key) ?? (lateral < 0 ? -1 : 1);
-    if (lateral > 0.08) {
+    if (isPlayer && spec.main.side) {
+      leewardSign = spec.main.side;
+    } else if (lateral > 0.08) {
       leewardSign = 1;
     } else if (lateral < -0.08) {
       leewardSign = -1;
     }
     this.leewardHysteresis.set(spec.key, leewardSign);
 
-    // Wing-on-wing ("na motyla"): the jib carries a side it has been thrown to
-    // with M and held by the whisker pole. It is winged (filling) when that side
-    // is to windward, opposite the leeward main. On a gybe only the main swaps
-    // sides, so the fixed-side jib ends up to leeward and just luffs until it is
-    // re-winged. Other boats report no side, so they never goose-wing.
+    // Wing on wing ("na motyla"): the jib poled out on the side opposite the
+    // main, always - through a gybe too (the helm moves the pole across). The
+    // server tells everyone who sails winged.
     const runZone = Math.cos(windAngleLocal) > Math.cos(BUTTERFLY_ARC);
     const jibDeployed = renderJib.deploy >= 0.05;
-    const jibSide = renderJib.side;
-    const butterfly = !sailsDown && jibDeployed && runZone && jibSide !== 0 && jibSide === -leewardSign;
+    const poled = foresailOf(renderJib.kind).poled;
+    const butterfly = !sailsDown && jibDeployed && runZone && poled && !!spec.winged;
 
     let jibToDraw = renderJib;
     let jibStateToDraw = renderJibState;
@@ -1322,14 +1327,16 @@ export class WaterCanvasComponent implements AfterViewInit, OnChanges, OnDestroy
       jibToDraw = this.jibScratch;
       jibToDraw.deploy = renderJib.deploy;
       jibToDraw.sheet = 0.22;
-      jibToDraw.side = jibSide;
+      jibToDraw.side = -leewardSign;
+      jibToDraw.kind = renderJib.kind;
       jibStateToDraw = 'trim';
-    } else if (!sailsDown && jibDeployed && runZone) {
+    } else if (!sailsDown && jibDeployed && runZone && poled) {
       // Blanketed by the main on a run: luff on the leeward side, don't furl.
       jibToDraw = this.jibScratch;
       jibToDraw.deploy = renderJib.deploy;
       jibToDraw.sheet = renderJib.sheet;
       jibToDraw.side = leewardSign;
+      jibToDraw.kind = renderJib.kind;
       jibStateToDraw = 'luff';
     }
 
