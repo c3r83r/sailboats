@@ -4,7 +4,7 @@ import { VESSELS } from '../../vessels/vessel-catalog';
 import { PumpBeatComponent, topArc } from './pump-beat.component';
 
 describe('PumpBeatComponent', () => {
-  const windfoil: PumpDeck = { rhythm: VESSELS.windfoil.pump!, key: 'Shift', strokes: 0, verdict: null };
+  const windfoil: PumpDeck = { rhythm: VESSELS.windfoil.pump!, key: 'P', strokes: 0, verdict: null };
   let fixture: ComponentFixture<PumpBeatComponent>;
 
   const el = () => fixture.nativeElement as HTMLElement;
@@ -21,9 +21,9 @@ describe('PumpBeatComponent', () => {
 
   it('shows the key and the beat, and how to start before the first stroke', () => {
     show(windfoil);
-    expect(text('.cue')).toBe('Shift co 0,75 s');
+    expect(text('.cue')).toBe('P co 0,75 s');
     expect(text('.verdict')).toBe('naciskaj, gdy wskazówka mija zielone');
-    expect(el().querySelector('.pump')!.getAttribute('aria-label')).toBe('Rytm pompowania: Shift co 0,75 s');
+    expect(el().querySelector('.pump')!.getAttribute('aria-label')).toBe('Rytm pompowania: P co 0,75 s');
     expect(el().querySelectorAll('.hand').length).toBe(1);
     show(null);
     expect(el().querySelector('.pump')).toBeNull();
@@ -67,8 +67,8 @@ describe('PumpBeatComponent', () => {
 
   it('has a compact form for the surfer\'s deck', () => {
     fixture.componentRef.setInput('compact', true);
-    show({ rhythm: VESSELS.foilsurfing.pump!, key: 'Shift', strokes: 0, verdict: null });
+    show({ rhythm: VESSELS.foilsurfing.pump!, key: 'P', strokes: 0, verdict: null });
     expect(el().querySelector('.pump.compact')).not.toBeNull();
-    expect(text('.cue')).toBe('Shift co 0,8 s');
+    expect(text('.cue')).toBe('P co 0,8 s');
   });
 });

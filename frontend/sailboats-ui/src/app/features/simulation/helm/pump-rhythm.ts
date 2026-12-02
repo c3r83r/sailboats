@@ -8,7 +8,7 @@
 import { PumpRhythm, VesselSpec } from '../vessels/vessel-catalog';
 
 /** The pump key on every craft that pumps (the windfoil and the wingfoil take Space too). */
-export const PUMP_KEY = 'Shift';
+export const PUMP_KEY = 'P';
 
 /** No stroke takes a craft past this many times its take-off speed (server: Foils.PUMP_TOP). */
 export const PUMP_TOP = 1.3;

@@ -1120,13 +1120,19 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // The pump key (Shift) on every craft that pumps, in rhythm: a tap is held
-    // a moment so it reaches the 20 Hz server; the deck's metronome times it at
-    // once. It still reaches the keys below (Shift+G reefs, Shift+B a mark).
+    // The pump key (P, "pompuj") on every craft that pumps, in rhythm: a tap is
+    // held a moment so it reaches the 20 Hz server; the deck's metronome times
+    // it at once. Not Shift: tapped in rhythm it sets off the system's sticky
+    // keys. Not Ctrl: with W held it is Ctrl+W, which closes the browser tab.
+    // P's other use, the engine, is on no craft that pumps.
     const rhythm = pumpRhythmOf(this.vessel);
-    if (key === 'shift' && rhythm && !event.repeat) {
-      this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
-      this.pumpStroke();
+    if (key === 'p' && rhythm) {
+      if (!event.repeat) {
+        this.pumpUntil = performance.now() + this.JUMP_TAP_MS;
+        this.pumpStroke();
+      }
+      this.pressed.add(key);
+      return;
     }
 
     const board = this.boardKind;
@@ -1212,10 +1218,7 @@ export class AppComponent implements OnInit, OnDestroy {
           }
           this.pressed.add(key);
           return;
-        case 'shift': // pump the foil (the stroke is timed above)
-          this.pressed.add(key);
-          return;
-        case 'g': // no sails, no anchor, no motor
+        case 'g': // no sails, no anchor, no motor (the foil board pumps with P, above)
         case 'f':
         case 'e':
         case 'q':
@@ -1901,7 +1904,7 @@ export class AppComponent implements OnInit, OnDestroy {
           right: this.pressed.has('d'),
           paddle: this.pressed.has('w'),
           stop: this.pressed.has('s'),
-          pump: this.pressed.has('shift') || now < this.pumpUntil,
+          pump: this.pressed.has('p') || now < this.pumpUntil,
         },
         dt,
       );
@@ -1998,7 +2001,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   /** The pump key held, or a tap still on its way to the server: the lift control of a craft that pumps. */
   private withPumpKey(c: HelmControlState): HelmControlState {
-    const lift = pumpRhythmOf(this.vessel) && (this.pressed.has('shift') || performance.now() < this.pumpUntil) ? 1 : 0;
+    const lift = pumpRhythmOf(this.vessel) && (this.pressed.has('p') || performance.now() < this.pumpUntil) ? 1 : 0;
     return (c.lift ?? 0) === lift ? c : { ...c, lift };
   }
 

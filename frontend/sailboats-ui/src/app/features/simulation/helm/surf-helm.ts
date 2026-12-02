@@ -3,7 +3,7 @@
 //    the swell travels and the wave comes up from behind; S stops paddling,
 //  - A/D turn: paddling they swing the board, on a wave they carve (bottom turn, cutback),
 //  - Space pops up (when the wave lifts the tail: not too early, not too late),
-//  - Shift pumps the foil (rhythmic, about every 0.8 s) to keep it flying between waves.
+//  - P pumps the foil (rhythmic, about every 0.8 s) to keep it flying between waves.
 // Pure functions, no Angular.
 import { HelmControlState } from '../../../store/simulation/simulation.models';
 import { approach, clamp } from '../shared/sim-math';
@@ -20,7 +20,7 @@ export interface SurfKeys {
   paddle: boolean;
   /** S: stop paddling. */
   stop: boolean;
-  /** Shift (held a moment, so a short tap reaches the 20 Hz server): a foil pump stroke. */
+  /** P (held a moment, so a short tap reaches the 20 Hz server): a foil pump stroke. */
   pump: boolean;
 }
 
@@ -152,7 +152,7 @@ export function surfHint(hud: SurfHud, foil: boolean): string {
         : lineUp || 'Wiosłuj mocno (W) z falą, żeby dorównać jej prędkości, i wstań Spacją, gdy pasek się zazieleni.';
     case 'riding':
       return foil
-        ? 'A/D skręt po stoku, Shift co ok. 0,8 s pompuje i trzyma foil w powietrzu. Prosto w dół zjedziesz z fali.'
+        ? 'A/D skręt po stoku, P co ok. 0,8 s pompuje i trzyma foil w powietrzu. Prosto w dół zjedziesz z fali.'
         : 'A/D: dolny skręt i cutback. Prosto w dół zjedziesz z fali, za stromy zjazd to wywrotka.';
     case 'wipeout':
       return 'Wywrotka — za chwilę znów wiosłujesz.';
